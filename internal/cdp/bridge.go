@@ -1,0 +1,408 @@
+package cdp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"antigravity-hans/internal/app"
+	"antigravity-hans/internal/process"
+	"antigravity-hans/internal/safeio"
+)
+
+const (
+	bridgeBindingName    = "__antigravityHansBridge"
+	upstreamReleasesPage = "https://github.com/yuexps/Antigravity-Hans/releases"
+	upstreamLatestAPI    = "https://api.github.com/repos/yuexps/Antigravity-Hans/releases/latest"
+	maxReleaseAPISize    = 256 << 10
+)
+
+type bridgeRequest struct {
+	ID     string `json:"id"`
+	Action string `json:"action"`
+}
+
+type bridgeResponse struct {
+	OK                 bool   `json:"ok"`
+	Mode               string `json:"mode,omitempty"`
+	Version            string `json:"version,omitempty"`
+	AppName            string `json:"appName,omitempty"`
+	IsIDE              bool   `json:"isIDE,omitempty"`
+	CurrentVersion     string `json:"currentVersion,omitempty"`
+	LatestVersion      string `json:"latestVersion,omitempty"`
+	ReleaseURL         string `json:"releaseUrl,omitempty"`
+	HasUpdate          bool   `json:"hasUpdate,omitempty"`
+	OtherWindowsCount  int    `json:"otherWindowsCount,omitempty"`
+	RestoredOtherCount int    `json:"restoredOtherCount,omitempty"`
+	RevealedPath       string `json:"revealedPath,omitempty"`
+	Error              string `json:"error,omitempty"`
+}
+
+type bridgeDeps struct {
+	configDir     string
+	version       string
+	cfg           app.Config
+	releaseAPIURL string
+	httpClient    *http.Client
+	executable    func() (string, error)
+	revealFile    func(string) error
+	onExit        func(callerTargetID string) (otherCount int, restoredCount int)
+}
+
+func defaultBridgeDeps(cfg app.Config, version string, onExit func(string) (int, int)) bridgeDeps {
+	if strings.TrimSpace(version) == "" {
+		version = "dev"
+	}
+	configDir, _ := os.UserConfigDir()
+	return bridgeDeps{
+		configDir:     configDir,
+		version:       version,
+		cfg:           cfg,
+		releaseAPIURL: upstreamLatestAPI,
+		httpClient:    &http.Client{Timeout: 8 * time.Second},
+		executable:    os.Executable,
+		revealFile:    process.RevealInFileManager,
+		onExit:        onExit,
+	}
+}
+
+// The desktop app binds a different loopback port on each launch, so its
+// localStorage alone cannot remember a manually selected entry position.
+func (d bridgeDeps) entryPositionFile() string {
+	name := "entry-position"
+	if d.cfg.IsIDE() {
+		name = "ide-entry-position"
+	}
+	return filepath.Join("antigravity-hans", name)
+}
+
+func (d bridgeDeps) loadEntryPosition() string {
+	if d.configDir == "" {
+		return ""
+	}
+	root, err := os.OpenRoot(d.configDir)
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	data, _, err := safeio.ReadRootRegularFile(root, d.entryPositionFile(), 16)
+	if err == nil {
+		switch string(data) {
+		case "titlebar", "floating":
+			return string(data)
+		}
+	}
+	return ""
+}
+
+func (d bridgeDeps) saveEntryPosition(position string) bridgeResponse {
+	root, err := os.OpenRoot(d.configDir)
+	if err == nil {
+		defer root.Close()
+		err = safeio.WriteRootFileAtomic(root, d.entryPositionFile(), []byte(position), 0600)
+	}
+	if err != nil {
+		return bridgeResponse{Error: "无法保存入口位置"}
+	}
+	return bridgeResponse{OK: true}
+}
+
+// handleBridgeAction 仅接受预定义白名单动作，绝不接受网页端传入的任意命令、路径或 URL。
+func handleBridgeAction(ctx context.Context, rawPayload string, callerTargetID string, deps bridgeDeps) (string, bridgeResponse) {
+	var req bridgeRequest
+	if err := json.Unmarshal([]byte(rawPayload), &req); err != nil || req.ID == "" {
+		return "", bridgeResponse{OK: false, Error: "无效的桥接请求"}
+	}
+
+	switch req.Action {
+	case "getStatus":
+		return req.ID, bridgeResponse{
+			OK:      true,
+			Mode:    "dynamic",
+			Version: deps.version,
+			AppName: deps.cfg.Name,
+			IsIDE:   deps.cfg.IsIDE(),
+		}
+	case "setEntryFloating":
+		return req.ID, deps.saveEntryPosition("floating")
+	case "setEntryTitlebar":
+		return req.ID, deps.saveEntryPosition("titlebar")
+	case "checkUpdate":
+		return req.ID, queryUpstreamRelease(ctx, deps)
+	case "exitInjection":
+		otherCount, restoredCount := 0, 0
+		if deps.onExit != nil {
+			otherCount, restoredCount = deps.onExit(callerTargetID)
+		}
+		return req.ID, bridgeResponse{
+			OK:                 true,
+			OtherWindowsCount:  otherCount,
+			RestoredOtherCount: restoredCount,
+		}
+	case "revealUninstall":
+		exePath, err := deps.executable()
+		if err != nil || exePath == "" {
+			return req.ID, bridgeResponse{OK: false, Error: "无法确定当前 Hans 程序路径"}
+		}
+		if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
+			exePath = resolved
+		}
+		if err := deps.revealFile(exePath); err != nil {
+			return req.ID, bridgeResponse{OK: false, Error: fmt.Sprintf("无法在文件管理器中定位程序: %v", err)}
+		}
+		return req.ID, bridgeResponse{
+			OK:           true,
+			RevealedPath: exePath,
+		}
+	default:
+		return req.ID, bridgeResponse{OK: false, Error: "不支持的操作"}
+	}
+}
+
+func queryUpstreamRelease(ctx context.Context, deps bridgeDeps) bridgeResponse {
+	apiURL := deps.releaseAPIURL
+	if apiURL == "" {
+		apiURL = upstreamLatestAPI
+	}
+	client := deps.httpClient
+	if client == nil {
+		client = &http.Client{Timeout: 8 * time.Second}
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	if err != nil {
+		return bridgeResponse{OK: false, CurrentVersion: deps.version, ReleaseURL: upstreamReleasesPage, Error: fmt.Sprintf("构造更新请求失败: %v", err)}
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "Antigravity-Hans/"+deps.version)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return bridgeResponse{OK: false, CurrentVersion: deps.version, ReleaseURL: upstreamReleasesPage, Error: fmt.Sprintf("查询上游版本失败: %v", err)}
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return bridgeResponse{OK: false, CurrentVersion: deps.version, ReleaseURL: upstreamReleasesPage, Error: fmt.Sprintf("GitHub API 返回状态码 %d", resp.StatusCode)}
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReleaseAPISize+1))
+	if err != nil {
+		return bridgeResponse{OK: false, CurrentVersion: deps.version, ReleaseURL: upstreamReleasesPage, Error: fmt.Sprintf("读取更新响应失败: %v", err)}
+	}
+	if len(body) > maxReleaseAPISize {
+		return bridgeResponse{OK: false, CurrentVersion: deps.version, ReleaseURL: upstreamReleasesPage, Error: "更新响应体积超出限制"}
+	}
+
+	var release struct {
+		TagName string `json:"tag_name"`
+		HTMLURL string `json:"html_url"`
+	}
+	if err := json.Unmarshal(body, &release); err != nil || strings.TrimSpace(release.TagName) == "" {
+		return bridgeResponse{OK: false, CurrentVersion: deps.version, ReleaseURL: upstreamReleasesPage, Error: "解析上游发布信息失败"}
+	}
+
+	releaseURL := strings.TrimSpace(release.HTMLURL)
+	if !strings.HasPrefix(releaseURL, "https://github.com/yuexps/Antigravity-Hans/") {
+		releaseURL = upstreamReleasesPage
+	}
+
+	latest := strings.TrimSpace(release.TagName)
+	return bridgeResponse{
+		OK:             true,
+		CurrentVersion: deps.version,
+		LatestVersion:  latest,
+		ReleaseURL:     releaseURL,
+		HasUpdate:      compareSemver(deps.version, latest) < 0,
+	}
+}
+
+// compareSemver 比较语义化版本号（如 v0.5.3 vs v0.5.4）；非标准版本（如 dev）视为低于正式版。
+func compareSemver(current, latest string) int {
+	cParts, cOK := parseSemver(current)
+	lParts, lOK := parseSemver(latest)
+	if !cOK && !lOK {
+		return 0
+	}
+	if !cOK {
+		return -1
+	}
+	if !lOK {
+		return 1
+	}
+	for i := 0; i < 3; i++ {
+		if cParts[i] < lParts[i] {
+			return -1
+		}
+		if cParts[i] > lParts[i] {
+			return 1
+		}
+	}
+	return 0
+}
+
+func parseSemver(raw string) ([3]int, bool) {
+	var parts [3]int
+	s := strings.TrimSpace(strings.TrimPrefix(strings.ToLower(raw), "v"))
+	if idx := strings.IndexAny(s, "-+"); idx >= 0 {
+		s = s[:idx]
+	}
+	if s == "" {
+		return parts, false
+	}
+	segs := strings.Split(s, ".")
+	if len(segs) < 2 || len(segs) > 3 {
+		return parts, false
+	}
+	for i := 0; i < len(segs); i++ {
+		n, err := strconv.Atoi(segs[i])
+		if err != nil || n < 0 {
+			return parts, false
+		}
+		parts[i] = n
+	}
+	return parts, true
+}
+
+// bridgeConn 管理单个页面目标的 CDP 长连接，支持并发命令与 Runtime.bindingCalled 事件分发。
+type bridgeConn struct {
+	conn    *websocket.Conn
+	writeMu sync.Mutex
+	waitMu  sync.Mutex
+	waiters map[int64]chan map[string]interface{}
+}
+
+func newBridgeConn(conn *websocket.Conn) *bridgeConn {
+	return &bridgeConn{
+		conn:    conn,
+		waiters: make(map[int64]chan map[string]interface{}),
+	}
+}
+
+func (b *bridgeConn) call(method string, params map[string]interface{}) (map[string]interface{}, error) {
+	id := cdpIDCounter.Add(1)
+	ch := make(chan map[string]interface{}, 1)
+	b.waitMu.Lock()
+	b.waiters[id] = ch
+	b.waitMu.Unlock()
+	defer func() {
+		b.waitMu.Lock()
+		delete(b.waiters, id)
+		b.waitMu.Unlock()
+	}()
+
+	payload, err := json.Marshal(map[string]interface{}{
+		"id":     id,
+		"method": method,
+		"params": params,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	b.writeMu.Lock()
+	_ = b.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	err = b.conn.WriteMessage(websocket.TextMessage, payload)
+	b.writeMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+
+	select {
+	case resp := <-ch:
+		if err := cdpResponseError(resp, method); err != nil {
+			return nil, err
+		}
+		return resp, nil
+	case <-time.After(5 * time.Second):
+		return nil, fmt.Errorf("等待 %s 响应超时", method)
+	}
+}
+
+func (b *bridgeConn) readLoop(onBinding func(payload string)) {
+	for {
+		_ = b.conn.SetReadDeadline(time.Time{})
+		_, msg, err := b.conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		var packet map[string]interface{}
+		if err := json.Unmarshal(msg, &packet); err != nil {
+			continue
+		}
+		if rawID, ok := packet["id"]; ok {
+			b.waitMu.Lock()
+			for id, ch := range b.waiters {
+				if matchesCDPID(rawID, id) {
+					select {
+					case ch <- packet:
+					default:
+					}
+					break
+				}
+			}
+			b.waitMu.Unlock()
+			continue
+		}
+		if method, _ := packet["method"].(string); method == "Runtime.bindingCalled" {
+			if params, ok := packet["params"].(map[string]interface{}); ok {
+				if name, _ := params["name"].(string); name == bridgeBindingName {
+					if payload, _ := params["payload"].(string); payload != "" {
+						onBinding(payload)
+					}
+				}
+			}
+		}
+	}
+}
+
+const restoreTargetExpression = `(() => {
+  if (typeof window.__antigravityZhExitAndRestore === 'function') {
+    window.__antigravityZhExitAndRestore();
+    return true;
+  }
+  if (typeof window.__antigravityZhPatchCleanup === 'function') {
+    window.__antigravityZhPatchCleanup();
+    window.__antigravityZhPatchInstalled = false;
+    delete window.__antigravityZhPatchFingerprint;
+    return true;
+  }
+  return false;
+})()`
+
+func restoreTargetViaCDP(target Target) bool {
+	if target.WebSocketDebuggerURL == "" {
+		return false
+	}
+	conn, _, err := dialCDP(target.WebSocketDebuggerURL, target.DebugPort)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+
+	resp, err := cdpCall(conn, "Runtime.evaluate", map[string]interface{}{
+		"expression":    restoreTargetExpression,
+		"returnByValue": true,
+	})
+	if err != nil {
+		return false
+	}
+	if result, ok := resp["result"].(map[string]interface{}); ok {
+		if valObj, ok := result["result"].(map[string]interface{}); ok {
+			if val, ok := valObj["value"].(bool); ok {
+				return val
+			}
+		}
+	}
+	return false
+}

@@ -2618,3 +2618,384 @@ test('2.36.0 model thinking and reply content is preserved during updates, langu
   assert.equal(originals.texts.has(streamed), false);
   assertLocalizedControls();
 });
+
+
+test('dual entry switches between floating and titlebar, recovers from host DOM changes, and persists explicit preference', async () => {
+  const store = new Map([
+    ['antigravityHansLang', 'en'],
+    ['antigravityHansEnglishLabels', '1'],
+    ['antigravityHansTogglePos', JSON.stringify({ left: 120, top: 200 })],
+  ]);
+
+  let observerCallback;
+  let observedAttributes;
+  let entrySync;
+  let geometryChecks = 0;
+  let geometryValid = true;
+  const mutations = [];
+  function recordMutation(target, type, details) {
+    if (observerCallback && target.isConnected &&
+        (type !== 'attributes' || observedAttributes.includes(details.attributeName))) {
+      mutations.push({ target, type, ...details });
+    }
+  }
+
+  function makeEl(tag = 'div', rect = { left: 0, top: 0, width: 100, height: 28, right: 100, bottom: 28 }) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      className: '',
+      style: {
+        setProperty(k, v) { this[k] = v; },
+      },
+      children: [],
+      childNodes: [],
+      parentElement: null,
+      isConnected: false,
+      _rect: rect,
+      _text: '',
+      get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); },
+      set textContent(v) {
+        this._text = String(v);
+        recordMutation(this, 'childList', { addedNodes: [{ nodeType: 3 }], removedNodes: [] });
+      },
+      get firstElementChild() { return this.children[0] ?? null; },
+      get lastElementChild() { return this.children[this.children.length - 1] ?? null; },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+        recordMutation(this, 'attributes', { attributeName: k });
+      },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      append(...items) {
+        const setConn = (n, v) => { n.isConnected = v; for (const c of n.children || []) setConn(c, v); };
+        for (const item of items) {
+          if (typeof item === 'string') continue;
+          item.parentElement = this;
+          setConn(item, this.isConnected);
+          this.children.push(item);
+          this.childNodes.push(item);
+          recordMutation(this, 'childList', { addedNodes: [item], removedNodes: [] });
+        }
+      },
+      appendChild(item) { this.append(item); return item; },
+      insertBefore(item, ref) {
+        const setConn = (n, v) => { n.isConnected = v; for (const c of n.children || []) setConn(c, v); };
+        item.parentElement = this;
+        setConn(item, this.isConnected);
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, item);
+        else this.children.push(item);
+        recordMutation(this, 'childList', { addedNodes: [item], removedNodes: [] });
+        return item;
+      },
+      remove() {
+        if (this.parentElement) {
+          recordMutation(this.parentElement, 'childList', { addedNodes: [], removedNodes: [this] });
+          this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
+          this.parentElement = null;
+        }
+        const disconnect = (node) => {
+          node.isConnected = false;
+          for (const child of node.children) disconnect(child);
+        };
+        disconnect(this);
+      },
+      contains(target) {
+        if (target === this) return true;
+        return this.children.some((c) => c.contains?.(target));
+      },
+      closest(sel) {
+        if (sel.includes('[data-agy-hans-ui]') && attrs.has('data-agy-hans-ui')) return this;
+        return this.parentElement?.closest?.(sel) ?? null;
+      },
+      querySelector(sel) {
+        if (sel.includes('justify-end') && this.className.includes('justify-end')) return this;
+        if (sel === '.flex.items-center' && this.className.includes('flex') && this.className.includes('items-center')) return this;
+        for (const c of this.children) {
+          const found = c.querySelector?.(sel);
+          if (found) return found;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        const res = [];
+        if (sel.includes('titlebar') && this.className.includes('titlebar')) res.push(this);
+        for (const c of this.children) res.push(...(c.querySelectorAll?.(sel) ?? []));
+        return res;
+      },
+      getBoundingClientRect() {
+        if (this.tagName === 'BUTTON' && this.textContent === '汉化 ▾') {
+          geometryChecks++;
+          if (geometryValid) return { left: 875, top: 8, width: 64, height: 24, right: 939, bottom: 32 };
+          return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
+        }
+        return typeof this._rect === 'function' ? this._rect() : this._rect;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        const arr = listeners.get(type);
+        if (arr) listeners.set(type, arr.filter((f) => f !== fn));
+      },
+      dispatch(type, event = {}) {
+        event.target ??= this;
+        event.preventDefault ??= () => {};
+        event.stopPropagation ??= () => {};
+        for (const fn of [...(listeners.get(type) ?? [])]) fn(event);
+      },
+      focus() { doc.activeElement = this; },
+    };
+    return el;
+  }
+
+  let viewportWidth = 1067;
+  let titlebarVisible = true;
+  const body = makeEl('body', { left: 0, top: 0, width: 1080, height: 760, right: 1080, bottom: 760 });
+  body.isConnected = true;
+  const titlebar = makeEl('div', () => (titlebarVisible ? { left: 250, top: 0, width: viewportWidth - 250, height: 40, right: viewportWidth, bottom: 40 } : { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }));
+  titlebar.className = 'flex w-full min-w-0 select-none items-center justify-between overflow-hidden @container/titlebar';
+  const leftGroup = makeEl('div', { left: 257, top: 20, width: 8, height: 0, right: 265, bottom: 20 });
+  const middle = makeEl('div', { left: 265, top: 18, width: 610, height: 4, right: 875, bottom: 22 });
+  const rightGroup = makeEl('div', () => ({ left: viewportWidth - 192, top: 6, width: 192, height: 28, right: viewportWidth, bottom: 34 }));
+  rightGroup.className = 'flex items-center justify-end shrink-0';
+  const actionGroup = makeEl('div', () => ({ left: viewportWidth - 192, top: 6, width: 184, height: 28, right: viewportWidth - 8, bottom: 34 }));
+  actionGroup.className = 'flex items-center gap-1';
+  rightGroup.appendChild(actionGroup);
+  titlebar.append(leftGroup, middle, rightGroup);
+
+  const docListeners = new Map();
+  const doc = {
+    nodeType: 9,
+    readyState: 'complete',
+    body,
+    activeElement: null,
+    documentElement: { lang: 'en' },
+    createElement: (tag) => makeEl(tag),
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
+    createTreeWalker: () => ({ nextNode: () => null }),
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const arr = docListeners.get(type);
+      if (arr) docListeners.set(type, arr.filter((f) => f !== fn));
+    },
+    dispatch(type, event = {}) {
+      event.preventDefault ??= () => {};
+      event.stopPropagation ??= () => {};
+      for (const fn of [...(docListeners.get(type) ?? [])]) fn(event);
+    },
+  };
+
+  const winListeners = new Map();
+  const bridgeCalls = [];
+  const win = {
+    get innerWidth() { return viewportWidth; },
+    innerHeight: 760,
+    location: { pathname: '/', href: 'https://127.0.0.1:58321/' },
+    localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
+    getComputedStyle: () => ({ display: 'flex', visibility: 'visible', opacity: '1' }),
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const arr = winListeners.get(type);
+      if (arr) winListeners.set(type, arr.filter((f) => f !== fn));
+    },
+    dispatch(type, event = {}) {
+      for (const fn of [...(winListeners.get(type) ?? [])]) fn(event);
+    },
+  };
+  win.top = win;
+
+  class MockMutationObserver {
+    constructor(callback) { this.callback = callback; }
+    observe(_document, options) {
+      observerCallback = this.callback;
+      observedAttributes = options.attributeFilter;
+    }
+    disconnect() { observerCallback = null; }
+  }
+
+  function dispatchDomChanges() {
+    for (let cycles = 0; mutations.length || entrySync; cycles++) {
+      assert.ok(cycles < 8, 'own DOM writes must not keep the mutation queue alive');
+      if (mutations.length) observerCallback(mutations.splice(0));
+      else {
+        const sync = entrySync;
+        entrySync = null;
+        sync();
+      }
+    }
+  }
+
+  const ctx = {
+    window: win,
+    document: doc,
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_NODE: 9 },
+    NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 },
+    MutationObserver: MockMutationObserver,
+    CustomEvent: class { constructor(type) { this.type = type; } },
+    setTimeout(fn, ms) {
+      if (ms !== 50) return setTimeout(fn, ms);
+      assert.ok(!entrySync, 'host mutations should queue at most one entry sync');
+      entrySync = fn;
+      return fn;
+    },
+    clearTimeout(timer) {
+      if (timer === entrySync) entrySync = undefined;
+      else clearTimeout(timer);
+    },
+    setInterval: () => 1,
+    clearInterval: () => {},
+  };
+  vm.createContext(ctx);
+  const instrumentedSource = source.replace(
+    '  function run() {',
+    '  globalThis.testHooks = { setEntryPos, getEntryState: () => ({ entryPos, activeEntryMode, fallbackActive, lang, englishLabels, toggleButton, titlebarButton }), openOptionsMenu, exitAndRestore };\n  function run() {',
+  );
+  vm.runInContext(instrumentedSource, ctx);
+
+  // The first screen can precede the title bar. Overlay changes must settle by themselves.
+  dispatchDomChanges();
+  let state = ctx.testHooks.getEntryState();
+  assert.equal(state.activeEntryMode, 'floating');
+  assert.equal(state.fallbackActive, true);
+  assert.equal(store.has('antigravityHansEntryPos'), false);
+
+  // A host insertion can expose an anchor before its layout admits the button.
+  geometryValid = false;
+  body.appendChild(titlebar);
+  dispatchDomChanges();
+  assert.equal(geometryChecks, 1, 'a failed mount must not retry from its own insertion or removal');
+  assert.equal(ctx.testHooks.getEntryState().activeEntryMode, 'floating');
+
+  geometryValid = true;
+  rightGroup.setAttribute('class', 'ready');
+  dispatchDomChanges();
+  state = ctx.testHooks.getEntryState();
+  assert.equal(state.entryPos, 'titlebar');
+  assert.equal(state.activeEntryMode, 'titlebar');
+  assert.ok(state.titlebarButton && !state.toggleButton, '默认仅显示标题栏入口');
+  assert.equal(state.titlebarButton.textContent, '汉化 ▾');
+  assert.equal(store.has('antigravityHansEntryPos'), false, '默认入口不写入用户偏好');
+  assert.equal(state.lang, 'en');
+  assert.equal(state.englishLabels, true);
+  assert.equal(bridgeCalls.length, 0, '启动时不得自动查询更新');
+  const firstTitlebarButton = state.titlebarButton;
+  firstTitlebarButton.remove();
+  dispatchDomChanges();
+  assert.ok(ctx.testHooks.getEntryState().titlebarButton.isConnected);
+  assert.notEqual(ctx.testHooks.getEntryState().titlebarButton, firstTitlebarButton);
+
+  titlebar.remove();
+  dispatchDomChanges();
+  assert.equal(ctx.testHooks.getEntryState().activeEntryMode, 'floating');
+  body.appendChild(titlebar);
+  dispatchDomChanges();
+  assert.equal(ctx.testHooks.getEntryState().activeEntryMode, 'titlebar');
+
+  // 2. 主动切换圆钮后保留拖动位置，切回标题栏后只显示一个入口
+  ctx.testHooks.setEntryPos('floating');
+  state = ctx.testHooks.getEntryState();
+  assert.equal(store.get('antigravityHansEntryPos'), 'floating');
+  assert.equal(state.activeEntryMode, 'floating');
+  assert.ok(state.toggleButton && !state.titlebarButton);
+  assert.equal(state.toggleButton.style.left, '120px');
+  assert.equal(state.toggleButton.style.top, '200px');
+
+  store.delete('antigravityHansEntryPos');
+  win.dispatch('storage', { key: 'antigravityHansEntryPos', newValue: null });
+  assert.equal(ctx.testHooks.getEntryState().activeEntryMode, 'titlebar', '清除偏好后恢复默认入口');
+
+  ctx.testHooks.setEntryPos('titlebar');
+  state = ctx.testHooks.getEntryState();
+  assert.equal(store.get('antigravityHansEntryPos'), 'titlebar');
+  assert.equal(state.activeEntryMode, 'titlebar');
+  assert.ok(state.titlebarButton && !state.toggleButton, '任一时刻仅显示一个入口');
+  assert.equal(state.titlebarButton.textContent, '汉化 ▾');
+  assert.equal(store.get('antigravityHansTogglePos'), JSON.stringify({ left: 120, top: 200 }));
+
+  // 3. 键盘激活标题栏菜单，Escape 关闭并焦点回归
+  state.titlebarButton.dispatch('keydown', { key: 'Enter' });
+  assert.equal(state.titlebarButton.getAttribute('aria-expanded'), 'true');
+  doc.dispatch('keydown', { key: 'Escape' });
+  assert.equal(state.titlebarButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(doc.activeElement, state.titlebarButton, 'Escape 关闭后焦点应回归标题栏按钮');
+
+  // 4. 窄窗口回退到圆钮，不改写用户偏好；恢复宽度后自动回到标题栏
+  viewportWidth = 520;
+  win.dispatch('resize');
+  state = ctx.testHooks.getEntryState();
+  assert.equal(state.activeEntryMode, 'floating', '窄窗口应自动退回圆钮');
+  assert.equal(state.fallbackActive, true);
+  assert.equal(store.get('antigravityHansEntryPos'), 'titlebar', '回退不得覆盖用户偏好');
+  assert.ok(state.toggleButton && !state.titlebarButton);
+
+  viewportWidth = 1067;
+  win.dispatch('resize');
+  state = ctx.testHooks.getEntryState();
+  assert.equal(state.activeEntryMode, 'titlebar', '窗口恢复宽度后应自动回到标题栏');
+  assert.equal(state.fallbackActive, false);
+
+  // 5. 标题栏工具栏消失时回退，切回悬浮圆钮可立即持久化
+  titlebarVisible = false;
+  win.dispatch('resize');
+  assert.equal(ctx.testHooks.getEntryState().activeEntryMode, 'floating');
+  ctx.testHooks.setEntryPos('floating');
+  assert.equal(store.get('antigravityHansEntryPos'), 'floating');
+  titlebarVisible = true;
+  win.dispatch('resize');
+  assert.equal(ctx.testHooks.getEntryState().activeEntryMode, 'floating', '用户选中的圆钮优先于可用的标题栏');
+
+  // 6. 静态模式（无桥接）下取消卸载与退出不产生副作用
+  state = ctx.testHooks.getEntryState();
+  ctx.testHooks.openOptionsMenu(state.toggleButton);
+  const menu = body.children.find((c) => c.getAttribute?.('role') === 'menu');
+  assert.ok(menu, '应打开共用菜单');
+  const aboutItem = menu.children.find((c) => c.textContent === '关于 Antigravity-Hans');
+  assert.ok(aboutItem);
+  aboutItem.dispatch('click');
+  const dialog = body.children.find((c) => c.children?.some((x) => x.getAttribute?.('role') === 'dialog'));
+  assert.ok(dialog, '应打开关于对话框');
+
+  // A late bridge must save an earlier click, and a later click must be written last.
+  win.__antigravityHansEntryPos = 'titlebar';
+  win.__antigravityHansBridgeAvailable = true;
+  win.__antigravityHansBridge = (request) => bridgeCalls.push(JSON.parse(request));
+  win.dispatch('antigravity-hans-bridge-ready');
+  assert.equal(ctx.testHooks.getEntryState().entryPos, 'floating');
+  assert.equal(bridgeCalls[0].action, 'setEntryFloating');
+  ctx.testHooks.setEntryPos('titlebar');
+  ctx.testHooks.setEntryPos('floating');
+  ctx.testHooks.setEntryPos('titlebar');
+  assert.equal(bridgeCalls.length, 1);
+  win.__antigravityHansBridgeResolve(bridgeCalls[0].id, { ok: true });
+  await new Promise(setImmediate);
+  assert.deepEqual(bridgeCalls.map(({ action }) => action), ['setEntryFloating', 'setEntryTitlebar']);
+  win.__antigravityHansBridgeResolve(bridgeCalls[1].id, { ok: true });
+  await new Promise(setImmediate);
+  assert.equal(win.__antigravityHansEntryPos, 'titlebar');
+
+  // 7. exitAndRestore 清理界面但不改变用户语言偏好
+  store.set('antigravityHansLang', 'zh');
+  ctx.testHooks.exitAndRestore();
+  assert.equal(store.get('antigravityHansLang'), 'zh', '退出注入不得改写语言偏好');
+  assert.equal(ctx.testHooks.getEntryState().toggleButton, null);
+  assert.equal(ctx.testHooks.getEntryState().titlebarButton, null);
+
+  // On a fresh renderer, the launcher preference takes precedence over the origin-local value.
+  store.set('antigravityHansLang', 'en');
+  store.set('antigravityHansEntryPos', 'titlebar');
+  win.__antigravityHansEntryPos = 'floating';
+  vm.runInContext(instrumentedSource, ctx);
+  assert.equal(ctx.testHooks.getEntryState().activeEntryMode, 'floating');
+  assert.equal(bridgeCalls.length, 2, 'applying a persisted choice must not write it back');
+  ctx.testHooks.exitAndRestore();
+});

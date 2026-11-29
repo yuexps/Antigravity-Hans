@@ -66,7 +66,7 @@ func RunMainMenu(version, overlaySource string, trustCustom bool) {
 				fmt.Println("[错误] 自动代理启动仅支持 Windows。")
 			} else {
 				fmt.Printf("\n正在启动 %s 动态汉化...\n", cfg.Name)
-				cdp.Run(cfg, overlaySource, cdp.RunOptions{Interactive: true, WithProxy: withProxy}, reader)
+				cdp.Run(cfg, overlaySource, cdp.RunOptions{Interactive: true, WithProxy: withProxy, Version: version}, reader)
 			}
 			pressEnterToContinue(reader)
 		case "3":
