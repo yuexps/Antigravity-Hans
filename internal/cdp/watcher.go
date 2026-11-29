@@ -467,11 +467,20 @@ func (w *sessionWatcher) beginExit(callerTargetID string) (int, int) {
 	w.mu.Unlock()
 
 	restored := 0
+	var restoreMu sync.Mutex
+	var wg sync.WaitGroup
 	for _, t := range others {
-		if restoreTargetViaCDP(t) {
-			restored++
-		}
+		wg.Add(1)
+		go func(target Target) {
+			defer wg.Done()
+			if restoreTargetViaCDP(target) {
+				restoreMu.Lock()
+				restored++
+				restoreMu.Unlock()
+			}
+		}(t)
 	}
+	wg.Wait()
 	return len(others), restored
 }
 
@@ -544,7 +553,7 @@ func (w *sessionWatcher) startBridgeSession(target Target) {
 						"expression":   expr,
 						"awaitPromise": false,
 					})
-					if strings.Contains(payload, `"exitInjection"`) && resp.OK {
+					if resp.Action == "exitInjection" && resp.OK {
 						w.finishExit()
 					}
 				}()

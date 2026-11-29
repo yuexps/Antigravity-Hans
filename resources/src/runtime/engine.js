@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.36.0-20261128-r1';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.36.0-20261128-r3';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -387,7 +387,25 @@
   window.__antigravityHansBridgeResolve = resolveBridgeCall;
 
   function hasBridge() {
-    return window.__antigravityHansBridgeAvailable === true && typeof window.__antigravityHansBridge === 'function';
+    return typeof window.__antigravityHansBridge === 'function';
+  }
+
+  // 页面重新导航后 binding 仍在，但初始化标志会丢失；用一次探测恢复模式与版本。
+  let bridgeProbed = false;
+  async function probeBridge() {
+    if (window.__antigravityHansBridgeAvailable === true || bridgeProbed || cancelled || !hasBridge()) return;
+    bridgeProbed = true;
+    const res = await callBridge('getStatus', 2000);
+    if (cancelled) return;
+    if (res.ok) {
+      window.__antigravityHansBridgeAvailable = true;
+      if (res.version) window.__antigravityHansVersion = res.version;
+      if (!window.__antigravityHansEntryPos && res.entryPosition) window.__antigravityHansEntryPos = res.entryPosition;
+      syncBridgeEntryChoice();
+      updateToggleUI();
+    } else {
+      bridgeProbed = false;
+    }
   }
 
   function callBridge(action, timeoutMs = 10000) {
@@ -693,7 +711,7 @@
       confirmBtn.addEventListener('click', async () => {
         confirmBtn.disabled = true;
         confirmBtn.textContent = '正在退出…';
-        const res = await callBridge('exitInjection', 6000);
+        const res = await callBridge('exitInjection', 15000);
         if (!res.ok) {
           confirmBtn.disabled = false;
           confirmBtn.textContent = '确认退出注入';
@@ -1279,7 +1297,7 @@
       activeEntryMode = null;
       removeToggleUI = null;
     };
-    if (hasBridge()) syncBridgeEntryChoice();
+    if (hasBridge()) void probeBridge();
   }
 
   function run() {

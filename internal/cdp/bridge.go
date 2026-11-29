@@ -34,10 +34,12 @@ type bridgeRequest struct {
 
 type bridgeResponse struct {
 	OK                 bool   `json:"ok"`
+	Action             string `json:"-"`
 	Mode               string `json:"mode,omitempty"`
 	Version            string `json:"version,omitempty"`
 	AppName            string `json:"appName,omitempty"`
 	IsIDE              bool   `json:"isIDE,omitempty"`
+	EntryPosition      string `json:"entryPosition,omitempty"`
 	CurrentVersion     string `json:"currentVersion,omitempty"`
 	LatestVersion      string `json:"latestVersion,omitempty"`
 	ReleaseURL         string `json:"releaseUrl,omitempty"`
@@ -118,8 +120,10 @@ func (d bridgeDeps) saveEntryPosition(position string) bridgeResponse {
 }
 
 // handleBridgeAction 仅接受预定义白名单动作，绝不接受网页端传入的任意命令、路径或 URL。
-func handleBridgeAction(ctx context.Context, rawPayload string, callerTargetID string, deps bridgeDeps) (string, bridgeResponse) {
+func handleBridgeAction(ctx context.Context, rawPayload string, callerTargetID string, deps bridgeDeps) (id string, resp bridgeResponse) {
 	var req bridgeRequest
+	// 把已解码的动作带回调用方，避免用原始报文做字符串匹配。
+	defer func() { resp.Action = req.Action }()
 	if err := json.Unmarshal([]byte(rawPayload), &req); err != nil || req.ID == "" {
 		return "", bridgeResponse{OK: false, Error: "无效的桥接请求"}
 	}
@@ -127,11 +131,12 @@ func handleBridgeAction(ctx context.Context, rawPayload string, callerTargetID s
 	switch req.Action {
 	case "getStatus":
 		return req.ID, bridgeResponse{
-			OK:      true,
-			Mode:    "dynamic",
-			Version: deps.version,
-			AppName: deps.cfg.Name,
-			IsIDE:   deps.cfg.IsIDE(),
+			OK:            true,
+			Mode:          "dynamic",
+			Version:       deps.version,
+			AppName:       deps.cfg.Name,
+			IsIDE:         deps.cfg.IsIDE(),
+			EntryPosition: deps.loadEntryPosition(),
 		}
 	case "setEntryFloating":
 		return req.ID, deps.saveEntryPosition("floating")
