@@ -1,0 +1,22 @@
+# CodeRabbit 审查配置：按需触发，仅内联关键问题
+# 触发方式：PR 中评论 @coderabbitai review，或在 Reviewers 面板重新请求 CodeRabbit
+language: "zh-CN"
+tone_instructions: "用中文直接给结论。只报会导致错误、安全问题或行为退化的问题，说明影响与最小修复方式；不写客套话，不重复 CI 已覆盖的格式、测试与产物结论。"
+reviews:
+  # quiet：仅最重要的问题内联，其余收进审查汇总
+  profile: "quiet"
+  auto_review:
+    # 关闭自动审查，改为在 PR 里主动请求
+    enabled: false
+    drafts: false
+  # 只写排除项，避免变成白名单
+  path_filters:
+    - "!resources/antigravity-hans-overlay.js"
+    - "!resources/swarm-overlay.js"
+    - "!resources/src/dict/**"
+    - "!artifacts/**"
+  tools:
+    gitleaks:
+      enabled: true
+    actionlint:
+      enabled: true
