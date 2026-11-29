@@ -39,7 +39,7 @@ func main() {
 	overlaySource = overlay.CustomTranslationsPrelude(overlay.LoadCustomTranslations(trustCustom)) + overlaySource
 
 	if len(args) > 0 {
-		dispatchCLI(args, overlaySource, interactive, trustCustom)
+		dispatchCLI(args, overlaySource, interactive, trustCustom, Version)
 		return
 	}
 
@@ -56,7 +56,7 @@ func setupSignalHandler() {
 	}()
 }
 
-func dispatchCLI(args []string, overlaySource string, interactive, trustCustom bool) {
+func dispatchCLI(args []string, overlaySource string, interactive, trustCustom bool, version string) {
 	input := bufio.NewReader(os.Stdin)
 
 	isPatch := slices.Contains(args, "--patch") || slices.Contains(args, "-patch")
@@ -85,7 +85,7 @@ func dispatchCLI(args []string, overlaySource string, interactive, trustCustom b
 		runShortcutCLI(isApp, isIDE, shortcut.Options{TrustCustomTranslations: trustCustom, WithProxy: withProxy})
 		return
 	}
-	options := cdp.RunOptions{Interactive: interactive, AttachOnly: attachOnly, WithProxy: withProxy}
+	options := cdp.RunOptions{Interactive: interactive, AttachOnly: attachOnly, WithProxy: withProxy, Version: version}
 	if isIDE {
 		cdp.Run(app.DefaultIDE(), overlaySource, options, input)
 		return

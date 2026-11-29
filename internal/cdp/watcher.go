@@ -1,6 +1,7 @@
 package cdp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -37,22 +38,36 @@ type targetNotification struct {
 type sessionWatcher struct {
 	cfg                 app.Config
 	overlaySource       string
+	version             string
 	mu                  *sync.Mutex
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	browserConnMu       sync.Mutex
+	browserConn         *websocket.Conn
+	exiting             bool
 	injectedSet         map[string]bool
 	injectionPending    map[string]bool
 	verificationPending map[string]bool
 	permanentWarnings   map[string]bool
+	bridgeSessions      map[string]context.CancelFunc
+	knownTopTargets     map[string]Target
 }
 
-func newSessionWatcher(cfg app.Config, overlaySource string, injectedSet map[string]bool, mu *sync.Mutex) *sessionWatcher {
+func newSessionWatcher(cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex) *sessionWatcher {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &sessionWatcher{
 		cfg:                 cfg,
 		overlaySource:       overlaySource,
+		version:             version,
 		mu:                  mu,
+		ctx:                 ctx,
+		cancel:              cancel,
 		injectedSet:         injectedSet,
 		injectionPending:    make(map[string]bool),
 		verificationPending: make(map[string]bool),
 		permanentWarnings:   make(map[string]bool),
+		bridgeSessions:      make(map[string]context.CancelFunc),
+		knownTopTargets:     make(map[string]Target),
 	}
 }
 
@@ -74,6 +89,11 @@ func getBrowserWSURL(port int) (string, error) {
 
 // Watch 基于 CDP 监听应用页面事件并自动维持汉化注入。
 func Watch(cfg app.Config, overlaySource string, injectedSet map[string]bool, mu *sync.Mutex) {
+	WatchWithVersion(cfg, overlaySource, "dev", injectedSet, mu)
+}
+
+// WatchWithVersion 基于 CDP 监听应用页面事件并自动维持汉化注入，同时向页面提供受控管理桥接。
+func WatchWithVersion(cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex) {
 	fmt.Printf("启动 %s 汉化监视模式 (CDP 事件驱动型)...\n", cfg.Name)
 
 	wsURL, err := waitForBrowserWSURL(cfg.Port)
@@ -97,7 +117,9 @@ func Watch(cfg app.Config, overlaySource string, injectedSet map[string]bool, mu
 	fmt.Println("[成功] 汉化监视连接已建立，进入事件驱动注入状态。")
 	fmt.Println("[提示] 请保持本控制台窗口运行以维持汉化注入；按 Ctrl+C 可随时退出。")
 
-	w := newSessionWatcher(cfg, overlaySource, injectedSet, mu)
+	w := newSessionWatcher(cfg, overlaySource, version, injectedSet, mu)
+	w.setBrowserConn(conn)
+	defer w.cancel()
 	w.scanInitial("主动初检")
 
 	stopWatchdog := make(chan struct{})
@@ -108,6 +130,10 @@ func Watch(cfg app.Config, overlaySource string, injectedSet map[string]bool, mu
 		_, msg, err := conn.ReadMessage()
 		if err != nil {
 			_ = conn.Close()
+			if w.isExiting() {
+				fmt.Printf("[提示] %s 的汉化监视已由用户退出，当前窗口已恢复原文（未关闭应用）。\n", cfg.Name)
+				return
+			}
 			fmt.Printf("与 %s 调试端口的连接断开，正在确认应用状态...\n", cfg.Name)
 			newConn, ok := reconnectBrowser(cfg, reconnectProbeDelay)
 			if !ok {
@@ -115,9 +141,13 @@ func Watch(cfg app.Config, overlaySource string, injectedSet map[string]bool, mu
 				return
 			}
 			conn = newConn
+			w.setBrowserConn(conn)
 			fmt.Println("[成功] 已重新建立汉化监视连接。")
 			w.scanInitial("主动初检")
 			continue
+		}
+		if w.isExiting() {
+			return
 		}
 		w.handleNotification(msg)
 	}
@@ -149,7 +179,7 @@ func (w *sessionWatcher) injectIfMatch(target Target, rawURL, triggerType string
 	}
 
 	w.mu.Lock()
-	if w.injectedSet[target.ID] || w.injectionPending[target.ID] {
+	if w.exiting || w.injectedSet[target.ID] || w.injectionPending[target.ID] {
 		w.mu.Unlock()
 		return
 	}
@@ -176,7 +206,13 @@ func (w *sessionWatcher) executeInjection(target Target, rawURL, triggerType str
 		if injected {
 			w.mu.Lock()
 			w.injectedSet[target.ID] = true
+			if agentPort == 0 && !strings.HasPrefix(strings.ToLower(rawURL), "data:") {
+				w.knownTopTargets[target.ID] = target
+			}
 			w.mu.Unlock()
+			if agentPort == 0 && !strings.HasPrefix(strings.ToLower(rawURL), "data:") {
+				w.startBridgeSession(target)
+			}
 			fmt.Printf("[%s] 捕获到目标页面，成功注入汉化: %s (ID: %s)\n", triggerType, formatTargetLabel(target, rawURL, agentPort), target.ID)
 			return
 		}
@@ -225,7 +261,12 @@ func (w *sessionWatcher) runWatchdog(stop <-chan struct{}) {
 		select {
 		case <-stop:
 			return
+		case <-w.ctx.Done():
+			return
 		case <-ticker.C:
+			if w.isExiting() {
+				return
+			}
 			w.inspectTargets()
 		}
 	}
@@ -290,7 +331,13 @@ func (w *sessionWatcher) handleNotification(msg []byte) {
 			delete(w.injectedSet, targetID)
 			delete(w.injectionPending, targetID)
 			delete(w.permanentWarnings, targetID)
+			delete(w.knownTopTargets, targetID)
+			cancelBridge := w.bridgeSessions[targetID]
+			delete(w.bridgeSessions, targetID)
 			w.mu.Unlock()
+			if cancelBridge != nil {
+				cancelBridge()
+			}
 		}
 		return
 	}
@@ -390,4 +437,135 @@ func reconnectBrowser(cfg app.Config, delay time.Duration) (*websocket.Conn, boo
 		fmt.Printf("[成功] 已重新建立汉化监视连接（第 %d 次尝试）。\n", attempt)
 		return conn, true
 	}
+}
+
+func (w *sessionWatcher) setBrowserConn(conn *websocket.Conn) {
+	w.browserConnMu.Lock()
+	w.browserConn = conn
+	w.browserConnMu.Unlock()
+}
+
+func (w *sessionWatcher) isExiting() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.exiting
+}
+
+func (w *sessionWatcher) beginExit(callerTargetID string) (int, int) {
+	w.mu.Lock()
+	if w.exiting {
+		w.mu.Unlock()
+		return 0, 0
+	}
+	w.exiting = true
+	var others []Target
+	for id, t := range w.knownTopTargets {
+		if id != callerTargetID {
+			others = append(others, t)
+		}
+	}
+	w.mu.Unlock()
+
+	restored := 0
+	for _, t := range others {
+		if restoreTargetViaCDP(t) {
+			restored++
+		}
+	}
+	return len(others), restored
+}
+
+func (w *sessionWatcher) finishExit() {
+	w.cancel()
+	w.browserConnMu.Lock()
+	conn := w.browserConn
+	w.browserConn = nil
+	w.browserConnMu.Unlock()
+	if conn != nil {
+		_ = conn.Close()
+	}
+}
+
+func (w *sessionWatcher) startBridgeSession(target Target) {
+	if target.ID == "" || target.WebSocketDebuggerURL == "" {
+		return
+	}
+	w.mu.Lock()
+	if w.exiting || w.bridgeSessions[target.ID] != nil {
+		w.mu.Unlock()
+		return
+	}
+	sessCtx, sessCancel := context.WithCancel(w.ctx)
+	w.bridgeSessions[target.ID] = sessCancel
+	w.mu.Unlock()
+
+	go func() {
+		defer func() {
+			sessCancel()
+			w.mu.Lock()
+			delete(w.bridgeSessions, target.ID)
+			w.mu.Unlock()
+		}()
+
+		conn, _, err := dialCDP(target.WebSocketDebuggerURL, target.DebugPort)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			select {
+			case <-sessCtx.Done():
+				_ = conn.Close()
+			case <-done:
+			}
+		}()
+
+		bc := newBridgeConn(conn)
+		readDone := make(chan struct{})
+		deps := defaultBridgeDeps(w.cfg, w.version, w.beginExit)
+
+		go func() {
+			defer close(readDone)
+			bc.readLoop(func(payload string) {
+				go func() {
+					reqID, resp := handleBridgeAction(sessCtx, payload, target.ID, deps)
+					if reqID == "" {
+						return
+					}
+					respBytes, err := json.Marshal(resp)
+					if err != nil {
+						return
+					}
+					expr := fmt.Sprintf("window.__antigravityHansBridgeResolve && window.__antigravityHansBridgeResolve(%q, %s)", reqID, string(respBytes))
+					_, _ = bc.call("Runtime.evaluate", map[string]interface{}{
+						"expression":   expr,
+						"awaitPromise": false,
+					})
+					if strings.Contains(payload, `"exitInjection"`) && resp.OK {
+						w.finishExit()
+					}
+				}()
+			})
+		}()
+
+		if _, err := bc.call("Runtime.enable", nil); err != nil {
+			return
+		}
+		if _, err := bc.call("Runtime.addBinding", map[string]interface{}{"name": bridgeBindingName}); err != nil {
+			return
+		}
+		initExpr := fmt.Sprintf(
+			"window.__antigravityHansEntryPos = %q; window.__antigravityHansBridgeAvailable = true; window.__antigravityHansVersion = %q; window.__antigravityHansMode = 'dynamic'; window.dispatchEvent(new CustomEvent('antigravity-hans-bridge-ready'));",
+			deps.loadEntryPosition(), w.version,
+		)
+		_, _ = bc.call("Runtime.evaluate", map[string]interface{}{
+			"expression":   initExpr,
+			"awaitPromise": false,
+		})
+
+		<-readDone
+	}()
 }

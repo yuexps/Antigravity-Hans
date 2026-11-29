@@ -15,6 +15,7 @@ type RunOptions struct {
 	Interactive bool
 	AttachOnly  bool
 	WithProxy   bool
+	Version     string
 }
 
 // Run 启动并监视目标应用。
@@ -46,7 +47,7 @@ func Run(cfg app.Config, overlaySource string, options RunOptions, input *bufio.
 			cfg.Port = port
 			fmt.Printf("检测到 %s 调试端口 %d 已开启，直接进入监视模式...\n", cfg.Name, port)
 			process.FocusRunningNormalApp(cfg)
-			Watch(cfg, overlaySource, injectedSet, &mu)
+			WatchWithVersion(cfg, overlaySource, options.Version, injectedSet, &mu)
 			return
 		}
 		if options.AttachOnly {
@@ -108,7 +109,7 @@ func Run(cfg app.Config, overlaySource string, options RunOptions, input *bufio.
 		fmt.Printf("[警告] 等待 %s 调试端口超时，尝试直接连接...\n", detected.Name)
 	}
 
-	Watch(cfg, overlaySource, injectedSet, &mu)
+	WatchWithVersion(cfg, overlaySource, options.Version, injectedSet, &mu)
 }
 
 func reportProxyError(interactive bool, message string) {
