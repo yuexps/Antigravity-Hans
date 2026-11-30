@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.36.0-20261130-r4';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.36.0-20261130-r5';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -1336,16 +1336,19 @@
     ["The breakdown below shows token usage from customizations like rules, skills, and MCP. If a budget is exceeded, large rules are demoted to path pointers and large customizations are excluded automatically.", "下方明细显示规则、技能和 MCP 等自定义项的 Token 使用量。超出预算时，大型规则会降级为路径指针，大型自定义项会被自动排除。"],
     ["You are logged in using Application Default Credentials (ADC). To log out, undo any changes to ~/.gemini/config/config.json (or unset AGY_ADC_AUTH if launched from terminal) and restart the application.", "你使用应用默认凭据（ADC）登录。如需退出，请撤销对 ~/.gemini/config/config.json 的修改（如果从终端启动，也可取消设置 AGY_ADC_AUTH），然后重启应用。"],
     ["Automatically migrate legacy workflows to modern skills across global and workspace configurations. Scans for existing workflows, creates target SKILL.md files, and safely archives old workflow files.", "自动将全局及工作区配置中的旧工作流迁移为新版技能。会扫描已有工作流、创建目标 SKILL.md 文件，并安全归档旧工作流文件。"],
+    ["Equip Antigravity with specialized Postman skills for the complete API lifecycle. Discover, design, test, document, mock, monitor, and improve APIs through agent-friendly, filesystem-first workflows.", "为 Antigravity 配备覆盖完整 API 生命周期的 Postman 专业技能。通过面向智能体、以文件系统优先的工作流发现、设计、测试、文档化、Mock、监控和改进 API。"],
     ["Cookies the built-in browser stores for each site. Deleting a site's cookies usually signs you out of it. Other site data (local storage, IndexedDB, cache) is cleared only by Browsing data → Clear.", "内置浏览器为每个站点保存的 Cookie。删除某站点的 Cookie 通常会退出该站点登录。其他站点数据（本地存储、IndexedDB、缓存）仅能通过“浏览数据 → 清除”清理。"],
     ["A high-risk mode that disables all safety barriers. The agent operates with full system access, auto-executes all terminal commands, and reads or writes to all local files without review prompts.", "一种禁用所有安全屏障的高风险模式。智能体将以完全系统访问权限运行，自动执行所有终端命令，读写所有本地文件，且不弹出审查提示。"],
     ["When toggled on, Antigravity IDE will use your AI credits to fulfill model requests once you're out of model quota. Antigravity IDE will always use your model quota first before using AI credits.", "开启后，当模型额度用完时，Antigravity IDE 将使用 AI 积分完成模型请求。Antigravity IDE 始终会先使用模型额度，再使用 AI 积分。"],
     ["What the coordinator writes so the Swarm UI's Overview can show the swarm's goal, its groups of work and a screenshot timeline. Load it before you brief and add the first workers to a swarm.", "协调者写入的内容，用于在 Swarm 界面的概览中展示集群目标、工作分组与截图时间线。请在布置任务并添加首批工作智能体前加载。"],
+    ["Query your SentinelOne Singularity Console from Antigravity through a self-hosted, read-only Purple AI MCP server. Requires an active console deployment, your console URL, and an API token.", "通过自托管的只读 Purple AI MCP 服务器从 Antigravity 查询 SentinelOne Singularity 控制台。需要已部署的控制台实例、控制台 URL 及 API 令牌。"],
     ["Useful for typical development with an emphasis on security. It prioritizes safety over speed by requiring manual approval for all terminal commands and files outside the project directory.", "适用于注重安全性的常规开发场景。通过对所有终端命令和项目目录之外的文件访问强制要求手动审批，安全性优先于速度。"],
     ["Agent asks for permission before executing commands matched by a deny list entry. The deny list follows the same matching rules as the allow list and takes precedence over the allow list.", "在执行与拒绝列表条目匹配的命令前，智能体会先请求权限。拒绝列表遵循与允许列表相同的匹配规则，且优先级高于允许列表。"],
     ["When toggled on, Antigravity will use your AI credits to fulfill model requests once you're out of model quota. Antigravity will always use your model quota first before using AI credits.", "开启后，当模型额度用完时，Antigravity 将使用 AI 积分完成模型请求。Antigravity 始终会先使用模型额度，再使用 AI 积分。"],
     ["Enforce settings that prevent the agent from autonomously running targeted exploits and require human review for all agent actions. Visit antigravity.google/docs/strict-mode for details.", "强制启用安全设置，防止智能体自主执行针对性的漏洞利用，并要求所有智能体操作均经过人工审核。详情请访问 antigravity.google/docs/strict-mode。"],
     ["Try out early-stage features before they ship. These may be changed or removed at any time. These features are experimental, and we make no guarantees about performance or functionality.", "在正式发布前试用早期功能。这些功能可能随时更改或移除，属于实验性质，我们不对其性能或功能作任何保证。"],
     ["Automated safeguards help to protect your conversations from insecure or unsafe content. That being said, users should be aware of potential agentic risks, including data exfiltration.", "自动安全措施有助于保护对话免受不安全内容的影响。用户仍应了解智能体可能带来的风险，包括数据外传。"],
+    ["Ask a question of the live web and get a table back. Keenable SELECT runs many searches, reads the pages and extracts the fields you need in one call. Sign in with a Keenable account.", "向实时网页提问并直接返回表格结果。Keenable SELECT 可在一次调用中执行多次搜索、读取网页并提取所需字段。需登录 Keenable 账号。"],
     ["View your available model quota and AI credits. Model quota refreshes periodically based on your plan. Enable AI Credit Overages to continue using models when your quota is exhausted.", "查看可用的模型额度和 AI 积分。模型额度会根据你的套餐定期刷新。启用 AI 积分超额使用后，可在额度耗尽时继续使用模型。"],
     ["Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use.", "控制模型在回复前用于推理的时间与额度。更高的强度可提升复杂问题的准确度，但响应更慢且消耗更多额度。"],
     ["Agent skills for Neo4j graph database — write Cypher queries, design graph models, use drivers, run imports, build GraphRAG pipelines, run GDS algorithms, and manage Aura instances.", "用于 Neo4j 图数据库的智能体技能：编写 Cypher 查询、设计图模型、使用驱动、导入数据、构建 GraphRAG 流程、运行 GDS 算法和管理 Aura 实例。"],
@@ -1367,16 +1370,21 @@
     ["Agent never asks for review. This maximizes the autonomy of the Agent, but also has the highest risk of the Agent operating over unsafe or injected Artifact content.", "智能体从不请求审核。这能最大限度提高自主性，但智能体处理不安全或被注入恶意内容的产物时执行操作的风险也最高。"],
     ["Connect Antigravity to your Notion workspace with the Notion MCP server, plus skills for research, documentation, meeting prep, specs, trackers, and project updates.", "通过 Notion MCP 服务器将 Antigravity 连接到 Notion 工作区，并使用研究、文档、会议准备、规格说明、跟踪和项目更新技能。"],
     ["Allow Tab to view and edit the files in .gitignore. Use with caution if your .gitignore lists files containing credentials, secrets, or other sensitive information.", "允许 Tab 键查看和编辑 .gitignore 中的文件。如果您的 .gitignore 列出了包含凭据、机密或其他敏感信息的文件，请谨慎使用。"],
+    ["Search and retrieve official documentation across Google Cloud, Gemini, Android, Firebase, Flutter, and Web. Requires Google Cloud credentials (ADC) or an API key.", "搜索并获取 Google Cloud、Gemini、Android、Firebase、Flutter 和 Web 的官方文档。需要 Google Cloud 凭据（ADC）或 API 密钥。"],
     ["Orchestrates Android development tasks including project creation, deployment, SDK management, and environment diagnostics using the `android` command-line tool.", "使用 android 命令行工具协调 Android 开发任务，包括项目创建、部署、SDK 管理和环境诊断。"],
     ["Configure the browser subagent. It requires Google Chrome to be installed. The browser subagent can be invoked by typing /browser in the conversation input box.", "配置浏览器子智能体。它需要安装 Google Chrome。你可以在对话输入框中输入 /browser 来调用浏览器子智能体。"],
+    ["Skills for integrating the Scandit Data Capture SDK: product selection, docs and implementation guides for barcode scanning, ID capture and smart label capture.", "用于集成 Scandit Data Capture SDK 的技能：提供条码扫描、证件识别和智能标签识别的产品选型、文档与实现指南。"],
     ["Connect Antigravity to Dropbox to search, inspect, summarize, share, collect uploads, organize folders, and clean up files with confirmation for write actions.", "将 Antigravity 连接到 Dropbox，以搜索、查看、总结和共享文件，收集上传内容并整理文件夹；写入操作需要确认。"],
+    ["Official Supabase plugin for Antigravity with Supabase skills and MCP access for project management, database work, auth, storage, and Postgres best practices.", "Supabase 官方 Antigravity 插件，提供 Supabase 技能和 MCP 访问能力，支持项目管理、数据库操作、身份验证、存储以及 Postgres 最佳实践。"],
     ["Deploy, configure, monitor, and troubleshoot apps, databases, and infrastructure on Railway from Antigravity with Railway's agent skill and hosted MCP server.", "通过 Railway 智能体技能和托管 MCP 服务器，在 Antigravity 中部署、配置、监控和排查 Railway 上的应用、数据库及基础设施。"],
     ["Logs each telemetry event to the browser's DevTools console as it fires, with the click or key that caused it. Stays on across reloads until you turn it off.", "在每个遥测事件触发时将其连同触发它的点击或按键实时输出到浏览器的 DevTools 控制台。跨页面刷新保持生效，直到手动关闭。"],
     ["A permanent Chief of Staff conversation in the sidebar that manages your other conversations: delegate tasks, check status, and read results from one place.", "在侧边栏保留一个统筹助手对话，集中管理其他对话：分派任务、检查状态并查看结果。"],
     ["Add Auth0 authentication to any app: login, MFA, SSO, Organizations, RBAC, custom domains, and branding. Debug auth errors and migrate from other providers.", "为应用添加 Auth0 身份验证，包括登录、多因素认证、单点登录、组织、基于角色的访问控制、自定义域名和品牌设置；排查身份验证错误并从其他提供商迁移。"],
     ["Free users and Google AI Plus users receive the minimum base limits on Antigravity. You can upgrade to Google AI Pro or above to receive higher rate limits.", "免费用户和 Google AI Plus 用户可获得 Antigravity 的最低基础额度。升级到 Google AI Pro 或更高版本可获得更高的速率限制。"],
     ["Investigate production issues with real Dynatrace data: problems and root causes, logs, metrics, traces, and vulnerabilities, via skills and the MCP server.", "通过技能和 MCP 服务器，使用真实 Dynatrace 数据调查生产问题，包括问题及根因、日志、指标、链路追踪和漏洞。"],
+    ["Automate workflows across 10,000+ apps. Run one-off actions or build automations for YouTube, Instagram, Gmail, Facebook Pages, LinkedIn, Slack, Pinterest.", "在超过 10,000 款应用中实现工作流自动化。可执行单次操作，或为 YouTube、Instagram、Gmail、Facebook 主页、LinkedIn、Slack 和 Pinterest 构建自动化流程。"],
     ["Build, publish, and manage WordPress.com and Jetpack-connected sites. Draft posts, edit blocks, check traffic stats, moderate comments, and manage plugins.", "构建、发布和管理 WordPress.com 及连接 Jetpack 的网站，起草文章、编辑区块、查看流量统计、审核评论并管理插件。"],
+    ["Respond to and investigate incidents, manage on-call schedules and escalations, and write runbooks and skills. Bundles the official incident.io MCP server.", "响应和排查事件、管理值班排班和升级策略，并编写运维手册和技能。内置官方 incident.io MCP 服务器。"],
     ["Add authentication and user management with Clerk. Skills for setup, frameworks, organizations, billing, webhooks, and testing, plus the Clerk MCP server.", "用 Clerk 添加身份验证和用户管理。提供配置、框架集成、组织、计费、Webhook 和测试技能，以及 Clerk MCP 服务器。"],
     ["Build and deploy on Netlify: functions, edge functions, blobs, database, identity, forms, image CDN, caching, and AI Gateway, plus the Netlify MCP server.", "在 Netlify 上构建和部署，使用函数、边缘函数、对象存储、数据库、身份、表单、图像 CDN、缓存、AI 网关及 Netlify MCP 服务器。"],
     ["Research U.S. case law, statutes, regulations, and court rules. Find authorities, check quotations against opinions, and see how later courts cite a case.", "检索美国判例、法律、法规和法院规则。查找法律依据、核对判决原文中的引述，并查看后续法院的引用方式。"],
@@ -1384,12 +1392,16 @@
     ["Uploaded project files and in-chat attachments are stored on Google servers and mounted into your cloud sandbox so your agent can read and work with them.", "上传的项目文件和聊天附件存储在 Google 服务器上，并挂载到你的云端沙盒中，以便智能体读取与处理。"],
     ["Investigate incidents, check who's on call, and query logs, metrics, traces, errors and RUM in Better Stack. Build dashboards and manage uptime monitors.", "在 Better Stack 中排查事件、查看值班人员，查询日志、指标、追踪记录、错误和真实用户监控数据。支持创建仪表板和管理可用性监控。"],
     ["Please describe the issue in detail. The more actionable your feedback, the quicker our team can address your request. Some helpful information includes:", "请详细描述问题。您的反馈越具体，我们的团队就能越快处理您的请求。一些有用的信息包括："],
+    ["Set up Sentry monitoring, investigate production errors, and configure alerts and releases with expert skills and live context from your Sentry projects.", "借助专业技能和 Sentry 项目的实时上下文配置 Sentry 监控、排查生产环境错误，并设置告警和版本发布。"],
     ["Automatically prompt you to restart the app when a new update is available. When disabled, you can check for updates manually from the application menu.", "有新版本可用时自动提示重启应用。禁用后，你可以通过应用程序菜单手动检查更新。"],
     ["Turn an idea into a website, dashboard, report, or small web tool you can share. Build it in chat or bring your own work, and publish it with Spacefast.", "将想法做成可分享的网站、仪表板、报告或小型网页工具。可在对话中创建或导入已有作品，再用 Spacefast 发布。"],
     ["When enabled, the agent will be able to access its knowledge base to inform its responses and automatically generate knowledge items in the background.", "启用后，智能体将能够访问其知识库以辅助生成回复，并在后台自动生成知识项。"],
+    ["Search the live web and fetch page content with Parallel's hosted MCP server. Free access with no Parallel account, API key, or Parallel CLI required.", "使用 Parallel 托管的 MCP 服务器搜索实时网页并抓取页面内容。免费使用，无需 Parallel 账号、API 密钥或 Parallel CLI。"],
     ["SEO workflows on live Semrush data: keyword research, site audits, backlinks, competitor, traffic and market analytics, PPC, and AI brand visibility.", "基于实时 Semrush 数据执行搜索引擎优化工作流，包括关键词研究、网站审计、反向链接、竞争对手、流量和市场分析、按点击付费广告及人工智能品牌可见度。"],
     ["Use the official CrowdStrike-hosted MCP server to work across Falcon: detections, cases, threat intel, SIEM, hosts, vulnerabilities, cloud, and more.", "使用 CrowdStrike 官方托管的 MCP 服务器处理 Falcon 中的检测、案件、威胁情报、安全信息与事件管理、主机、漏洞和云资源等。"],
+    ["Build and debug pipelines, manage deployments, investigate security findings, and operate Harness with connected tools and reusable workflow skills.", "通过已连接的工具和可复用工作流技能构建和调试流水线、管理部署、排查安全问题并操作 Harness。"],
     ["Build, test, and debug Docusign integrations with developer skills for authentication, template-based signing, envelope status, and troubleshooting.", "构建、测试和调试 Docusign 集成。提供身份验证、基于模板的签署、信封状态查询和故障排查技能。"],
+    ["Agent plugin for PingOne multi-tenant. Includes skills and a remote MCP server that lets AI agents configure and monitor your PingOne environments.", "面向 PingOne 多租户的智能体插件。包含技能和远程 MCP 服务器，让智能体能够配置和监控你的 PingOne 环境。"],
     ["Read-only marketing analytics: report spend, conversions, CPA and ROAS across ad platforms, GA4 and Search Console. It never changes your accounts.", "只读营销分析。汇总广告平台、GA4 和 Search Console 的支出、转化、单次获客成本和广告支出回报，不会改动账号。"],
     ["Build, test, and manage n8n workflows and Agents through your instance MCP server. Use official skills for node setup, credentials, and debugging.", "通过你自己的 n8n 实例 MCP 服务器构建、测试和管理工作流与智能体。支持使用官方技能配置节点、凭据和排查问题。"],
     ["Please describe your auth or billing issue. More details will help our support team resolve your issue quicker. Some helpful information includes:", "请描述你的身份验证或计费问题。更多细节有助于支持团队更快解决问题。以下信息可能有帮助："],
@@ -1408,6 +1420,7 @@
     ["RDKit cheminformatics, reaction and property tools, plus ChEMBL and PubChem, to work with molecules, their properties, and bioactivity data.", "使用 RDKit 化学信息学、反应和性质分析工具，以及 ChEMBL 和 PubChem，研究分子、分子性质和生物活性数据。"],
     ["Remove individual uploaded files or connected resources in Project Settings, or delete a project or conversation to remove its stored files.", "你可以在项目设置中移除单独上传的文件或关联的资源，也可直接删除项目或会话以清理其存储的文件。"],
     ["Rules and customization token budgets exceeded. Large rules are demoted to path pointers and large customizations are excluded from context.", "规则和自定义项的 Token 预算均已超出。较大的规则会降级为路径引用，较大的自定义项将从上下文中排除。"],
+    ["Search the web and read any page as clean markdown with Keenable, a search engine built for AI agents. Keyless: no signup or API key needed.", "使用专为智能体打造的搜索引擎 Keenable 检索网页，并将任意页面读取为整洁的 Markdown。无需注册或 API 密钥。"],
     ["Build and deploy web apps and AI agents on Vercel with skills for Next.js, AI SDK, and cloud services, plus the official Vercel MCP server.", "使用 Next.js、AI SDK 和云服务技能以及官方 Vercel MCP 服务器，在 Vercel 上构建和部署网页应用与人工智能智能体。"],
     ["Changes the base URL for marketplace search results. You must restart Antigravity IDE to use the new marketplace after changing this value.", "更改插件市场搜索结果的基准 URL。更改此值后，您必须重启 Antigravity IDE 才能使用新的插件市场。"],
     ["Specifies Agent's behavior when asking for review on artifacts, which are documents it creates to enable a richer conversation experience.", "指定智能体在请求审核产物时的行为。产物是智能体创建的文档，用于提供更丰富的对话体验。"],
@@ -1423,9 +1436,11 @@
     ["Configure allowed and denied URLs for the browser subagent. It runs in the built-in browser, so no separate browser install is needed.", "配置浏览器子智能体允许和拒绝访问的网址。它在内置浏览器中运行，因此无需单独安装浏览器。"],
     ["Query Arize AX projects, traces, datasets, and experiments from Antigravity, with skills for tracing, evals, and prompt optimization.", "在 Antigravity 中查询 Arize AX 的项目、追踪记录、数据集和实验，并使用追踪、评估和提示词优化技能。"],
     ["Create and send proposals, quotes, and contracts for e-signature. Track signing progress and identify documents that need follow-up.", "创建并发送提案、报价和合同以供电子签署，跟踪签署进度并找出需要跟进的文档。"],
+    ["Set up Qodo, explore code and repository history, review local changes, and resolve pull-request findings directly from Antigravity.", "直接在 Antigravity 中配置 Qodo、探索代码与仓库历史、审查本地更改并解决拉取请求中发现的问题。"],
     ["AlphaFold, 3D visualization tools, and protein databases to explore protein structures, sequences, pathways, and drug interactions.", "使用 AlphaFold、三维可视化工具和蛋白质数据库探索蛋白质结构、序列、通路以及药物相互作用。"],
     ["Changes the base URL on each extension page. You must restart Antigravity IDE to use the new marketplace after changing this value.", "更改每个插件页面的基准 URL。更改此值后，您必须重启 Antigravity IDE 才能使用新的插件市场。"],
     ["Connect Antigravity to your ClickUp workspace — manage tasks, track time, and collaborate with your team without switching context.", "将 Antigravity 连接到你的 ClickUp 工作区，无需切换界面即可管理任务、记录工时并协作。"],
+    ["Create, run and debug Leapwork Play tests and runlists, build agents, and hand work to Play's AI workflows, right from Antigravity.", "直接在 Antigravity 中创建、运行和调试 Leapwork Play 测试与运行列表、构建智能体，并将任务交给 Play 的 AI 工作流。"],
     ["Manage your Bigin CRM from Antigravity: review pipelines, find contacts and deals, log calls, plan follow-ups, and email customers.", "在 Antigravity 中管理 Bigin 客户关系系统：查看销售流程，查找联系人和交易，记录通话，安排跟进并给客户发送邮件。"],
     ["Manage Any.do personal tasks, workspace boards and sections, subtasks, reminders, and connected calendar events from your agent.", "从智能体管理 Any.do 的个人任务、工作区看板与分区、子任务、提醒及已连接的日历活动。"],
     ["Changes the base URL on each extension page. You must restart Antigravity to use the new marketplace after changing this value.", "更改每个插件页面的基准 URL。更改此值后，您必须重启 Antigravity 才能使用新的插件市场。"],
@@ -4480,6 +4495,9 @@ const dynamicPatterns = [
     return model.trim() + ' ' + (efforts[effort] ?? effort);
   }],
   [/^(Learn more|了解更多) about\s*(.+)$/g, '了解更多关于 $2'],
+  // 以下两条插件描述在市场目录响应中超过 240 字符，按固定前缀整句匹配，兼容卡片截断与完整详情。
+  [/^Official Antigravity plugin for MongoDB Atlas \(hosted MCP Server \+ Skills\)\. Connect to the MongoDB-hosted Atlas MCP server, explore data, manage collections, optimize queries, generate reliable code, implement best practices, develop advanc[\s\S]*$/i, 'MongoDB Atlas 官方 Antigravity 插件（托管 MCP 服务器 + 技能）。连接 MongoDB 托管的 Atlas MCP 服务器，探索数据、管理集合、优化查询、生成可靠代码、落实最佳实践并开发高级功能。'],
+  [/^SonarQube is the AI code quality and security verification platform used by millions of developers to catch bugs, vulnerabilities, and leaked secrets\. This plugin enforces those standards in the agent coding loop: 7,500\+ distinct issue type[\s\S]*$/i, 'SonarQube 是数百万开发者使用的 AI 代码质量与安全验证平台，用于发现缺陷、漏洞和泄露的密钥。此插件可在智能体编码循环中落实这些标准：涵盖 7,500 多种问题类型。'],
 ];
 
 const patternsPost = [
@@ -4895,9 +4913,14 @@ function shouldSkipSubtree(node) {
     }
   }
 
-  // 跳过会话标题与面包屑（用户或模型生成的自定义会话名）
-  if (element.closest('[data-testid="breadcrumb-segment"], nav [class*="breadcrumb"]')) {
-    return true;
+  // 跳过会话标题与面包屑（用户或模型生成的自定义会话名），仅放行无对象前缀的固定自定义导航项
+  const breadcrumb = element.closest('[data-testid="breadcrumb-segment"], nav [class*="breadcrumb"]');
+  if (breadcrumb) {
+    const isFixedCustomizationRoot = breadcrumb.matches?.('[data-testid="breadcrumb-segment"]') &&
+      !breadcrumb.getAttribute?.('aria-label') &&
+      !breadcrumb.getAttribute?.('href') &&
+      /^(?:Customizations|自定义|Bundles|插件包)$/.test((breadcrumb.textContent || '').trim());
+    if (!isFixedCustomizationRoot) return true;
   }
 
   // 跳过用户输入
@@ -5345,6 +5368,24 @@ function translateKnownSlashDescription(element) {
   return true;
 }
 
+// 插件市场搜索会把匹配词拆成高亮 span，重组完整描述后再翻译并保留节点结构以便还原。
+function translateHighlightedCardDescription(element) {
+  if (!element.matches?.('[data-testid="customization-card"] .text-sm.text-muted-foreground.truncate')) {
+    return false;
+  }
+  const { nodes, source } = originalMenuText(element);
+  if (nodes.length <= 1) return false;
+  if (!source.trim()) return false;
+  const translated = translate(source);
+  if (translated === source) return false;
+  nodes.forEach((node, index) => {
+    const value = index === 0 ? translated : '';
+    if (node.nodeValue !== value) writeText(node, value);
+    node.__zh_patched = true;
+  });
+  return true;
+}
+
 function translateElement(element) {
   if (shouldSkip(element)) {
     if (isProtectedAgentContent(element)) restoreTrackedNode(element);
@@ -5361,6 +5402,7 @@ function translateElement(element) {
   translateComposedElement(element);
   translateCoordinatorWelcome(element);
   translateKnownSlashDescription(element);
+  translateHighlightedCardDescription(element);
   for (const attr of ['aria-label', 'title', 'placeholder', 'alt']) {
     const value = element.getAttribute?.(attr);
     if (!value) continue;
@@ -6365,12 +6407,12 @@ function translateTextValue(node) {
     optionsMenu.style.top = top + 'px';
   }
 
-  function isElementVisible(el) {
+  function isElementVisible(el, allowZeroHeight = false) {
     if (!el || !el.isConnected) return false;
     const st = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(el) : null;
     if (st && (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0)) return false;
     const r = el.getBoundingClientRect?.();
-    return !!r && r.width > 0 && r.height > 0;
+    return !!r && r.width > 0 && (r.height > 0 || (allowZeroHeight && r.height === 0));
   }
 
   function rectsOverlap(a, b) {
@@ -6425,7 +6467,8 @@ function translateTextValue(node) {
 
       // Antigravity 桌面版标题栏（@container/titlebar）
       const rightEl = tb.querySelector?.('[class*="justify-end"]') || tb.lastElementChild;
-      if (!rightEl || !isElementVisible(rightEl)) continue;
+      // 插件详情没有原生操作时，右侧容器高度为 0；插入按钮后再验证实际布局。
+      if (!isElementVisible(rightEl, true)) continue;
       const rightRect = rightEl.getBoundingClientRect();
       if (rightRect.top < 0 || rightRect.bottom > maxBottom || rightRect.right > vw + 2) continue;
       const leftEl = tb.firstElementChild && tb.firstElementChild !== rightEl ? tb.firstElementChild : null;
@@ -6815,11 +6858,17 @@ function translateTextValue(node) {
           if (description?.closest?.('[data-mention-menu]')) {
             description.__zh_patched = false;
             nodesToTranslate.push(description);
-          } else if (parent && (projectDeletionParts(parent) || automationManagedParts(parent))) {
-            parent.__zh_patched = false;
-            nodesToTranslate.push(parent);
           } else {
-            nodesToTranslate.push(target);
+            const cardDescription = parent?.closest?.('[data-testid="customization-card"] .text-sm.text-muted-foreground.truncate');
+            if (cardDescription) {
+              cardDescription.__zh_patched = false;
+              nodesToTranslate.push(cardDescription);
+            } else if (parent && (projectDeletionParts(parent) || automationManagedParts(parent))) {
+              parent.__zh_patched = false;
+              nodesToTranslate.push(parent);
+            } else {
+              nodesToTranslate.push(target);
+            }
           }
         } else if (mutation.type === 'attributes') {
           const target = mutation.target;
@@ -6846,6 +6895,13 @@ function translateTextValue(node) {
           if (description?.closest?.('[data-mention-menu]')) {
             description.__zh_patched = false;
             nodesToTranslate.push(description);
+            continue;
+          }
+          const cardDescription = mutation.target.nodeType === Node.ELEMENT_NODE &&
+            mutation.target.closest?.('[data-testid="customization-card"] .text-sm.text-muted-foreground.truncate');
+          if (cardDescription) {
+            cardDescription.__zh_patched = false;
+            nodesToTranslate.push(cardDescription);
             continue;
           }
           if (mutation.target.nodeType === Node.ELEMENT_NODE &&

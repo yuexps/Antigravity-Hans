@@ -318,6 +318,9 @@ const dynamicPatterns = [
     return model.trim() + ' ' + (efforts[effort] ?? effort);
   }],
   [/^(Learn more|了解更多) about\s*(.+)$/g, '了解更多关于 $2'],
+  // 以下两条插件描述在市场目录响应中超过 240 字符，按固定前缀整句匹配，兼容卡片截断与完整详情。
+  [/^Official Antigravity plugin for MongoDB Atlas \(hosted MCP Server \+ Skills\)\. Connect to the MongoDB-hosted Atlas MCP server, explore data, manage collections, optimize queries, generate reliable code, implement best practices, develop advanc[\s\S]*$/i, 'MongoDB Atlas 官方 Antigravity 插件（托管 MCP 服务器 + 技能）。连接 MongoDB 托管的 Atlas MCP 服务器，探索数据、管理集合、优化查询、生成可靠代码、落实最佳实践并开发高级功能。'],
+  [/^SonarQube is the AI code quality and security verification platform used by millions of developers to catch bugs, vulnerabilities, and leaked secrets\. This plugin enforces those standards in the agent coding loop: 7,500\+ distinct issue type[\s\S]*$/i, 'SonarQube 是数百万开发者使用的 AI 代码质量与安全验证平台，用于发现缺陷、漏洞和泄露的密钥。此插件可在智能体编码循环中落实这些标准：涵盖 7,500 多种问题类型。'],
 ];
 
 const patternsPost = [
@@ -733,9 +736,14 @@ function shouldSkipSubtree(node) {
     }
   }
 
-  // 跳过会话标题与面包屑（用户或模型生成的自定义会话名）
-  if (element.closest('[data-testid="breadcrumb-segment"], nav [class*="breadcrumb"]')) {
-    return true;
+  // 跳过会话标题与面包屑（用户或模型生成的自定义会话名），仅放行无对象前缀的固定自定义导航项
+  const breadcrumb = element.closest('[data-testid="breadcrumb-segment"], nav [class*="breadcrumb"]');
+  if (breadcrumb) {
+    const isFixedCustomizationRoot = breadcrumb.matches?.('[data-testid="breadcrumb-segment"]') &&
+      !breadcrumb.getAttribute?.('aria-label') &&
+      !breadcrumb.getAttribute?.('href') &&
+      /^(?:Customizations|自定义|Bundles|插件包)$/.test((breadcrumb.textContent || '').trim());
+    if (!isFixedCustomizationRoot) return true;
   }
 
   // 跳过用户输入
@@ -1183,6 +1191,24 @@ function translateKnownSlashDescription(element) {
   return true;
 }
 
+// 插件市场搜索会把匹配词拆成高亮 span，重组完整描述后再翻译并保留节点结构以便还原。
+function translateHighlightedCardDescription(element) {
+  if (!element.matches?.('[data-testid="customization-card"] .text-sm.text-muted-foreground.truncate')) {
+    return false;
+  }
+  const { nodes, source } = originalMenuText(element);
+  if (nodes.length <= 1) return false;
+  if (!source.trim()) return false;
+  const translated = translate(source);
+  if (translated === source) return false;
+  nodes.forEach((node, index) => {
+    const value = index === 0 ? translated : '';
+    if (node.nodeValue !== value) writeText(node, value);
+    node.__zh_patched = true;
+  });
+  return true;
+}
+
 function translateElement(element) {
   if (shouldSkip(element)) {
     if (isProtectedAgentContent(element)) restoreTrackedNode(element);
@@ -1199,6 +1225,7 @@ function translateElement(element) {
   translateComposedElement(element);
   translateCoordinatorWelcome(element);
   translateKnownSlashDescription(element);
+  translateHighlightedCardDescription(element);
   for (const attr of ['aria-label', 'title', 'placeholder', 'alt']) {
     const value = element.getAttribute?.(attr);
     if (!value) continue;
