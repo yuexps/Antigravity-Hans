@@ -133,3 +133,20 @@ func TestDarwinWakeEventABI(t *testing.T) {
 		t.Fatalf("NSPoint 传参得到 %+v，期望 %+v", got, want)
 	}
 }
+
+func TestDarwinTemplateIcon(t *testing.T) {
+	loadCocoaForTest(t)
+	defer drainPool()()
+	icon := newMacTemplateIcon(darwinIconData)
+	if icon == 0 {
+		t.Fatal("无法加载嵌入的矢量模板图标")
+	}
+	defer icon.Send(selector("release"))
+	size := objc.Send[nsSize](icon, selector("size"))
+	if size != (nsSize{Width: 18, Height: 18}) {
+		t.Fatalf("图标尺寸得到 %+v，期望 18x18", size)
+	}
+	if !objc.Send[bool](icon, selector("isTemplate")) {
+		t.Fatal("菜单栏图标必须启用模板模式以自适应深浅外观")
+	}
+}

@@ -4,15 +4,20 @@ package tray
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"reflect"
 	"runtime"
 	"structs"
 	"sync"
+	"unsafe"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 )
+
+//go:embed icon_darwin.pdf
+var darwinIconData []byte
 
 const (
 	cocoaPath         = "/System/Library/Frameworks/Cocoa.framework/Cocoa"
@@ -52,6 +57,7 @@ type darwinTray struct {
 	app            objc.ID
 	statusBar      objc.ID
 	statusItem     objc.ID
+	icon           objc.ID
 	menu           objc.ID
 	delegate       objc.ID
 	stateReference objc.ID
@@ -90,6 +96,7 @@ func Run(ctx context.Context, handlers Handlers, notify <-chan struct{}) error {
 	if t.statusItem == 0 {
 		return fmt.Errorf("无法创建 macOS 菜单栏图标")
 	}
+	t.icon = newMacTemplateIcon(darwinIconData)
 	t.menu = newMacMenu()
 	t.delegate = objc.ID(class).Send(selector("new"))
 	// NSValue 只保存不透明地址。释放 delegate 前清除地址，最后解除 Go 对象的固定。
@@ -143,6 +150,10 @@ func (t *darwinTray) release() {
 		t.statusItem.Send(selector("release"))
 		t.statusItem = 0
 	}
+	if t.icon != 0 {
+		t.icon.Send(selector("release"))
+		t.icon = 0
+	}
 	if t.menu != 0 {
 		t.menu.Send(selector("release"))
 		t.menu = 0
@@ -188,7 +199,14 @@ func refreshMenu(delegate objc.ID, _ objc.SEL) {
 	}
 	t.model = BuildMenuModel(t.handlers.Snapshot(), t.handlers.OpenLog != nil)
 	button := t.statusItem.Send(selector("button"))
-	button.Send(selector("setTitle:"), nsString(t.model.BarTitle))
+	if t.icon != 0 {
+		button.Send(selector("setImage:"), t.icon)
+		button.Send(selector("setImagePosition:"), int(1)) // NSImageOnly
+		button.Send(selector("setTitle:"), nsString(""))
+		button.Send(selector("setAccessibilityTitle:"), nsString("Antigravity-Hans"))
+	} else {
+		button.Send(selector("setTitle:"), nsString(t.model.BarTitle))
+	}
 	button.Send(selector("setToolTip:"), nsString(t.model.BarTooltip))
 	button.Send(selector("setAppearsDisabled:"), t.model.AppearsDisabled)
 	fillMacMenu(t.menu, delegate, t.model)
@@ -264,6 +282,30 @@ type nsPoint struct {
 	_ structs.HostLayout
 	X float64
 	Y float64
+}
+
+type nsSize struct {
+	_      structs.HostLayout
+	Width  float64
+	Height float64
+}
+
+func newMacTemplateIcon(data []byte) objc.ID {
+	if len(data) == 0 {
+		return 0
+	}
+	nsData := cocoaClass("NSData").Send(selector("dataWithBytes:length:"), unsafe.Pointer(&data[0]), uintptr(len(data)))
+	runtime.KeepAlive(data)
+	if nsData == 0 {
+		return 0
+	}
+	img := cocoaClass("NSImage").Send(selector("alloc")).Send(selector("initWithData:"), nsData)
+	if img == 0 {
+		return 0
+	}
+	img.Send(selector("setSize:"), nsSize{Width: 18, Height: 18})
+	img.Send(selector("setTemplate:"), true)
+	return img
 }
 
 func macWakeEvent(location nsPoint) objc.ID {

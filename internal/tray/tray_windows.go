@@ -4,14 +4,19 @@ package tray
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"os"
+	"runtime"
 	"syscall"
 	"unicode/utf16"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+//go:embed icon_windows.png
+var windowsIconData []byte
 
 const (
 	wmNull      = 0x0000
@@ -195,6 +200,21 @@ func dispatchWindowsTray(ctx context.Context, notify <-chan struct{}, window uin
 }
 
 func (t *windowsTray) loadIcon() (uintptr, bool) {
+	if len(windowsIconData) > 0 {
+		icon, _, _ := t.user.NewProc("CreateIconFromResourceEx").Call(
+			uintptr(unsafe.Pointer(&windowsIconData[0])),
+			uintptr(len(windowsIconData)),
+			1,
+			0x00030000,
+			32,
+			32,
+			0,
+		)
+		runtime.KeepAlive(windowsIconData)
+		if icon != 0 {
+			return icon, true
+		}
+	}
 	if exe, err := os.Executable(); err == nil {
 		if path, err := windows.UTF16PtrFromString(exe); err == nil {
 			var smallIcon uintptr
