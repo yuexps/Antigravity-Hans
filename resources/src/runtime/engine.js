@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.36.0-20261128-r3';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.36.0-20261130-r2';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -13,6 +13,7 @@
   let removeToggleUI = null;
   let removePreferenceSync = null;
   let closeHansModal = null;
+  let hansThemeStyle = null;
   let ideNlsChanges = [];
   window.__antigravityZhPatchCleanup = () => {
     cancelled = true;
@@ -23,6 +24,7 @@
     removePreferenceSync?.();
     closeHansModal?.();
     removeToggleUI?.();
+    hansThemeStyle?.remove();
     if (window.__antigravityZhSetLang === setLang) delete window.__antigravityZhSetLang;
     if (window.__antigravityZhExitAndRestore === exitAndRestore) delete window.__antigravityZhExitAndRestore;
     if (window.__antigravityHansBridgeResolve === resolveBridgeCall) delete window.__antigravityHansBridgeResolve;
@@ -449,48 +451,90 @@
     delete window.__antigravityZhPatchFingerprint;
   }
 
+  const hansThemeCSS = `
+    [data-agy-hans-ui] {
+      color-scheme: light dark;
+      --hans-surface: var(--vscode-menu-background, var(--color-background, light-dark(#fff, #202124)));
+      --hans-text: var(--vscode-menu-foreground, var(--color-foreground, light-dark(#17171a, #e8eaed)));
+      --hans-muted: var(--vscode-descriptionForeground, var(--color-secondary-foreground, light-dark(#4b4b55, #bdc1c6)));
+      --hans-border: var(--vscode-menu-border, var(--color-border, light-dark(#d6d6db, #5f6368)));
+      --hans-hover: var(--vscode-list-hoverBackground, light-dark(#eeeef1, #35363a));
+      --hans-focus: var(--vscode-focusBorder, light-dark(#1555ad, #a8c7fa));
+      --hans-selected: var(--vscode-textLink-foreground, light-dark(#174f9e, #a8c7fa));
+      --hans-danger: var(--vscode-errorForeground, light-dark(#a32118, #ffb4ab));
+      --hans-success: light-dark(#176237, #a1d8b2);
+      --hans-warning: light-dark(#794900, #fde293);
+    }
+    .theme-light [data-agy-hans-ui], .vs [data-agy-hans-ui], .hc-light [data-agy-hans-ui] { color-scheme: light; }
+    .theme-dark [data-agy-hans-ui], .vs-dark [data-agy-hans-ui], .hc-black [data-agy-hans-ui] { color-scheme: dark; }
+    [data-hans-titlebar] { background: transparent; }
+    [data-agy-hans-ui] [data-hans-menu-row]:hover, [data-hans-titlebar]:hover { background: var(--hans-hover); }
+    [data-agy-hans-ui] [data-hans-menu-row][aria-checked="true"] {
+      background-image: linear-gradient(var(--hans-selected), var(--hans-selected));
+      background-size: 2px 62%; background-position: 2px center; background-repeat: no-repeat;
+    }
+    [data-agy-hans-titlebar]:hover { background-color: var(--agy-hans-hover-bg, var(--hans-hover)) !important; }
+    [data-agy-hans-ui] [data-hans-menu-row]:focus-visible, button[data-agy-hans-ui]:focus-visible {
+      outline: 2px solid var(--hans-focus);
+      outline-offset: -2px;
+    }
+    [data-agy-hans-ui] [role="menuitemradio"][aria-checked="true"] { font-weight: 600; }
+  `;
+
+  function ensureHansTheme() {
+    if (hansThemeStyle?.isConnected || !document.head) return;
+    hansThemeStyle = document.createElement('style');
+    hansThemeStyle.setAttribute('data-agy-hans-ui', '');
+    hansThemeStyle.textContent = hansThemeCSS;
+    document.head.appendChild(hansThemeStyle);
+  }
+
+  // IDE 的主题变量只定义在 .monaco-workbench 作用域内，挂在 body 上的浮层取不到，这里显式复制到浮层节点。
+  const hansThemeTokens = [
+    '--vscode-menu-background', '--vscode-menu-foreground', '--vscode-descriptionForeground',
+    '--vscode-menu-border', '--vscode-list-hoverBackground', '--vscode-focusBorder',
+    '--vscode-textLink-foreground', '--vscode-errorForeground',
+  ];
+  function applyHansThemeTokens(el) {
+    if (!el?.style || typeof getComputedStyle !== 'function' || typeof document.querySelector !== 'function') return;
+    const root = document.querySelector('.monaco-workbench');
+    if (!root) return;
+    const computed = getComputedStyle(root);
+    if (typeof computed.getPropertyValue !== 'function') return;
+    for (const name of hansThemeTokens) {
+      const value = computed.getPropertyValue(name).trim();
+      if (value) el.style.setProperty(name, value);
+    }
+  }
+
   function showTransientToast(message) {
     if (!document.body) return;
+    ensureHansTheme();
     const toast = document.createElement('div');
     toast.setAttribute('data-agy-hans-ui', '');
     toast.setAttribute('role', 'status');
+    applyHansThemeTokens(toast);
     toast.textContent = message;
     Object.assign(toast.style, {
       position: 'fixed', right: '16px', bottom: '16px', zIndex: '2147483647',
       maxWidth: '340px', padding: '10px 14px', borderRadius: '8px',
-      background: 'rgba(32,33,36,0.96)', color: '#e8eaed',
-      border: '1px solid rgba(255,255,255,0.16)', boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+      background: 'var(--hans-surface)', color: 'var(--hans-text)',
+      border: '1px solid var(--hans-border)', boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
       font: '12px/1.5 system-ui, -apple-system, sans-serif',
     });
     toast.style.setProperty('-webkit-app-region', 'no-drag');
     document.body.appendChild(toast);
-    setTimeout(() => { try { toast.remove(); } catch (_e) { /* ignore */ } }, 4500);
+    setTimeout(() => {
+      toast.remove();
+      if (cancelled && !document.querySelector('[data-agy-hans-ui][role="status"]')) hansThemeStyle?.remove();
+    }, 4500);
   }
 
   // ===== 双入口（标题栏「汉化 ▾」 / 由 nokiy 在 PR #17 贡献的可拖动「中 / EN」悬浮圆钮）与共用菜单 =====
-  const UI_STYLE_ID = 'antigravity-hans-ui-style';
-
-  // 悬停与键盘焦点使用不同层级：悬停为次级底色且不改文字色，焦点才用选中底色。
-  function ensureUiStyles() {
-    if (!document.body) return null;
-    const existing = typeof document.getElementById === 'function' ? document.getElementById(UI_STYLE_ID) : null;
-    if (existing) return existing;
-    const style = document.createElement('style');
-    style.id = UI_STYLE_ID;
-    style.textContent = [
-      '[data-agy-hans-row]:hover{background-color:var(--agy-hans-hover-bg,rgba(255,255,255,0.06)) !important;}',
-      '[data-agy-hans-row][data-agy-hans-checked]{background-image:linear-gradient(var(--agy-hans-accent,#8ab4f8),var(--agy-hans-accent,#8ab4f8));background-size:2px 62%;background-position:2px center;background-repeat:no-repeat;}',
-      '[data-agy-hans-row][data-agy-hans-checked] [data-agy-hans-primary]{font-weight:600;}',
-      '[data-agy-hans-kbd] [data-agy-hans-row]:focus{background-color:var(--agy-hans-focus-bg,rgba(255,255,255,0.12)) !important;color:var(--agy-hans-focus-fg,inherit) !important;}',
-      '[data-agy-hans-kbd] [data-agy-hans-row]:focus [data-agy-hans-focus-fg]{color:var(--agy-hans-focus-fg,inherit) !important;}',
-      '[data-agy-hans-titlebar]:hover{background-color:var(--agy-hans-hover-bg) !important;}',
-    ].join('\n');
-    document.body.appendChild(style);
-    return style;
-  }
-
   let toggleButton = null;
   let titlebarButton = null;
+  let mountedTitlebar = null;
+  let titlebarResizeObserver = null;
   let entrySyncTimer = null;
   let activeEntryMode = null; // 'titlebar' | 'floating' | null
   let fallbackActive = false;
@@ -513,6 +557,7 @@
         if (result.ok) window.__antigravityHansEntryPos = choice;
         if (pendingEntryChoice !== choice) continue;
         if (result.ok) pendingEntryChoice = null;
+        else if (!cancelled) showTransientToast('本次已切换，入口位置未保存。可重新选择以重试。');
         break;
       }
     } finally {
@@ -542,11 +587,10 @@
       pendingEntryChoice = entryPos;
       void saveEntryChoice();
     }
-    const wasMenuOpen = !!optionsMenu;
-    if (wasMenuOpen) closeOptionsMenu();
+    const restoreFocus = optionsMenu?.contains(document.activeElement);
+    if (optionsMenu) closeOptionsMenu();
     syncEntryUI();
-    updateToggleUI();
-    if (wasMenuOpen) openOptionsMenu();
+    if (restoreFocus) currentTriggerButton()?.focus?.({ preventScroll: true });
   }
 
   function currentTriggerButton() {
@@ -556,10 +600,10 @@
   function updateToggleUI() {
     refreshMenu?.();
     if (toggleButton) {
-      // 按钮显示“点击后将切换到的语言”
-      const label = lang === 'zh' ? 'EN' : '中';
+      // 按钮与菜单都显示当前语言，提示说明下一次单击的操作。
+      const label = lang === 'zh' ? '中' : 'EN';
       if (toggleButton.textContent !== label) toggleButton.textContent = label;
-      const tip = (lang === 'zh' ? '单击切换为英文' : '单击切换为中文') + '；双击或右键打开选项（Antigravity-Hans）';
+      const tip = (lang === 'zh' ? '当前语言：中文，单击切换为 English' : '当前语言：English，单击切换为中文') + '；双击或右键打开选项（Antigravity-Hans）';
       if (toggleButton.title !== tip) toggleButton.title = tip;
       if (toggleButton.getAttribute('aria-label') !== tip) toggleButton.setAttribute('aria-label', tip);
     }
@@ -577,7 +621,7 @@
     optionsMenu = null;
     refreshMenu = null;
     activeTriggerEl = null;
-    if (titlebarButton) titlebarButton.setAttribute('aria-expanded', 'false');
+    trigger?.setAttribute('aria-expanded', 'false');
     if (restoreFocus) trigger?.focus?.({ preventScroll: true });
   }
 
@@ -595,12 +639,13 @@
 
     const dialog = document.createElement('div');
     dialog.setAttribute('role', 'dialog');
+    applyHansThemeTokens(dialog);
     dialog.setAttribute('aria-modal', 'true');
     dialog.setAttribute('aria-label', titleText);
     Object.assign(dialog.style, {
       width: 'min(420px, calc(100vw - 32px))', maxHeight: 'calc(100vh - 48px)', overflowY: 'auto',
-      borderRadius: '12px', background: '#202124', color: '#e8eaed',
-      border: '1px solid rgba(255,255,255,0.16)', boxShadow: '0 16px 40px rgba(0,0,0,0.55)',
+      borderRadius: '12px', background: 'var(--hans-surface)', color: 'var(--hans-text)',
+      border: '1px solid var(--hans-border)', boxShadow: '0 16px 40px rgba(0,0,0,0.55)',
       padding: '16px 18px', userSelect: 'text',
     });
 
@@ -614,13 +659,13 @@
     closeBtn.textContent = '✕';
     closeBtn.setAttribute('aria-label', '关闭');
     Object.assign(closeBtn.style, {
-      background: 'transparent', border: 'none', color: '#9aa0a6', cursor: 'pointer',
+      background: 'transparent', border: 'none', color: 'var(--hans-muted)', cursor: 'pointer',
       fontSize: '14px', padding: '2px 6px', borderRadius: '6px',
     });
     header.append(hTitle, closeBtn);
 
     const body = document.createElement('div');
-    Object.assign(body.style, { fontSize: '13px', color: '#d2d5da' });
+    Object.assign(body.style, { fontSize: '13px', color: 'var(--hans-text)' });
     const footer = document.createElement('div');
     Object.assign(footer.style, { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px', flexWrap: 'wrap' });
 
@@ -630,9 +675,9 @@
       b.textContent = label;
       Object.assign(b.style, {
         padding: '6px 12px', borderRadius: '6px', fontSize: '12px', fontWeight: '500', cursor: 'pointer',
-        border: danger ? '1px solid rgba(242,139,130,0.5)' : '1px solid rgba(255,255,255,0.18)',
-        background: danger ? 'rgba(217,48,37,0.22)' : (primary ? '#8ab4f8' : 'rgba(255,255,255,0.08)'),
-        color: danger ? '#f6aea9' : (primary ? '#171717' : '#e8eaed'),
+        border: '1px solid ' + (danger ? 'var(--hans-danger)' : primary ? 'var(--hans-focus)' : 'var(--hans-border)'),
+        background: 'var(--hans-hover)',
+        color: danger ? 'var(--hans-danger)' : 'var(--hans-text)',
       });
       return b;
     };
@@ -640,12 +685,22 @@
     const close = (restoreFocus = true) => {
       document.removeEventListener('keydown', onModalKey, true);
       backdrop.remove();
-      if (modalOverlay === backdrop) modalOverlay = null;
-      closeHansModal = null;
+      if (modalOverlay === backdrop) {
+        modalOverlay = null;
+        closeHansModal = null;
+      }
       if (restoreFocus) trigger?.focus?.({ preventScroll: true });
     };
     const onModalKey = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+      if (e.key !== 'Tab') return;
+      const controls = [...dialog.querySelectorAll('button:not([disabled]), a[href]')];
+      const first = controls[0];
+      const last = controls.at(-1);
+      if (e.shiftKey ? document.activeElement === first : document.activeElement === last) {
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
+      }
     };
     closeBtn.addEventListener('click', () => close(true));
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(true); });
@@ -681,7 +736,7 @@
         } else if (!res.ok) {
           const errDiv = document.createElement('div');
           errDiv.style.marginTop = '8px';
-          errDiv.style.color = '#f6aea9';
+          errDiv.style.color = 'var(--hans-danger)';
           errDiv.textContent = '查询失败：' + (res.error || '未知错误');
           body.appendChild(errDiv);
         } else {
@@ -690,7 +745,7 @@
           line2.textContent = '最新稳定版：' + (res.latestVersion || '未知');
           const status = document.createElement('div');
           status.style.marginTop = '8px';
-          status.style.color = res.hasUpdate ? '#8ab4f8' : '#81c995';
+          status.style.color = res.hasUpdate ? 'var(--hans-selected)' : 'var(--hans-success)';
           status.textContent = res.hasUpdate ? '发现新版本，可前往发布页下载更新。' : '当前已是最新稳定版。';
           body.append(line2, status);
         }
@@ -703,7 +758,7 @@
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         link.textContent = url;
-        link.style.color = '#8ab4f8';
+        link.style.color = 'var(--hans-selected)';
         link.style.wordBreak = 'break-all';
         linkWrap.append('发布页：', link);
         body.appendChild(linkWrap);
@@ -778,7 +833,7 @@
 
       const tip = document.createElement('div');
       tip.style.marginTop = '10px';
-      tip.style.color = '#fde293';
+      tip.style.color = 'var(--hans-warning)';
       tip.textContent = '提示：如果将来官方推出中文支持，建议先试用官方中文，再决定是否卸载 Antigravity-Hans。';
 
       body.append(ver, pros, cons, tip);
@@ -805,7 +860,7 @@
       p1.textContent = '本操作不会自动删除任何文件，仅会在系统文件管理器中定位 Antigravity-Hans 程序位置，由您自行移除。';
       const p2 = document.createElement('div');
       p2.style.marginTop = '8px';
-      p2.style.color = '#fde293';
+      p2.style.color = 'var(--hans-warning)';
       p2.textContent = '若您曾经使用过 IDE 静态补丁，请务必先运行 antigravity-hans --patch 并执行「还原官方状态」，再删除程序。';
       body.append(p1, p2);
     }, (footer, { makeBtn, close }) => {
@@ -842,12 +897,13 @@
         revealBtn.disabled = true;
         revealBtn.textContent = '正在定位…';
         const res = await callBridge('revealUninstall', 6000);
-        const statusEl = modalOverlay?.querySelector('[data-hans-uninstall-status]');
+        if (!revealBtn.isConnected) return;
+        const statusEl = revealBtn.closest('[role=dialog]')?.querySelector('[data-hans-uninstall-status]');
         if (!res.ok) {
           revealBtn.disabled = false;
           revealBtn.textContent = '在文件管理器中显示';
           if (statusEl) {
-            statusEl.style.color = '#f6aea9';
+            statusEl.style.color = 'var(--hans-danger)';
             statusEl.textContent = '定位失败：' + (res.error || '未知错误');
           }
           return;
@@ -859,68 +915,40 @@
     });
   }
 
-  function openOptionsMenu(triggerEl, viaKeyboard = false) {
+  function openOptionsMenu(triggerEl, focusCurrent = false) {
     const trigger = triggerEl || currentTriggerButton();
     if (!trigger) return;
     if (optionsMenu) { closeOptionsMenu(); return; }
     activeTriggerEl = trigger;
-    // 主题变量只定义在 .monaco-workbench 作用域内，菜单挂在 body 上取不到，这里先解析成具体色值再写入。
-    const themeRoot = document.querySelector ? document.querySelector('.monaco-workbench') : null;
-    const themeRootStyle = themeRoot ? getComputedStyle(themeRoot) : null;
-    const themeColor = (name, fallback) => {
-      if (!themeRootStyle || typeof themeRootStyle.getPropertyValue !== 'function') return fallback;
-      return themeRootStyle.getPropertyValue(name).trim() || fallback;
-    };
-    const theme = {
-      background: themeColor('--vscode-menu-background', 'rgba(32,33,36,0.96)'),
-      foreground: themeColor('--vscode-menu-foreground', '#e8eaed'),
-      border: themeColor('--vscode-menu-border', 'rgba(255,255,255,0.14)'),
-      separator: themeColor('--vscode-menu-separatorBackground', 'rgba(255,255,255,0.12)'),
-      highlight: themeColor('--vscode-menu-selectionBackground', 'rgba(255,255,255,0.08)'),
-      highlightForeground: themeColor('--vscode-menu-selectionForeground', '#e8eaed'),
-      hover: themeColor('--vscode-list-hoverBackground', 'rgba(255,255,255,0.06)'),
-      accent: themeColor('--vscode-focusBorder', '#8ab4f8'),
-      muted: themeColor('--vscode-descriptionForeground', 'rgba(232,234,237,0.65)'),
-      danger: themeColor('--vscode-errorForeground', '#f6aea9'),
-    };
     const menu = document.createElement('div');
     menu.setAttribute('data-agy-hans-ui', '');
     menu.setAttribute('role', 'menu');
+    applyHansThemeTokens(menu);
+    menu.setAttribute('aria-label', '汉化选项');
+    menu.tabIndex = -1;
     Object.assign(menu.style, {
-      position: 'fixed', zIndex: '2147483647', minWidth: '236px', maxWidth: '296px', padding: '6px',
-      boxSizing: 'border-box',
-      borderRadius: '10px', background: theme.background, color: theme.foreground,
-      border: '1px solid ' + theme.border, boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+      position: 'fixed', zIndex: '2147483647', maxWidth: 'min(296px, calc(100vw - 8px))', padding: '6px',
+      borderRadius: '10px', background: 'var(--hans-surface)', color: 'var(--hans-text)',
+      border: '1px solid var(--hans-border)', boxSizing: 'border-box',
+      minWidth: 'min(236px, calc(100vw - 8px))', maxHeight: 'calc(100vh - 8px)', overflowY: 'auto', boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
       font: '13px/1.4 system-ui, -apple-system, sans-serif', userSelect: 'none',
     });
     menu.style.setProperty('-webkit-app-region', 'no-drag');
-    menu.style.setProperty('--agy-hans-hover-bg', theme.hover);
-    menu.style.setProperty('--agy-hans-focus-bg', theme.highlight);
-    menu.style.setProperty('--agy-hans-focus-fg', theme.highlightForeground);
-    menu.style.setProperty('--agy-hans-accent', theme.accent);
-
-    // 键盘导航进入焦点态；指针一旦移动就退出，避免焦点行与悬停行同时高亮。
-    menu.addEventListener('keydown', () => {
-      menu.setAttribute('data-agy-hans-kbd', '');
-      if (!rows.includes(document.activeElement)) rows[0]?.focus?.({ preventScroll: true });
-    }, true);
-    menu.addEventListener('pointermove', () => menu.removeAttribute('data-agy-hans-kbd'), true);
-    menu.addEventListener('pointerdown', () => menu.removeAttribute('data-agy-hans-kbd'), true);
-    // 点击菜单自身空白区域（非条目）同样关闭。
+    // 点击菜单空白（非条目）区域同样关闭菜单。
     menu.addEventListener('pointerdown', (e) => {
-      if (!e.target?.closest?.('[data-agy-hans-row]')) closeOptionsMenu();
+      if (!e.target?.closest?.('[data-hans-menu-row]')) closeOptionsMenu();
     }, true);
 
     const rows = [];
     const makeRow = (role, onSelect) => {
       const row = document.createElement('div');
       row.setAttribute('role', role);
-      row.setAttribute('data-agy-hans-row', '');
-      row.tabIndex = 0;
+      row.setAttribute('data-hans-menu-row', '');
+      row.tabIndex = -1;
       Object.assign(row.style, { display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '7px 8px', borderRadius: '6px', cursor: 'pointer', outline: 'none' });
       const mark = document.createElement('span');
-      mark.setAttribute('data-agy-hans-focus-fg', '');
-      Object.assign(mark.style, { width: '16px', flex: '0 0 16px', textAlign: 'center', fontSize: '12px', lineHeight: '18px', color: theme.muted });
+      mark.setAttribute('aria-hidden', 'true');
+      Object.assign(mark.style, { width: '16px', flex: '0 0 16px', textAlign: 'center', color: 'var(--hans-selected)' });
       const body = document.createElement('span');
       row.append(mark, body);
       row.addEventListener('click', (e) => { e.stopPropagation(); onSelect(); });
@@ -936,101 +964,104 @@
     };
     const makeDivider = () => {
       const divider = document.createElement('div');
-      Object.assign(divider.style, { height: '1px', margin: '4px 6px', background: theme.separator });
+      Object.assign(divider.style, { height: '1px', margin: '4px 6px', background: 'var(--hans-border)' });
       return divider;
     };
     const makeHint = (text) => {
       const el = document.createElement('div');
       el.textContent = text;
-      el.setAttribute('data-agy-hans-focus-fg', '');
-      Object.assign(el.style, { fontSize: '11px', color: theme.muted, marginTop: '2px' });
+      Object.assign(el.style, { fontSize: '11px', color: 'var(--hans-muted)', marginTop: '2px' });
       return el;
     };
 
-    const zh = makeRow('menuitemradio', () => setLang('zh'));
+    const makeGroup = (label, ...items) => {
+      const group = document.createElement('div');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', label);
+      const heading = document.createElement('div');
+      heading.setAttribute('aria-hidden', 'true');
+      heading.textContent = label;
+      Object.assign(heading.style, { padding: '4px 8px', color: 'var(--hans-muted)', fontSize: '11px' });
+      group.append(heading, ...items);
+      return group;
+    };
+    const selectLanguage = (next) => {
+      closeOptionsMenu(true);
+      setLang(next);
+    };
+    const zh = makeRow('menuitemradio', () => selectLanguage('zh'));
     zh.body.textContent = '中文';
-    zh.body.setAttribute('data-agy-hans-primary', '');
-    const en = makeRow('menuitemradio', () => setLang('en'));
+    const en = makeRow('menuitemradio', () => selectLanguage('en'));
     en.body.textContent = 'English';
-    en.body.setAttribute('data-agy-hans-primary', '');
 
     const labels = makeRow('menuitemcheckbox', () => setEnglishLabels(!englishLabels));
     const labelsTitle = document.createElement('div');
     labelsTitle.textContent = '选项名保留英文';
-    labelsTitle.setAttribute('data-agy-hans-primary', '');
     labels.body.append(labelsTitle, makeHint('权限模式与模型档位保留英文（仅中文界面生效）'));
 
     const posTitlebar = makeRow('menuitemradio', () => setEntryPos('titlebar'));
-    posTitlebar.body.textContent = '标题栏（汉化 ▾）';
-    posTitlebar.body.setAttribute('data-agy-hans-primary', '');
+    const posTitlebarLabel = document.createElement('div');
+    posTitlebarLabel.textContent = '标题栏（汉化 ▾）';
+    const posTitlebarHint = document.createElement('div');
+    Object.assign(posTitlebarHint.style, { fontSize: '11px', color: 'var(--hans-muted)', marginTop: '2px' });
+    posTitlebar.body.append(posTitlebarLabel, posTitlebarHint);
+
     const posFloating = makeRow('menuitemradio', () => setEntryPos('floating'));
     posFloating.body.textContent = '悬浮圆钮（中 / EN）';
-    posFloating.body.setAttribute('data-agy-hans-primary', '');
-    // 入口说明默认隐藏，仅在自动回退圆钮时出现，避免与悬停项混淆。
-    const entryHint = document.createElement('div');
-    entryHint.setAttribute('data-agy-hans-focus-fg', '');
-    Object.assign(entryHint.style, { padding: '0 8px 4px 32px', fontSize: '11px', color: theme.muted });
 
     const checkUpdateRow = makeRow('menuitem', () => { closeOptionsMenu(); showCheckUpdateDialog(); });
     const updateLabel = document.createElement('span');
     updateLabel.textContent = '检查汉化更新';
-    updateLabel.setAttribute('data-agy-hans-primary', '');
     const updateVersion = document.createElement('span');
-    updateVersion.setAttribute('data-agy-hans-focus-fg', '');
-    Object.assign(updateVersion.style, { marginLeft: 'auto', paddingLeft: '12px', fontSize: '11px', color: theme.muted, whiteSpace: 'nowrap' });
+    Object.assign(updateVersion.style, { marginLeft: 'auto', paddingLeft: '12px', fontSize: '11px', color: 'var(--hans-muted)', whiteSpace: 'nowrap' });
     Object.assign(checkUpdateRow.body.style, { display: 'flex', alignItems: 'center', flex: '1 1 auto', minWidth: '0' });
     checkUpdateRow.body.append(updateLabel, updateVersion);
 
     const exitRow = makeRow('menuitem', () => { closeOptionsMenu(); showExitInjectionDialog(); });
     exitRow.body.textContent = '退出汉化注入';
-    exitRow.body.setAttribute('data-agy-hans-focus-fg', '');
-    exitRow.body.style.color = theme.danger;
+    exitRow.body.style.color = 'var(--hans-danger)';
     const aboutRow = makeRow('menuitem', () => { closeOptionsMenu(); showAboutDialog(); });
     aboutRow.body.textContent = '关于 Antigravity-Hans';
 
     menu.append(
-      zh.row, en.row,
+      makeGroup('界面语言', zh.row, en.row),
       makeDivider(),
       labels.row,
       makeDivider(),
-      posTitlebar.row, posFloating.row, entryHint,
+      makeGroup('入口位置', posTitlebar.row, posFloating.row),
       makeDivider(),
       checkUpdateRow.row, exitRow.row, aboutRow.row,
     );
 
-    // 选中项用强调色标记与左侧强调条；单选 ●/○、复选 ✓ 保持同一字族与字重。
-    const setMark = (item, on, onGlyph, offGlyph) => {
-      item.mark.textContent = on ? onGlyph : offGlyph;
-      item.mark.style.color = on ? theme.accent : theme.muted;
-      if (on) item.row.setAttribute('data-agy-hans-checked', '');
-      else item.row.removeAttribute('data-agy-hans-checked');
-    };
     refreshMenu = () => {
-      setMark(zh, lang === 'zh', '●', '○');
-      setMark(en, lang === 'en', '●', '○');
-      setMark(labels, englishLabels, '✓', '');
-      setMark(posTitlebar, entryPos === 'titlebar', '●', '○');
-      setMark(posFloating, entryPos === 'floating', '●', '○');
+      zh.mark.textContent = lang === 'zh' ? '✓' : '';
+      en.mark.textContent = lang === 'en' ? '✓' : '';
       zh.row.setAttribute('aria-checked', String(lang === 'zh'));
       en.row.setAttribute('aria-checked', String(lang === 'en'));
+      labels.mark.textContent = englishLabels ? '☑' : '☐';
       labels.row.setAttribute('aria-checked', String(englishLabels));
+      posTitlebar.mark.textContent = entryPos === 'titlebar' ? '✓' : '';
+      posFloating.mark.textContent = entryPos === 'floating' ? '✓' : '';
       posTitlebar.row.setAttribute('aria-checked', String(entryPos === 'titlebar'));
       posFloating.row.setAttribute('aria-checked', String(entryPos === 'floating'));
-      const showFallbackHint = entryPos === 'titlebar' && fallbackActive;
-      entryHint.textContent = '当前窗口较窄或无可用工具栏，已自动改用圆钮';
-      entryHint.style.display = showFallbackHint ? '' : 'none';
+      posTitlebarHint.textContent = (entryPos === 'titlebar' && fallbackActive) ? '当前窗口较窄或无可用工具栏，已自动改用圆钮' : '';
+      posTitlebarHint.hidden = !posTitlebarHint.textContent;
       updateVersion.textContent = window.__antigravityHansVersion || '';
     };
     refreshMenu();
 
     document.body.appendChild(menu);
     optionsMenu = menu;
-    if (titlebarButton) titlebarButton.setAttribute('aria-expanded', 'true');
+    trigger.setAttribute('aria-expanded', 'true');
     positionOptionsMenu();
-    if (viaKeyboard) {
-      menu.setAttribute('data-agy-hans-kbd', '');
-      zh.row.focus?.({ preventScroll: true });
-    }
+    const selectedLanguage = lang === 'zh' ? zh.row : en.row;
+    menu.addEventListener('keydown', (e) => {
+      if (e.target !== menu || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+      e.preventDefault();
+      selectedLanguage.focus?.({ preventScroll: true });
+    });
+    if (focusCurrent) selectedLanguage.focus?.({ preventScroll: true });
+    else menu.focus?.({ preventScroll: true });
   }
 
   // 根据当前入口位置自动定位菜单，并限制在可见区域内
@@ -1099,7 +1130,7 @@
         }
         if (!hasClearance(ideRight, leftPart)) continue;
         const winControls = ideRight.querySelector?.('.window-controls-container');
-        return { container: ideRight, insertBefore: winControls || ideRight.firstElementChild || null, titlebarEl: tb, leftEl: leftPart, winControlsEl: winControls, mode: 'ide' };
+        return { container: ideRight, insertBefore: (winControls?.parentElement === ideRight ? winControls : ideRight.firstElementChild) || null, titlebarEl: tb, leftEl: leftPart, winControlsEl: winControls, mode: 'ide' };
       }
 
       // Antigravity 桌面版标题栏（@container/titlebar）
@@ -1118,7 +1149,8 @@
   function verifyTitlebarButtonGeometry(btn, anchor) {
     if (!btn || !btn.isConnected) return false;
     const r = btn.getBoundingClientRect?.();
-    if (!r || r.width < 36 || r.height < 18 || r.top < 0 || r.bottom > 64) return false;
+    const visibility = window.getComputedStyle?.(btn)?.visibility;
+    if (visibility === 'hidden' || !r || r.width < 36 || r.height < 18 || r.top < 0 || r.bottom > 64) return false;
     if (r.left < 70 || r.right > (window.innerWidth || 0) - 4) return false;
     if (anchor?.leftEl && isElementVisible(anchor.leftEl) && rectsOverlap(r, anchor.leftEl.getBoundingClientRect())) return false;
     if (anchor?.winControlsEl && isElementVisible(anchor.winControlsEl) && rectsOverlap(r, anchor.winControlsEl.getBoundingClientRect())) return false;
@@ -1128,6 +1160,9 @@
   function unmountTitlebarButton() {
     removeTitlebarEntry?.();
     removeTitlebarEntry = null;
+    mountedTitlebar = null;
+    titlebarResizeObserver?.disconnect();
+    titlebarResizeObserver = null;
   }
 
   function unmountFloatingButton() {
@@ -1146,6 +1181,8 @@
 
     const btn = document.createElement('button');
     btn.type = 'button';
+    btn.setAttribute('data-hans-titlebar', '');
+    applyHansThemeTokens(btn);
     btn.setAttribute('data-agy-hans-ui', '');
     btn.setAttribute('aria-haspopup', 'menu');
     btn.setAttribute('aria-expanded', 'false');
@@ -1162,7 +1199,7 @@
       margin: isToolbarEntry ? '0 2px 0 0' : '0 2px',
       borderRadius: isToolbarEntry ? '5px' : '6px',
       border: skin.border, background: skin.background, alignSelf: isToolbarEntry ? 'center' : 'auto',
-      color: 'inherit',
+      color: isToolbarEntry ? 'inherit' : 'var(--hans-text)',
       font: isToolbarEntry ? '500 11px/1 system-ui, -apple-system, sans-serif' : '500 12px/1 system-ui, -apple-system, sans-serif',
       cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap', flexShrink: '0',
     });
@@ -1178,7 +1215,7 @@
     Object.assign(caret.style, { fontSize: isToolbarEntry ? '8px' : '10px', lineHeight: '1', marginLeft: '2px' });
     btn.append(label, caret);
 
-    const onClick = (e) => { e.stopPropagation(); openOptionsMenu(btn); };
+    const onClick = (e) => { e.stopPropagation(); openOptionsMenu(btn, e.detail === 0); };
     const onKeyDown = (e) => {
       if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -1190,12 +1227,21 @@
     btn.addEventListener('click', onClick);
     btn.addEventListener('keydown', onKeyDown);
 
-    anchor.container.insertBefore(btn, anchor.insertBefore || null);
+    const ref = anchor.insertBefore;
+    anchor.container.insertBefore(btn, ref?.parentElement === anchor.container ? ref : null);
     titlebarButton = btn;
     if (!verifyTitlebarButtonGeometry(btn, anchor)) {
       btn.remove();
       titlebarButton = null;
       return false;
+    }
+    mountedTitlebar = anchor.titlebarEl;
+    if (typeof ResizeObserver === 'function') {
+      titlebarResizeObserver = new ResizeObserver(() => {
+        if (!cancelled && mountedTitlebar === anchor.titlebarEl) syncEntryUI();
+      });
+      titlebarResizeObserver.observe(mountedTitlebar);
+      titlebarResizeObserver.observe(btn);
     }
     removeTitlebarEntry = () => {
       if (activeTriggerEl === btn) closeOptionsMenu();
@@ -1218,11 +1264,12 @@
     btn.type = 'button';
     btn.setAttribute('data-agy-hans-ui', '');
     btn.setAttribute('aria-haspopup', 'menu');
+    btn.setAttribute('aria-expanded', 'false');
     Object.assign(btn.style, {
       position: 'fixed', zIndex: '2147483647', width: SIZE + 'px', height: SIZE + 'px',
-      padding: '0', margin: '0', borderRadius: '50%', border: '1px solid rgba(255,255,255,0.28)',
-      background: 'rgba(32,33,36,0.72)', color: '#fff', font: '600 12px/1 system-ui, -apple-system, sans-serif',
-      cursor: 'pointer', opacity: '0.45', userSelect: 'none', touchAction: 'none',
+      padding: '0', margin: '0', borderRadius: '50%', border: '1px solid var(--hans-border)',
+      background: 'var(--hans-surface)', color: 'var(--hans-text)', font: '600 12px/1 system-ui, -apple-system, sans-serif',
+      cursor: 'pointer', opacity: '0.92', userSelect: 'none', touchAction: 'none',
       boxShadow: '0 2px 8px rgba(0,0,0,0.3)', transition: 'opacity .15s', webkitAppRegion: 'no-drag',
     });
     btn.style.setProperty('-webkit-app-region', 'no-drag');
@@ -1252,7 +1299,7 @@
     };
 
     const onEnter = () => { btn.style.opacity = '1'; };
-    const onLeave = () => { if (!drag) btn.style.opacity = '0.45'; };
+    const onLeave = () => { if (!drag) btn.style.opacity = '0.92'; };
     let drag = null;
     const onDown = (e) => {
       if (e.button !== 0) return;
@@ -1284,13 +1331,24 @@
     const onClick = (e) => { e.stopPropagation(); if (e.detail === 0) toggleLang(); };
     // 右键或键盘菜单键：直接打开选项菜单
     const onContextMenu = (e) => { e.preventDefault(); e.stopPropagation(); openOptionsMenu(btn); };
-    const onResize = () => { placeAt(parseFloat(btn.style.left), parseFloat(btn.style.top)); };
+    const onResize = () => {
+      placeAt(parseFloat(btn.style.left), parseFloat(btn.style.top));
+      if (activeTriggerEl === btn) positionOptionsMenu();
+    };
+    const onKeyDown = (e) => {
+      if (e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!optionsMenu) openOptionsMenu(btn, true);
+    };
 
     btn.addEventListener('pointerenter', onEnter);
     btn.addEventListener('pointerleave', onLeave);
     btn.addEventListener('pointerdown', onDown);
     btn.addEventListener('pointermove', onMove);
     btn.addEventListener('pointerup', onUp);
+    btn.addEventListener('lostpointercapture', () => { drag = null; });
+    btn.addEventListener('keydown', onKeyDown);
     btn.addEventListener('click', onClick);
     btn.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('resize', onResize);
@@ -1339,14 +1397,17 @@
     const entryDetached = (titlebarButton && !titlebarButton.isConnected) ||
       (toggleButton && !toggleButton.isConnected);
     if (!entryDetached) {
-      if (entryPos !== 'titlebar' || titlebarButton) return;
+      if (entryPos !== 'titlebar') return;
       // 只有宿主结构变化才重试；失败的插入和圆钮自身更新会产生自己的变更通知。
       const hostChanged = mutations.some((mutation) => {
         if (mutation.target.closest?.('[data-agy-hans-ui]')) return false;
         if (mutation.type === 'attributes') {
-          return mutation.attributeName === 'class' || mutation.attributeName === 'id';
+          if (!['class', 'id', 'hidden'].includes(mutation.attributeName)) return false;
+          return !mountedTitlebar || mountedTitlebar.contains(mutation.target) ||
+            mutation.target.contains?.(mountedTitlebar);
         }
         if (mutation.type !== 'childList') return false;
+        if (mountedTitlebar && !mountedTitlebar.contains(mutation.target)) return false;
         const isHostElement = (node) => node.nodeType === Node.ELEMENT_NODE &&
           node.getAttribute?.('data-agy-hans-ui') == null;
         return Array.prototype.some.call(mutation.addedNodes, isHostElement) ||
@@ -1365,6 +1426,7 @@
     if (/^data:/i.test(window.location?.href || '')) return;
     try { if (window.top !== window) return; } catch (_e) { return; }
 
+    ensureHansTheme();
     const onDocPointerDown = (e) => {
       const trigger = activeTriggerEl || currentTriggerButton();
       if (optionsMenu && !optionsMenu.contains(e.target) && e.target !== trigger) closeOptionsMenu();
@@ -1372,6 +1434,7 @@
     // 点击智能体侧栏等跨域子帧不会触发本页 pointerdown，窗口失焦时同样收起菜单。
     const onWindowBlur = () => closeOptionsMenu();
     const onKeyDown = (e) => {
+      if (e.key === 'Tab' && optionsMenu) closeOptionsMenu(true);
       if (e.key === 'Escape' && optionsMenu) {
         e.preventDefault();
         e.stopPropagation();
@@ -1387,7 +1450,6 @@
       updateToggleUI();
     };
 
-    ensureUiStyles();
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('blur', onWindowBlur);
     document.addEventListener('fullscreenchange', onViewportChange);
@@ -1409,9 +1471,8 @@
       closeOptionsMenu();
       unmountTitlebarButton();
       unmountFloatingButton();
-      if (typeof document.getElementById === 'function') {
-        document.getElementById(UI_STYLE_ID)?.remove();
-      }
+      hansThemeStyle?.remove();
+      hansThemeStyle = null;
       activeEntryMode = null;
       removeToggleUI = null;
     };
@@ -1511,7 +1572,7 @@
       characterData: true,
       attributes: true,
       // 监听容器身份变化。Settings 页面经常先挂载空节点，再异步补 class/id。
-      attributeFilter: ['aria-label', 'title', 'placeholder', 'alt', 'class', 'id', 'role', 'data-testid', 'data-markdown-root', 'data-bubble-side'],
+      attributeFilter: ['aria-label', 'title', 'placeholder', 'alt', 'class', 'id', 'role', 'data-testid', 'data-markdown-root', 'data-bubble-side', 'hidden'],
     });
     mountToggleUI();
   }

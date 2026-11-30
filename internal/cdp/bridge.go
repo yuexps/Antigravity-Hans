@@ -58,10 +58,10 @@ type bridgeDeps struct {
 	httpClient    *http.Client
 	executable    func() (string, error)
 	revealFile    func(string) error
-	onExit        func(callerTargetID string) (otherCount int, restoredCount int)
+	onExit        func(callerTargetID string) (otherCount, restoredCount int, started bool)
 }
 
-func defaultBridgeDeps(cfg app.Config, version string, onExit func(string) (int, int)) bridgeDeps {
+func defaultBridgeDeps(cfg app.Config, version string, onExit func(string) (int, int, bool)) bridgeDeps {
 	if strings.TrimSpace(version) == "" {
 		version = "dev"
 	}
@@ -145,9 +145,12 @@ func handleBridgeAction(ctx context.Context, rawPayload string, callerTargetID s
 	case "checkUpdate":
 		return req.ID, queryUpstreamRelease(ctx, deps)
 	case "exitInjection":
-		otherCount, restoredCount := 0, 0
-		if deps.onExit != nil {
-			otherCount, restoredCount = deps.onExit(callerTargetID)
+		if deps.onExit == nil {
+			return req.ID, bridgeResponse{Error: "当前没有可退出的汉化监视"}
+		}
+		otherCount, restoredCount, started := deps.onExit(callerTargetID)
+		if !started {
+			return req.ID, bridgeResponse{Error: "正在退出汉化注入"}
 		}
 		return req.ID, bridgeResponse{
 			OK:                 true,
