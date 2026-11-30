@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"runtime"
@@ -9,6 +10,7 @@ import (
 
 	"antigravity-hans/internal/app"
 	"antigravity-hans/internal/cdp"
+	"antigravity-hans/internal/daemon"
 	"antigravity-hans/internal/patch"
 	"antigravity-hans/internal/shortcut"
 )
@@ -28,12 +30,17 @@ func getBanner(version string) string {
 
 // RunMainMenu 启动交互式主菜单。
 func RunMainMenu(version, overlaySource string, trustCustom bool) {
+	RunMainMenuContext(context.Background(), version, overlaySource, trustCustom)
+}
+
+// RunMainMenuContext 将取消信号传给动态监视。
+func RunMainMenuContext(ctx context.Context, version, overlaySource string, trustCustom bool) {
 	reader := bufio.NewReader(os.Stdin)
 
 	patch.CheckAndPromptZhLangPack(reader)
 	clearScreen()
 
-	for {
+	for ctx.Err() == nil {
 		fmt.Print(getBanner(version))
 		fmt.Println("Antigravity-Hans 启动器")
 		fmt.Println("----------------------------------------")
@@ -42,31 +49,35 @@ func RunMainMenu(version, overlaySource string, trustCustom bool) {
 		fmt.Println("3. 静态补丁管理 (仅支持 IDE)")
 		shortcutType := shortcutTypeLabelForOS(runtime.GOOS)
 		fmt.Printf("4. 生成%s快捷启动方式\n", shortcutType)
-		lastChoice := 4
+		fmt.Println("5. 后台守护服务管理 (自动接管与运行状态)")
+		lastChoice := 5
 		if app.IsWindows {
-			fmt.Println("5. 启动 Antigravity (动态汉化，自动代理)")
-			fmt.Println("6. 启动 Antigravity IDE (动态汉化，自动代理)")
-			lastChoice = 6
+			fmt.Println("6. 启动 Antigravity (动态汉化，自动代理)")
+			fmt.Println("7. 启动 Antigravity IDE (动态汉化，自动代理)")
+			lastChoice = 7
 		}
 		fmt.Println("0. 退出")
 		fmt.Println("----------------------------------------")
 		fmt.Printf("\n请选择 (0-%d): ", lastChoice)
 
-		line, _ := reader.ReadString('\n')
+		line, err := reader.ReadString('\n')
+		if (err != nil && line == "") || ctx.Err() != nil {
+			return
+		}
 		choice := strings.TrimSpace(line)
 
 		switch choice {
-		case "1", "2", "5", "6":
+		case "1", "2", "6", "7":
 			cfg := app.DefaultNormal()
-			if choice == "2" || choice == "6" {
+			if choice == "2" || choice == "7" {
 				cfg = app.DefaultIDE()
 			}
-			withProxy := choice == "5" || choice == "6"
+			withProxy := choice == "6" || choice == "7"
 			if withProxy && !app.IsWindows {
 				fmt.Println("[错误] 自动代理启动仅支持 Windows。")
 			} else {
 				fmt.Printf("\n正在启动 %s 动态汉化...\n", cfg.Name)
-				cdp.Run(cfg, overlaySource, cdp.RunOptions{Interactive: true, WithProxy: withProxy, Version: version}, reader)
+				cdp.RunContext(ctx, cfg, overlaySource, cdp.RunOptions{Interactive: true, WithProxy: withProxy, Version: version}, reader)
 			}
 			pressEnterToContinue(reader)
 		case "3":
@@ -75,9 +86,11 @@ func RunMainMenu(version, overlaySource string, trustCustom bool) {
 		case "4":
 			runShortcutMenu(reader, shortcutType, trustCustom)
 			pressEnterToContinue(reader)
+		case "5":
+			runServiceMenu(ctx, reader, trustCustom)
 		case "0", "q", "Q", "exit":
 			fmt.Println("\n感谢使用 Antigravity 汉化工具，再见！")
-			os.Exit(0)
+			return
 		default:
 			if choice != "" {
 				fmt.Println("\n[提示] 无效的选择，请重新输入。")
@@ -85,6 +98,46 @@ func RunMainMenu(version, overlaySource string, trustCustom bool) {
 			}
 		}
 		clearScreen()
+	}
+}
+
+func runServiceMenu(ctx context.Context, reader *bufio.Reader, trustCustom bool) {
+	for ctx.Err() == nil {
+		fmt.Println("\n后台守护服务管理")
+		fmt.Println(" 1. 安装（仅 Antigravity）")
+		fmt.Println(" 2. 安装（同时托管 Antigravity IDE）")
+		fmt.Println(" 3. 查看状态")
+		fmt.Println(" 4. 卸载")
+		if app.IsMac || app.IsWindows {
+			fmt.Println(" 安装后可在 macOS 菜单栏或 Windows 系统托盘查看守护状态。")
+		}
+		fmt.Println(" 0. 返回主菜单")
+		fmt.Print("请选择 (0-4): ")
+		line, err := reader.ReadString('\n')
+		if (err != nil && line == "") || ctx.Err() != nil {
+			return
+		}
+		cfg := daemon.ServiceConfig{App: true, TrustCustomTranslations: trustCustom}
+		var action daemon.ServiceAction
+		switch strings.TrimSpace(line) {
+		case "1":
+			action = daemon.ServiceInstall
+		case "2":
+			action = daemon.ServiceInstall
+			cfg.IDE = true
+		case "3":
+			action = daemon.ServiceStatus
+		case "4":
+			action = daemon.ServiceUninstall
+		case "0":
+			return
+		default:
+			fmt.Println("[提示] 无效的选择，请重新输入。")
+			continue
+		}
+		if err := daemon.ManageService(action, cfg); err != nil {
+			fmt.Printf("[错误] %v\n", err)
+		}
 	}
 }
 

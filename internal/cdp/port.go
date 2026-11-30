@@ -15,6 +15,12 @@ import (
 
 const portFallbackCount = 4
 
+// FindCDPPort 查找已经开启且归属于目标应用的调试端口。
+func FindCDPPort(cfg app.Config) (int, bool) { return findCDPPort(cfg) }
+
+// SelectFreePort 从首选端口及其备用端口中寻找一个空闲端口。
+func SelectFreePort(preferred int) (int, bool) { return selectFreePort(preferred) }
+
 // candidatePorts 返回首选端口及其备用端口。
 func candidatePorts(preferred int) []int {
 	ports := make([]int, 0, portFallbackCount+1)
@@ -35,16 +41,41 @@ func isPortFree(port int) bool {
 
 // findCDPPort 在候选端口与本进程监听端口中寻找已提供 CDP 服务的端口。
 func findCDPPort(cfg app.Config) (int, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	return findCDPPortContext(context.Background(), cfg)
+}
+
+func findCDPPortContext(parent context.Context, cfg app.Config) (int, bool) {
+	return findOwnedCDPPort(parent, cfg, 0)
+}
+
+// FindProcessCDPPort 在已核验的主进程上查找调试端口。
+func FindProcessCDPPort(ctx context.Context, cfg app.Config, pid int32) (int, bool) {
+	if pid <= 0 {
+		return 0, false
+	}
+	return findOwnedCDPPort(ctx, cfg, pid)
+}
+
+func findOwnedCDPPort(parent context.Context, cfg app.Config, pid int32) (int, bool) {
+	ctx, cancel := context.WithTimeout(parent, 3*time.Second)
 	defer cancel()
-	connections, err := procnet.ConnectionsWithContext(ctx, "tcp")
+	connections, err := procnet.ConnectionsPidWithContext(ctx, "tcp", pid)
 	if err != nil {
 		return 0, false
 	}
 	owners := make(map[int]bool)
 	for _, connection := range connections {
+		if ctx.Err() != nil {
+			return 0, false
+		}
 		port := int(connection.Laddr.Port)
 		if connection.Status != "LISTEN" || !isLoopbackHost(connection.Laddr.IP) {
+			continue
+		}
+		if pid != 0 {
+			if connection.Pid == pid {
+				owners[port] = true
+			}
 			continue
 		}
 		p, err := goprocess.NewProcess(connection.Pid)
@@ -58,16 +89,21 @@ func findCDPPort(cfg app.Config) (int, bool) {
 		}
 	}
 	var additional []int
-	if !cfg.IsIDE() && cfg.Name == app.DefaultNormal().Name {
+	browserOnly := pid != 0 || (!cfg.IsIDE() && cfg.Name == app.DefaultNormal().Name)
+	if browserOnly {
 		for port := range owners {
 			additional = append(additional, port)
 		}
 		sort.Ints(additional)
 	}
-	return findCDPPortWithOwner(cfg, func(port int) bool { return owners[port] }, additional...)
+	return findCDPPortWithOwnerContext(ctx, cfg, browserOnly, func(port int) bool { return owners[port] }, additional...)
 }
 
 func findCDPPortWithOwner(cfg app.Config, belongsToApp func(int) bool, additional ...int) (int, bool) {
+	return findCDPPortWithOwnerContext(context.Background(), cfg, !cfg.IsIDE() && cfg.Name == app.DefaultNormal().Name, belongsToApp, additional...)
+}
+
+func findCDPPortWithOwnerContext(ctx context.Context, cfg app.Config, browserOnly bool, belongsToApp func(int) bool, additional ...int) (int, bool) {
 	ports := append(candidatePorts(cfg.Port), additional...)
 	seen := make(map[int]bool)
 	for _, port := range ports {
@@ -78,13 +114,13 @@ func findCDPPortWithOwner(cfg app.Config, belongsToApp func(int) bool, additiona
 		if !belongsToApp(port) {
 			continue
 		}
-		for _, target := range CheckPort(port) {
+		for _, target := range checkPortContext(ctx, port) {
 			if isTargetPage(target.URL, cfg.Name) {
 				return port, true
 			}
 		}
-		if !cfg.IsIDE() && cfg.Name == app.DefaultNormal().Name {
-			if _, err := getBrowserWSURL(port); err == nil {
+		if browserOnly {
+			if _, err := getBrowserWSURLContext(ctx, port); err == nil {
 				return port, true
 			}
 		}

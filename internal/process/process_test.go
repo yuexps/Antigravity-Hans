@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"sync"
 	"testing"
@@ -14,6 +15,46 @@ import (
 
 	"antigravity-hans/internal/app"
 )
+
+func TestFilterPreservedLaunchArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  []string
+		want []string
+	}{
+		{"空参数", nil, nil},
+		{"调试端口与 LaunchServices", []string{"app", "-psn_0_123", "--remote-debugging-port=58321", "--remote-debugging-port", "58322", "/用户/我的项目"}, []string{"/用户/我的项目"}},
+		{"其它调试与代理开关", []string{"app", "--remote-debugging-address", "127.0.0.1", "--remote-allow-origins", "http://localhost:3000", "--inspect", "localhost:9229", "--inspect-brk=9230", "--inspect-brk-node", "9231", "--type", "renderer", "--proxy-server", "proxy:3128", "project.code-workspace"}, []string{"project.code-workspace"}},
+		{"保留可选开关后的位置参数", []string{"app", "--inspect", "/path:1234/project", "--remote-debugging-port", "my-folder", "--proxy-server", "C:\\my project", "--reuse-window", "--", "--inspect", "-psn_literal"}, []string{"/path:1234/project", "my-folder", "C:\\my project", "--reuse-window", "--", "--inspect", "-psn_literal"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := FilterPreservedLaunchArgs(tc.raw); !slices.Equal(got, tc.want) {
+				t.Fatalf("得到 %q，期望 %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadActiveMonitor(t *testing.T) {
+	SetMonitorStateDirForTest(t.TempDir())
+	t.Cleanup(func() { SetMonitorStateDirForTest("") })
+	cfg := app.DefaultNormal()
+	if _, ok := ReadActiveMonitor(cfg); ok {
+		t.Fatal("空状态目录不应报告活动监视器")
+	}
+	release, ok := AcquireMonitorLock(cfg)
+	if !ok {
+		t.Fatal("测试无法获得监视器锁")
+	}
+	defer release()
+	if pid, ok := ReadActiveMonitor(cfg); !ok || pid != int32(os.Getpid()) {
+		t.Fatalf("应报告当前测试进程，得到 %d, %t", pid, ok)
+	}
+	release()
+	if _, ok := ReadActiveMonitor(cfg); ok {
+		t.Fatal("释放锁后不应报告活动监视器")
+	}
+}
 
 func TestQuitOrOfferBackgroundCleanup(t *testing.T) {
 	quitFailed := errors.New("quit failed")

@@ -1,6 +1,7 @@
 package cdp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -30,10 +31,18 @@ var (
 )
 
 func readCDPJSON(port int, endpoint string, dst interface{}) error {
+	return readCDPJSONContext(context.Background(), port, endpoint, dst)
+}
+
+func readCDPJSONContext(ctx context.Context, port int, endpoint string, dst interface{}) error {
 	if port <= 0 || port > 65535 {
 		return fmt.Errorf("无效的 CDP 端口")
 	}
-	resp, err := cdpHTTPClient.Get(fmt.Sprintf("http://127.0.0.1:%d%s", port, endpoint))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d%s", port, endpoint), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := cdpHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
@@ -78,12 +87,32 @@ func validateCDPWebSocket(raw string, expectedPort int) (string, error) {
 }
 
 func dialCDP(raw string, port int) (*websocket.Conn, *http.Response, error) {
+	return dialCDPContext(context.Background(), raw, port)
+}
+
+func dialCDPContext(ctx context.Context, raw string, port int) (*websocket.Conn, *http.Response, error) {
 	validated, err := validateCDPWebSocket(raw, port)
 	if err != nil {
 		return nil, nil, err
 	}
-	dialer := websocket.Dialer{HandshakeTimeout: 3 * time.Second, Proxy: nil, NetDialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext}
-	conn, resp, err := dialer.Dial(validated, nil)
+	var stopClose func() bool
+	networkDialer := net.Dialer{Timeout: 3 * time.Second}
+	dialer := websocket.Dialer{
+		HandshakeTimeout: 3 * time.Second,
+		NetDialContext: func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := networkDialer.DialContext(dialCtx, network, addr)
+			if err == nil {
+				// TCP 已连通但升级响应尚未返回时，也要响应调用方的取消。
+				stopClose = context.AfterFunc(ctx, func() { _ = conn.Close() })
+			}
+			return conn, err
+		},
+	}
+	conn, resp, err := dialer.DialContext(ctx, validated, nil)
+	if stopClose != nil && !stopClose() && err == nil {
+		_ = conn.Close()
+		return nil, resp, ctx.Err()
+	}
 	if err == nil {
 		conn.SetReadLimit(maxCDPMessageSize)
 	}

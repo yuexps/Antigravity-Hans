@@ -2,10 +2,15 @@ package process
 
 import (
 	"bufio"
+	"context"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"antigravity-hans/internal/app"
@@ -13,12 +18,22 @@ import (
 
 // LaunchWithDebug 以调试模式后台启动应用。
 func LaunchWithDebug(appPath string, port int, proxy LaunchProxy) error {
-	cmd := debugCommand(appPath, port, proxy, os.Environ())
-	SetSysProcAttr(cmd)
-	return cmd.Start()
+	return LaunchWithDebugArgs(appPath, port, proxy, nil)
 }
 
-func debugCommand(appPath string, port int, proxy LaunchProxy, environ []string) *exec.Cmd {
+// LaunchWithDebugArgs 以调试模式后台重拉应用并保留原启动参数。
+func LaunchWithDebugArgs(appPath string, port int, proxy LaunchProxy, extraArgs []string) error {
+	cmd := debugCommand(appPath, port, proxy, os.Environ(), extraArgs...)
+	SetSysProcAttr(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	// 回收已退出的子进程，守护进程可以持续运行多轮。
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+func debugCommand(appPath string, port int, proxy LaunchProxy, environ []string, extraArgs ...string) *exec.Cmd {
 	args := []string{
 		appPath,
 		fmt.Sprintf("--remote-debugging-port=%d", port),
@@ -35,10 +50,74 @@ func debugCommand(appPath string, port int, proxy LaunchProxy, environ []string)
 		args = append(args, "--proxy-server="+proxy.chromiumRules())
 		environ = proxy.applyEnv(environ)
 	}
+	args = append(args, filterLaunchArgs(extraArgs)...)
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = filepath.Dir(appPath)
 	cmd.Env = environ
 	return cmd
+}
+
+// FilterPreservedLaunchArgs 从完整命令行中取出可以传给新实例的参数。
+func FilterPreservedLaunchArgs(rawCmdline []string) []string {
+	if len(rawCmdline) == 0 {
+		return nil
+	}
+	return filterLaunchArgs(rawCmdline[1:])
+}
+
+func filterLaunchArgs(args []string) []string {
+	var preserved []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return append(preserved, args[i:]...)
+		}
+		if strings.HasPrefix(arg, "-psn_") {
+			continue
+		}
+		flag, _, inline := strings.Cut(arg, "=")
+		switch flag {
+		case "--remote-debugging-port", "--remote-debugging-address", "--remote-allow-origins", "--proxy-server",
+			"--inspect", "--inspect-port", "--type":
+		default:
+			if !strings.HasPrefix(flag, "--inspect-brk") {
+				preserved = append(preserved, arg)
+				continue
+			}
+		}
+		// 只有形如该开关值的下一个参数才被丢弃，避免吞掉紧随可选开关的工作区路径。
+		if !inline && i+1 < len(args) && isLaunchFlagValue(flag, args[i+1]) {
+			i++
+		}
+	}
+	return preserved
+}
+
+func isLaunchFlagValue(flag, value string) bool {
+	switch flag {
+	case "--remote-debugging-address":
+		_, err := netip.ParseAddr(value)
+		return err == nil || strings.EqualFold(value, "localhost")
+	case "--remote-allow-origins":
+		return value == "*" || strings.HasPrefix(value, "http://") || strings.HasPrefix(value, "https://") ||
+			strings.HasPrefix(value, "devtools://") || strings.HasPrefix(value, "chrome-extension://") || value == "null"
+	case "--proxy-server":
+		_, err := parseManualProxy(value)
+		return err == nil || value == "direct://"
+	case "--type":
+		switch value {
+		case "renderer", "gpu-process", "utility", "zygote", "broker", "crashpad-handler", "ppapi", "ppapi-broker":
+			return true
+		}
+		return false
+	}
+	if flag != "--remote-debugging-port" {
+		if _, port, err := net.SplitHostPort(value); err == nil {
+			value = port
+		}
+	}
+	_, err := strconv.ParseUint(value, 10, 16)
+	return err == nil
 }
 
 func envWithoutElectronRunAsNode(environ []string) []string {
@@ -133,14 +212,17 @@ func quitAndWait(cfg app.Config, request func(app.Config) error, wait func(app.C
 
 // WaitForAppExit 在超时时间内轮询等待应用完全退出。
 func WaitForAppExit(cfg app.Config, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	for ctx.Err() == nil {
 		if !app.Detect(cfg).Running {
 			return true
 		}
-		if time.Now().After(deadline) {
+		select {
+		case <-ctx.Done():
 			return false
+		case <-time.After(200 * time.Millisecond):
 		}
-		time.Sleep(200 * time.Millisecond)
 	}
+	return false
 }

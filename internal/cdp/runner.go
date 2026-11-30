@@ -2,6 +2,7 @@ package cdp
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"sync"
 	"time"
@@ -20,6 +21,14 @@ type RunOptions struct {
 
 // Run 启动并监视目标应用。
 func Run(cfg app.Config, overlaySource string, options RunOptions, input *bufio.Reader) {
+	RunContext(context.Background(), cfg, overlaySource, options, input)
+}
+
+// RunContext 启动目标应用，并随调用方上下文结束 CDP 监视。
+func RunContext(ctx context.Context, cfg app.Config, overlaySource string, options RunOptions, input *bufio.Reader) {
+	if ctx.Err() != nil {
+		return
+	}
 	release, ok := process.AcquireMonitorLock(cfg)
 	if !ok {
 		if options.WithProxy {
@@ -36,18 +45,18 @@ func Run(cfg app.Config, overlaySource string, options RunOptions, input *bufio.
 	var proxy process.LaunchProxy
 	if options.WithProxy {
 		var err error
-		proxy, err = process.DetectLaunchProxy()
+		proxy, err = process.DetectLaunchProxyContext(ctx)
 		if err != nil {
 			reportProxyError(options.Interactive, err.Error())
 			return
 		}
 		fmt.Printf("检测到代理（%s）\n", proxy)
 	} else {
-		if port, found := findCDPPort(cfg); found {
+		if port, found := findCDPPortContext(ctx, cfg); found {
 			cfg.Port = port
 			fmt.Printf("检测到 %s 调试端口 %d 已开启，直接进入监视模式...\n", cfg.Name, port)
 			process.FocusRunningNormalApp(cfg)
-			Watch(cfg, overlaySource, options.Version, injectedSet, &mu)
+			WatchContext(ctx, cfg, overlaySource, options.Version, injectedSet, &mu)
 			return
 		}
 		if options.AttachOnly {
@@ -57,6 +66,9 @@ func Run(cfg app.Config, overlaySource string, options RunOptions, input *bufio.
 	}
 
 	detected := app.Detect(cfg)
+	if ctx.Err() != nil {
+		return
+	}
 	if detected.Running {
 		if options.WithProxy {
 			fmt.Printf("[提示] 检测到 %s 正在运行。正在使用当前代理配置重新拉起...\n", detected.Name)
@@ -69,7 +81,9 @@ func Run(cfg app.Config, overlaySource string, options RunOptions, input *bufio.
 			}
 			return
 		}
-		time.Sleep(1500 * time.Millisecond)
+		if !waitContext(ctx, 1500*time.Millisecond) {
+			return
+		}
 	}
 
 	port, ok := selectFreePort(cfg.Port)
@@ -84,7 +98,7 @@ func Run(cfg app.Config, overlaySource string, options RunOptions, input *bufio.
 
 	detected = app.Detect(cfg)
 	targetPath := selectLaunchTarget(detected, options.Interactive, input)
-	if targetPath == "" {
+	if targetPath == "" || ctx.Err() != nil {
 		return
 	}
 
@@ -103,13 +117,13 @@ func Run(cfg app.Config, overlaySource string, options RunOptions, input *bufio.
 		return
 	}
 	fmt.Printf("正在等待 %s 调试端口就绪并建立监视...\n", detected.Name)
-	if WaitForPort(detected.Port, 20000) {
+	if waitForPortContext(ctx, detected.Port, 20000, hasCDPTargets) {
 		fmt.Printf("[成功] %s 调试接口已就绪。\n", detected.Name)
 	} else {
 		fmt.Printf("[警告] 等待 %s 调试端口超时，尝试直接连接...\n", detected.Name)
 	}
 
-	Watch(cfg, overlaySource, options.Version, injectedSet, &mu)
+	WatchContext(ctx, cfg, overlaySource, options.Version, injectedSet, &mu)
 }
 
 func reportProxyError(interactive bool, message string) {
