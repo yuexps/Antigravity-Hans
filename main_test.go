@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"antigravity-hans/internal/daemon"
+	"antigravity-hans/internal/tray"
 )
 
 func TestParseBackgroundCLI(t *testing.T) {
@@ -15,6 +16,7 @@ func TestParseBackgroundCLI(t *testing.T) {
 		mode    bool
 		service daemon.ServiceAction
 		built   []string
+		noTray  bool
 		wantErr bool
 	}{
 		{name: "旧入口", args: []string{"--app"}},
@@ -24,6 +26,12 @@ func TestParseBackgroundCLI(t *testing.T) {
 		{name: "注册 IDE 代理服务", args: []string{"--service=install", "--ide", "--with-proxy"}, windows: true, service: daemon.ServiceInstall, built: []string{"--daemon", "--nogui", "--ide", "--with-proxy"}},
 		{name: "查看状态", args: []string{"--service=status"}, service: daemon.ServiceStatus},
 		{name: "卸载服务", args: []string{"--service", "uninstall"}, service: daemon.ServiceUninstall},
+		{name: "无头守护", args: []string{"--no-tray", "--daemon", "--app"}, mode: true, noTray: true},
+		{name: "安装无头服务", args: []string{"--service=install", "--no-tray"}, service: daemon.ServiceInstall,
+			built: []string{"--daemon", "--nogui", "--app", "--no-tray"}, noTray: true},
+		{name: "无头参数要求守护入口", args: []string{"--app", "--no-tray"}, wantErr: true},
+		{name: "查看状态拒绝无头参数", args: []string{"--service=status", "--no-tray"}, wantErr: true},
+		{name: "卸载拒绝无头参数", args: []string{"--service", "uninstall", "--no-tray"}, wantErr: true},
 		{name: "未知操作", args: []string{"--service=restart"}, wantErr: true},
 		{name: "缺少操作", args: []string{"--service"}, wantErr: true},
 		{name: "服务重复", args: []string{"--service", "install", "--service=status"}, wantErr: true},
@@ -42,12 +50,36 @@ func TestParseBackgroundCLI(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || got.daemon != tc.mode || got.service != tc.service {
+			if err != nil || got.daemon != tc.mode || got.service != tc.service || got.config.NoTray != tc.noTray {
 				t.Fatalf("解析结果错误: %+v, %v", got, err)
 			}
 			if tc.built != nil && !slices.Equal(daemon.BuildDaemonArgs(got.config), tc.built) {
 				t.Fatalf("服务参数错误: %+v", got.config)
 			}
 		})
+	}
+}
+
+func TestDaemonTraySnapshot(t *testing.T) {
+	snap := daemon.StatusSnapshot{Version: "v-test", AutoTakeover: false, Targets: []daemon.TargetStatus{
+		{Name: "Antigravity", Phase: daemon.PhaseWatching, MainPID: 1, CDPPort: 58321},
+		{Name: "Antigravity IDE", Phase: daemon.PhaseSkippedUserExited, MainPID: 2},
+		{Name: "页面退出但有 CDP", Phase: daemon.PhaseSkippedUserExited, MainPID: 3, CDPPort: 58322},
+		{Name: "正在更新", Phase: daemon.PhaseUpdating, MainPID: 4},
+		{Name: "已暂停", Phase: daemon.PhasePaused, MainPID: 5},
+		{Name: "正在重启", Phase: daemon.PhaseTakeover, MainPID: 6},
+		{Name: "已关闭", Phase: daemon.PhaseIdle},
+	}}
+	got := daemonTraySnapshot(snap, false)
+	if got.Version != "v-test" || got.AutoTakeover || !got.Targets[0].Active || got.Targets[1].Active {
+		t.Fatalf("托盘状态错误: %+v", got)
+	}
+	if m := tray.BuildMenuModel(got, false); !slices.Equal(m.TakeoverTargets, []string{"Antigravity IDE", "已暂停"}) {
+		t.Fatalf("可接管目标错误: %v", m.TakeoverTargets)
+	}
+	for _, state := range daemonTraySnapshot(snap, true).Targets {
+		if state.CanTakeoverNow {
+			t.Fatalf("仅连接模式不能接管: %+v", state)
+		}
 	}
 }

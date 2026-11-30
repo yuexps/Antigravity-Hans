@@ -251,3 +251,197 @@ func TestSupervisorCancellationReleasesLock(t *testing.T) {
 		})
 	}
 }
+
+func TestControllerPauseAndResumeWakeTarget(t *testing.T) {
+	cfg, first := controllerTestTarget(t)
+	ctrl := NewController([]app.Config{cfg, {Name: "Antigravity IDE"}}, "v-test")
+	initial := ctrl.Snapshot()
+	if initial.Version != "v-test" || !initial.AutoTakeover || len(initial.Targets) != 2 ||
+		initial.Targets[0] != (TargetStatus{Name: cfg.Name, Phase: PhaseIdle}) ||
+		initial.Targets[1] != (TargetStatus{Name: "Antigravity IDE", Phase: PhaseIdle}) {
+		t.Fatalf("初始状态错误: %+v", initial)
+	}
+	initial.Targets[0].Name = "修改副本"
+	if got := ctrl.ToggleAutoTakeover(); got {
+		t.Fatal("切换后应暂停")
+	}
+	paused := make(chan TargetStatus, 1)
+	ctrl.SetOnChange(func() {
+		status := ctrl.Snapshot().Targets[0]
+		if status.Phase == PhasePaused {
+			select {
+			case paused <- status:
+			default:
+			}
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ops := &fakeOps{t: t, cancel: cancel, snaps: []ProcSnapshot{first, first, first}, now: first.StartedAt}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Supervisor{Ops: ops, Controller: ctrl}.RunTarget(ctx, cfg, "overlay", Options{
+			Version: "v-test", PollInterval: time.Hour, ColdSettleDelay: time.Millisecond,
+		})
+	}()
+	select {
+	case got := <-paused:
+		if got != (TargetStatus{Name: cfg.Name, Phase: PhasePaused, MainPID: first.MainPID}) {
+			t.Fatalf("暂停状态错误: %+v", got)
+		}
+	case <-ctx.Done():
+		t.Fatal("未上报暂停状态")
+	}
+	ctrl.SetAutoTakeover(true)
+	<-done
+	want := []string{"lock", "quit", "sleep 500ms", "port", "launch test-app 58002 []", "wait 58002 20000", "focus", "unlock"}
+	if !slices.Equal(ops.calls, want) {
+		t.Fatalf("应在恢复后立即接管并释放锁，得到 %v", ops.calls)
+	}
+}
+
+func TestControllerPauseKeepsWatch(t *testing.T) {
+	cfg, ready := controllerTestTarget(t)
+	ready.CDPPort = 58002
+	ctrl := NewController([]app.Config{cfg}, "v-test")
+	ctrl.SetAutoTakeover(false)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	entered, done := make(chan struct{}), make(chan struct{})
+	ops := &fakeOps{t: t, cancel: cancel, snaps: []ProcSnapshot{ready}, now: ready.StartedAt, watch: func(ctx context.Context) {
+		close(entered)
+		<-ctx.Done()
+	}}
+	go func() {
+		defer close(done)
+		Supervisor{Ops: ops, Controller: ctrl}.RunTarget(ctx, cfg, "overlay", Options{Version: "v-test"})
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("暂停时应附着已有 CDP 会话")
+	}
+	ctrl.SetAutoTakeover(true)
+	ctrl.ToggleAutoTakeover()
+	got := ctrl.Snapshot()
+	if got.AutoTakeover || got.Targets[0] != (TargetStatus{Name: cfg.Name, Phase: PhaseWatching, MainPID: ready.MainPID, CDPPort: ready.CDPPort}) {
+		t.Fatalf("监视状态错误: %+v", got)
+	}
+	cancel()
+	<-done
+	if want := []string{"lock", "watch 58002", "unlock"}; !slices.Equal(ops.calls, want) {
+		t.Fatalf("暂停应保留当前会话，得到 %v", ops.calls)
+	}
+}
+
+func TestControllerPauseDuringProxyDetection(t *testing.T) {
+	cfg, first := controllerTestTarget(t)
+	ctrl := NewController([]app.Config{cfg}, "v-test")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ctrl.SetOnChange(func() {
+		if ctrl.Snapshot().Targets[0].Phase == PhasePaused {
+			cancel()
+		}
+	})
+	ops := &fakeOps{t: t, cancel: cancel, snaps: []ProcSnapshot{first, first, first}, now: first.StartedAt}
+	s := Supervisor{Ops: ops, Controller: ctrl, DetectProxy: func() (process.LaunchProxy, error) {
+		ctrl.SetAutoTakeover(false)
+		return process.LaunchProxy{}, nil
+	}}
+	s.RunTarget(ctx, cfg, "overlay", Options{WithProxy: true, ColdSettleDelay: time.Millisecond})
+	if got := ctrl.Snapshot().Targets[0].Phase; got != PhasePaused || !slices.Equal(ops.calls, []string{"lock", "unlock"}) {
+		t.Fatalf("检测代理时暂停应保留原进程，得到状态 %s、调用 %v", got, ops.calls)
+	}
+}
+
+func TestControllerManualTakeover(t *testing.T) {
+	cfg, first := controllerTestTarget(t)
+	older := first
+	older.StartedAt = first.StartedAt.Add(-time.Hour)
+	ready := older
+	ready.CDPPort = 58002
+	updating := older
+	updating.UpdaterRunning = true
+	for _, tc := range []struct {
+		name         string
+		snaps        []ProcSnapshot
+		phase        Phase
+		opts         Options
+		quitCount    int
+		pageExit     bool
+		paused       bool
+		pretrigger   bool
+		manualBypass bool
+	}{
+		{name: "越过运行时长", snaps: []ProcSnapshot{older, older, older}, phase: PhaseSkippedLongRunning, quitCount: 1, manualBypass: true},
+		{name: "越过页面退出标记", snaps: []ProcSnapshot{ready, older, older, older}, phase: PhaseSkippedUserExited, quitCount: 1, pageExit: true, manualBypass: true},
+		{name: "暂停仍可手动接管", snaps: []ProcSnapshot{first, first, first}, phase: PhasePaused, quitCount: 1, paused: true, manualBypass: true},
+		{name: "越过已尝试标记和熔断", snaps: []ProcSnapshot{first, first, first, first}, phase: PhaseCircuitOpen, quitCount: 2,
+			opts: Options{CircuitFailureLimit: 1, ColdSettleDelay: time.Millisecond}, manualBypass: true},
+		{name: "更新器运行时拒绝", snaps: []ProcSnapshot{updating}, phase: PhaseUpdating, pretrigger: true},
+		{name: "变化的实例拒绝", snaps: []ProcSnapshot{first, older}, phase: PhaseIdle, pretrigger: true},
+		{name: "已有 CDP 优先监视", snaps: []ProcSnapshot{ready}, phase: PhaseWatching, pretrigger: true},
+		{name: "仅连接模式拒绝", snaps: []ProcSnapshot{older}, phase: PhaseSkippedAttachOnly, pretrigger: true, opts: Options{AttachOnly: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctrl := NewController([]app.Config{cfg}, "v-test")
+			if tc.paused {
+				ctrl.SetAutoTakeover(false)
+			}
+			if tc.pretrigger {
+				ctrl.TriggerTakeover(cfg.Name)
+			}
+			triggered := false
+			phases := []TargetStatus{ctrl.Snapshot().Targets[0]}
+			ctrl.SetOnChange(func() {
+				status := ctrl.Snapshot().Targets[0]
+				phases = append(phases, status)
+				if tc.manualBypass && !triggered && status.Phase == tc.phase && status.CDPPort == 0 {
+					triggered = true
+					ctrl.TriggerTakeover(cfg.Name)
+				}
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			opts := tc.opts
+			opts.Version = "v-test"
+			opts.PollInterval = time.Millisecond
+			opts.RecoverPollInterval = time.Millisecond
+			if tc.manualBypass && !tc.pageExit {
+				opts.PollInterval = time.Hour
+			}
+			if opts.ColdSettleDelay == 0 {
+				opts.ColdSettleDelay = time.Hour
+			}
+			ops := &fakeOps{t: t, cancel: cancel, snaps: tc.snaps, now: first.StartedAt, watchExit: tc.pageExit, quitFails: tc.quitCount == 2}
+			Supervisor{Ops: ops, Controller: ctrl}.RunTarget(ctx, cfg, "overlay", opts)
+			if triggered != tc.manualBypass || !slices.ContainsFunc(phases, func(status TargetStatus) bool { return status.Phase == tc.phase }) ||
+				(tc.quitCount > 0 && !slices.ContainsFunc(phases, func(status TargetStatus) bool {
+					return status.Phase == PhaseTakeover && status.MainPID == first.MainPID
+				})) {
+				t.Fatalf("状态变更不符: %v，手动请求 %t", phases, triggered)
+			}
+			quits := 0
+			for _, call := range ops.calls {
+				if call == "quit" {
+					quits++
+				}
+			}
+			if quits != tc.quitCount {
+				t.Fatalf("接管次数错误，得到 %d，期望 %d，调用 %v", quits, tc.quitCount, ops.calls)
+			}
+		})
+	}
+}
+
+func controllerTestTarget(t *testing.T) (app.Config, ProcSnapshot) {
+	t.Helper()
+	cfg := app.Config{Name: "Antigravity", Exe: "test-app", Port: 58000}
+	exe := filepath.Join(t.TempDir(), cfg.Exe)
+	if err := os.WriteFile(exe, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return cfg, ProcSnapshot{Running: true, MainPID: 42, MainExe: exe, StartedAt: time.Unix(10000, 0)}
+}

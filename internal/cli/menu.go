@@ -49,7 +49,7 @@ func RunMainMenuContext(ctx context.Context, version, overlaySource string, trus
 		fmt.Println("3. 静态补丁管理 (仅支持 IDE)")
 		shortcutType := shortcutTypeLabelForOS(runtime.GOOS)
 		fmt.Printf("4. 生成%s快捷启动方式\n", shortcutType)
-		fmt.Println("5. 后台守护服务管理 (推荐：免壳图标 / 自动接管更新)")
+		fmt.Println("5. 后台守护服务管理 (自动接管与运行状态)")
 		lastChoice := 5
 		if app.IsWindows {
 			fmt.Println("6. 启动 Antigravity (动态汉化，自动代理)")
@@ -108,6 +108,9 @@ func runServiceMenu(ctx context.Context, reader *bufio.Reader, trustCustom bool)
 		fmt.Println(" 2. 安装（同时托管 Antigravity IDE）")
 		fmt.Println(" 3. 查看状态")
 		fmt.Println(" 4. 卸载")
+		if app.IsMac || app.IsWindows {
+			fmt.Println(" 安装后可在 macOS 菜单栏或 Windows 系统托盘查看守护状态。")
+		}
 		fmt.Println(" 0. 返回主菜单")
 		fmt.Print("请选择 (0-4): ")
 		line, err := reader.ReadString('\n')

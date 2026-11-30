@@ -3,11 +3,13 @@ package daemon
 import (
 	"encoding/xml"
 	"fmt"
+	"slices"
 	"strings"
 )
 
 const (
 	launchAgentLabel = "com.antigravity.hans.daemon"
+	launchAgentLog   = "Library/Logs/antigravity-hans.log"
 	systemdUnitName  = "antigravity-hans.service"
 )
 
@@ -30,8 +32,13 @@ func BuildLaunchAgentPlist(exePath string, args []string, logPath string) ([]byt
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>5</integer>
-  <key>ProcessType</key><string>Background</string>
 `)
+	if slices.Contains(args, "--no-tray") {
+		out.WriteString("  <key>ProcessType</key><string>Background</string>\n")
+	} else {
+		out.WriteString("  <key>ProcessType</key><string>Interactive</string>\n")
+		out.WriteString("  <key>LimitLoadToSessionType</key><string>Aqua</string>\n")
+	}
 	for _, key := range []string{"StandardOutPath", "StandardErrorPath"} {
 		fmt.Fprintf(&out, "  <key>%s</key>\n", key)
 		if err := writePlistString(&out, "  ", logPath); err != nil {

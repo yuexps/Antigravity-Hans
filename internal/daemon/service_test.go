@@ -14,8 +14,8 @@ import (
 )
 
 func TestBuildDaemonArgs(t *testing.T) {
-	got := BuildDaemonArgs(ServiceConfig{App: true, IDE: true, AttachOnly: true, WithProxy: true, TrustExternalOverlay: true, TrustCustomTranslations: true})
-	want := []string{"--daemon", "--nogui", "--app", "--ide", "--attach-only", "--with-proxy", "--trust-external-overlay", "--trust-custom-translations"}
+	got := BuildDaemonArgs(ServiceConfig{App: true, IDE: true, AttachOnly: true, WithProxy: true, TrustExternalOverlay: true, TrustCustomTranslations: true, NoTray: true})
+	want := []string{"--daemon", "--nogui", "--app", "--ide", "--attach-only", "--with-proxy", "--trust-external-overlay", "--trust-custom-translations", "--no-tray"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("得到 %q，期望 %q", got, want)
 	}
@@ -33,7 +33,8 @@ func TestBuildLaunchAgentPlist(t *testing.T) {
 		"<key>RunAtLoad</key><true/>",
 		"<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>",
 		"<key>ThrottleInterval</key><integer>5</integer>",
-		"<key>ProcessType</key><string>Background</string>",
+		"<key>ProcessType</key><string>Interactive</string>",
+		"<key>LimitLoadToSessionType</key><string>Aqua</string>",
 		"<key>StandardOutPath</key>", "<key>StandardErrorPath</key>", "<key>ProgramArguments</key>",
 		"&amp;", "&lt;",
 	} {
@@ -59,9 +60,18 @@ func TestBuildLaunchAgentPlist(t *testing.T) {
 			got = append(got, value)
 		}
 	}
-	want := slices.Concat([]string{launchAgentLabel, exe}, args, []string{"Background", log, log})
+	want := slices.Concat([]string{launchAgentLabel, exe}, args, []string{"Interactive", "Aqua", log, log})
 	if !slices.Equal(got, want) {
 		t.Fatalf("XML 往返不一致\n得到 %q\n期望 %q", got, want)
+	}
+	headless, err := BuildLaunchAgentPlist(exe, append(args, "--no-tray"), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(headless, []byte("<string>--no-tray</string>")) ||
+		!bytes.Contains(headless, []byte("<key>ProcessType</key><string>Background</string>")) ||
+		bytes.Contains(headless, []byte("LimitLoadToSessionType")) || bytes.Contains(headless, []byte("<string>Interactive</string>")) {
+		t.Fatalf("无头模式应使用 Background：%s", headless)
 	}
 }
 

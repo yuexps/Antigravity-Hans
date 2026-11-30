@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -17,12 +18,14 @@ import (
 	"antigravity-hans/internal/overlay"
 	"antigravity-hans/internal/process"
 	"antigravity-hans/internal/shortcut"
+	"antigravity-hans/internal/tray"
 )
 
 // Version 由编译时通过 -ldflags "-X main.Version=v1.0.0" 注入。
 var Version = "dev"
 
 func main() {
+	runtime.LockOSThread()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := runMain(ctx, os.Args[1:])
 	stop()
@@ -61,9 +64,15 @@ func runMain(ctx context.Context, args []string) int {
 	overlaySource = overlay.CustomTranslationsPrelude(overlay.LoadCustomTranslations(trustCustom)) + overlaySource
 
 	if background.daemon {
-		daemon.Run(ctx, process.MonitorTargets(args), overlaySource, daemon.Options{
+		opts := daemon.Options{
 			Version: Version, AttachOnly: background.config.AttachOnly, WithProxy: background.config.WithProxy,
-		})
+		}
+		targets := process.MonitorTargets(args)
+		if background.config.NoTray {
+			daemon.Run(ctx, targets, overlaySource, opts)
+		} else {
+			runDaemonTray(ctx, targets, overlaySource, opts)
+		}
 		return 0
 	}
 
@@ -85,6 +94,68 @@ func runMain(ctx context.Context, args []string) int {
 		fmt.Println("\n\n[提示] 汉化监视已由用户终止退出。")
 	}
 	return 0
+}
+
+func runDaemonTray(ctx context.Context, targets []app.Config, overlaySource string, opts daemon.Options) {
+	daemonCtx, daemonCancel := context.WithCancel(ctx)
+	defer daemonCancel()
+	ctrl := daemon.NewController(targets, opts.Version)
+	notify := make(chan struct{}, 1)
+	ctrl.SetOnChange(func() {
+		select {
+		case notify <- struct{}{}:
+		default:
+		}
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer daemonCancel()
+		ctrl.Run(daemonCtx, targets, overlaySource, opts)
+	}()
+	if err := tray.Run(daemonCtx, tray.Handlers{
+		Snapshot:           func() tray.Snapshot { return daemonTraySnapshot(ctrl.Snapshot(), opts.AttachOnly) },
+		ToggleAutoTakeover: ctrl.ToggleAutoTakeover,
+		TakeoverNow:        ctrl.TriggerTakeover,
+		OpenLog:            daemonLogAction(),
+		Quit:               daemonCancel,
+	}, notify); err != nil {
+		fmt.Printf("[提示] 无法初始化或运行托盘: %v\n", err)
+	}
+	daemonCancel()
+	<-done
+}
+
+func daemonTraySnapshot(snap daemon.StatusSnapshot, attachOnly bool) tray.Snapshot {
+	result := tray.Snapshot{Version: snap.Version, AutoTakeover: snap.AutoTakeover, AttachOnly: attachOnly}
+	for _, target := range snap.Targets {
+		state := tray.TargetState{
+			Name: target.Name, StatusLine: string(target.Phase), Active: target.Phase == daemon.PhaseWatching,
+		}
+		if !attachOnly && target.MainPID > 0 && target.CDPPort == 0 {
+			switch target.Phase {
+			case daemon.PhaseSkippedLongRunning, daemon.PhaseSkippedUserExited, daemon.PhasePaused, daemon.PhaseCircuitOpen, daemon.PhaseTakeoverFailed:
+				state.CanTakeoverNow = true
+			}
+		}
+		result.Targets = append(result.Targets, state)
+	}
+	return result
+}
+
+func daemonLogAction() func() {
+	path := daemon.LogPath()
+	if path == "" {
+		return nil
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	return func() {
+		if err := process.RevealInFileManager(path); err != nil {
+			fmt.Printf("[提示] 无法在文件管理器中显示日志: %v\n", err)
+		}
+	}
 }
 
 type backgroundCLI struct {
@@ -121,6 +192,9 @@ func parseBackgroundCLI(args []string, isWindows bool) (backgroundCLI, error) {
 		}
 	}
 	if !result.daemon && result.service == "" {
+		if slices.Contains(remaining, "--no-tray") {
+			return result, fmt.Errorf("--no-tray 仅用于 --daemon 或 --service install")
+		}
 		return result, nil
 	}
 	if result.daemon && result.service != "" {
@@ -137,6 +211,8 @@ func parseBackgroundCLI(args []string, isWindows bool) (backgroundCLI, error) {
 			result.config.IDE = true
 		case "--attach-only":
 			result.config.AttachOnly = true
+		case "--no-tray":
+			result.config.NoTray = true
 		case "--with-proxy":
 			result.config.WithProxy = true
 		case "--trust-external-overlay":
@@ -223,10 +299,11 @@ func printCLIUsage() {
 	fmt.Println("  antigravity-hans --shortcut --ide  # 生成 Antigravity IDE 中文快捷方式")
 	fmt.Println("  antigravity-hans --stop            # 结束由本工具启动的汉化监视器")
 	fmt.Println("  antigravity-hans --app --attach-only  # 仅连接已有调试端口，不启动或重启应用")
-	fmt.Println("  antigravity-hans --daemon [--app] [--ide] [--attach-only]  # 后台守护，默认监视两者")
-	fmt.Println("  antigravity-hans --service install [--app] [--ide]       # 安装守护服务，默认只托管普通版")
+	fmt.Println("  antigravity-hans --daemon [--app] [--ide] [--attach-only] [--no-tray]  # 后台守护，默认监视两者")
+	fmt.Println("  antigravity-hans --service install [--app] [--ide] [--no-tray]         # 安装守护服务，默认只托管普通版")
 	fmt.Println("  antigravity-hans --service status                       # 查看服务配置和监视器状态")
 	fmt.Println("  antigravity-hans --service uninstall                    # 卸载守护服务")
+	fmt.Println("  --no-tray 关闭 macOS 菜单栏图标或 Windows 系统托盘")
 	if app.IsWindows {
 		fmt.Println("  antigravity-hans --app --with-proxy  # 使用自动检测的代理启动，可换成 --ide")
 		fmt.Println("  antigravity-hans --shortcut --app --with-proxy  # 生成自动代理快捷方式，可换成 --ide")

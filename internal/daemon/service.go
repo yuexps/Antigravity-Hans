@@ -32,6 +32,7 @@ type ServiceConfig struct {
 	WithProxy               bool
 	TrustExternalOverlay    bool
 	TrustCustomTranslations bool
+	NoTray                  bool
 }
 
 // BuildDaemonArgs 生成所有平台共用的后台启动参数。
@@ -47,12 +48,23 @@ func BuildDaemonArgs(cfg ServiceConfig) []string {
 		{cfg.WithProxy, "--with-proxy"},
 		{cfg.TrustExternalOverlay, "--trust-external-overlay"},
 		{cfg.TrustCustomTranslations, "--trust-custom-translations"},
+		{cfg.NoTray, "--no-tray"},
 	} {
 		if option.enabled {
 			args = append(args, option.arg)
 		}
 	}
 	return args
+}
+
+// LogPath 返回当前平台的守护日志文件路径，平台没有独立日志文件时返回空字符串。
+func LogPath() string {
+	if app.IsMac {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, launchAgentLog)
+		}
+	}
+	return ""
 }
 
 // ManageService 安装、卸载或查询平台提供的用户级后台服务。

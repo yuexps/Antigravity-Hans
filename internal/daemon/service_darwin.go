@@ -18,7 +18,7 @@ func managePlatformService(action ServiceAction, exe string, args []string) erro
 	}
 	svc := launchAgent{
 		file:       serviceFile{base: home, name: filepath.Join("Library", "LaunchAgents", launchAgentLabel+".plist")},
-		log:        serviceFile{base: home, name: filepath.Join("Library", "Logs", "antigravity-hans.log")},
+		log:        serviceFile{base: home, name: launchAgentLog},
 		domain:     fmt.Sprintf("gui/%d", os.Getuid()),
 		run:        runServiceCommand("/bin/launchctl"),
 		stopLegacy: func() { process.StopMonitors(process.MonitorTargets(args)) },

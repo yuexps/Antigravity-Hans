@@ -70,13 +70,21 @@ type Ops interface {
 type Supervisor struct {
 	Ops         Ops
 	DetectProxy func() (process.LaunchProxy, error)
+	Controller  *Controller
 }
 
 // Run 并行监视各目标，并等待所有监视器释放独占锁。
 func Run(ctx context.Context, targets []app.Config, overlaySource string, opts Options) {
+	run(ctx, targets, overlaySource, opts, nil)
+}
+
+func run(ctx context.Context, targets []app.Config, overlaySource string, opts Options, controller *Controller) {
 	var wg sync.WaitGroup
 	for _, cfg := range targets {
-		wg.Go(func() { RunTarget(ctx, cfg, overlaySource, opts) })
+		wg.Go(func() {
+			s := Supervisor{Ops: &systemOps{ctx: ctx}, Controller: controller}
+			s.RunTarget(ctx, cfg, overlaySource, opts)
+		})
 	}
 	wg.Wait()
 }
@@ -92,6 +100,15 @@ type takeoverCircuit struct {
 	openUntil time.Time
 	reported  bool
 }
+
+type skippedInstance struct {
+	startedAt time.Time
+	phase     Phase
+}
+
+type takeoverInterrupted struct{}
+
+func (takeoverInterrupted) Error() string { return "自动接管状态已变更" }
 
 func (c *takeoverCircuit) recordFailure(now time.Time, opts Options) {
 	for len(c.failures) > 0 && now.Sub(c.failures[0]) > opts.CircuitFailureWindow {
@@ -119,10 +136,11 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 	defer release()
 
 	// 启动时间与 PID 一起记录，复用 PID 的新实例仍可接管。
-	skippedPIDs := make(map[int32]time.Time)
+	skippedPIDs := make(map[int32]skippedInstance)
 	attemptedPIDs := make(map[int32]time.Time)
 	var lastBundleModTime, recoverUntil time.Time
 	var circuit takeoverCircuit
+	report := func(phase Phase, snap ProcSnapshot) { s.Controller.report(cfg.Name, phase, snap) }
 
 	for ctx.Err() == nil {
 		snap := ops.Inspect(cfg)
@@ -138,15 +156,30 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 		if recovering {
 			poll = opts.RecoverPollInterval
 		}
+		auto, manual, wake := s.Controller.controls(cfg.Name)
 		if !snap.Running {
-			if !ops.Sleep(ctx, poll) {
+			phase := PhaseIdle
+			if snap.UpdaterRunning {
+				phase = PhaseUpdating
+			}
+			report(phase, snap)
+			if !s.sleep(ctx, poll, wake) {
 				return
 			}
 			continue
 		}
-		skippedAt, skipped := skippedPIDs[snap.MainPID]
-		if skipped && skippedAt.Equal(snap.StartedAt) {
-			if !ops.Sleep(ctx, opts.PollInterval) {
+		manual = manual && snap.CDPPort == 0 && !snap.UpdaterRunning && !opts.AttachOnly
+		skipped, wasSkipped := skippedPIDs[snap.MainPID]
+		if !manual && wasSkipped && skipped.startedAt.Equal(snap.StartedAt) {
+			phase := skipped.phase
+			switch {
+			case snap.CDPPort == 0 && snap.UpdaterRunning && !opts.AttachOnly:
+				phase = PhaseUpdating
+			case snap.CDPPort == 0 && !opts.AttachOnly && !auto:
+				phase = PhasePaused
+			}
+			report(phase, snap)
+			if !s.sleep(ctx, opts.PollInterval, wake) {
 				return
 			}
 			continue
@@ -157,68 +190,63 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 			circuit = takeoverCircuit{}
 			watchCfg := cfg
 			watchCfg.Port = snap.CDPPort
+			report(PhaseWatching, snap)
 			result := ops.Watch(ctx, watchCfg, overlaySource, opts.Version)
 			if ctx.Err() != nil {
 				return
 			}
 			if result.UserExited {
-				skippedPIDs[snap.MainPID] = snap.StartedAt
+				skippedPIDs[snap.MainPID] = skippedInstance{snap.StartedAt, PhaseSkippedUserExited}
+				report(PhaseSkippedUserExited, snap)
 				fmt.Println("[提示] 用户已从页面主动退出当前实例汉化，本轮不再自动注入；下次启动或更新后恢复。")
 				poll = opts.PollInterval
 			} else {
 				recoverUntil = ops.Now().Add(opts.RecoverWindow)
 				poll = opts.RecoverPollInterval
 			}
-			if !ops.Sleep(ctx, poll) {
+			if !s.sleep(ctx, poll, wake) {
 				return
 			}
 			continue
 		}
 		if opts.AttachOnly {
-			skippedPIDs[snap.MainPID] = snap.StartedAt
+			skippedPIDs[snap.MainPID] = skippedInstance{snap.StartedAt, PhaseSkippedAttachOnly}
+			report(PhaseSkippedAttachOnly, snap)
 			fmt.Printf("[提示] %s 未开启调试端口，仅连接模式会等待下次启动。\n", cfg.Name)
-			if !ops.Sleep(ctx, opts.PollInterval) {
+			if !s.sleep(ctx, opts.PollInterval, wake) {
 				return
 			}
 			continue
 		}
 		if snap.UpdaterRunning {
-			if !ops.Sleep(ctx, opts.RecoverPollInterval) {
+			report(PhaseUpdating, snap)
+			if !s.sleep(ctx, opts.RecoverPollInterval, wake) {
 				return
 			}
 			continue
 		}
-		if attemptedAt, ok := attemptedPIDs[snap.MainPID]; ok && attemptedAt.Equal(snap.StartedAt) {
-			if !ops.Sleep(ctx, opts.PollInterval) {
+		if !manual {
+			phase := automaticWaitPhase(cfg, snap, now, lastBundleModTime, recovering, auto, opts, &circuit, skippedPIDs, attemptedPIDs)
+			if phase != "" {
+				report(phase, snap)
+				if !s.sleep(ctx, opts.PollInterval, wake) {
+					return
+				}
+				continue
+			}
+			settle := opts.ColdSettleDelay
+			if isPostUpdate(snap, lastBundleModTime, recovering) {
+				settle = opts.UpdateSettleDelay
+			}
+			report(PhaseTakeover, snap)
+			if !s.sleep(ctx, settle, wake) {
 				return
 			}
-			continue
-		}
-		postUpdate := recovering || (!lastBundleModTime.IsZero() && !snap.BundleModTime.IsZero() && !snap.BundleModTime.Equal(lastBundleModTime))
-		if !postUpdate && !snap.StartedAt.IsZero() && now.Sub(snap.StartedAt) > opts.TakeoverMaxUptime {
-			skippedPIDs[snap.MainPID] = snap.StartedAt
-			fmt.Printf("[提示] %s 已运行一段时间，等待下次启动或更新后自动接管。\n", cfg.Name)
-			if !ops.Sleep(ctx, opts.PollInterval) {
-				return
+			if wasWoken(wake) {
+				continue
 			}
-			continue
-		}
-		if now.Before(circuit.openUntil) {
-			if !circuit.reported {
-				fmt.Printf("[提示] %s 连续接管失败，暂停重试 %s。\n", cfg.Name, opts.CircuitCooldown)
-				circuit.reported = true
-			}
-			if !ops.Sleep(ctx, opts.PollInterval) {
-				return
-			}
-			continue
-		}
-		settle := opts.ColdSettleDelay
-		if postUpdate {
-			settle = opts.UpdateSettleDelay
-		}
-		if !ops.Sleep(ctx, settle) {
-			return
+		} else {
+			wake = nil
 		}
 		confirmed := ops.Inspect(cfg)
 		if ctx.Err() != nil {
@@ -231,13 +259,23 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 			confirmed.MainExe != snap.MainExe || confirmed.CDPPort > 0 || confirmed.UpdaterRunning {
 			continue
 		}
+		report(PhaseTakeover, confirmed)
+		err := s.takeover(ctx, cfg, confirmed, opts, wake)
+		if err == (takeoverInterrupted{}) {
+			continue
+		}
 		attemptedPIDs[confirmed.MainPID] = confirmed.StartedAt
-		if err := s.takeover(ctx, cfg, confirmed, opts); err != nil {
+		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
 			fmt.Printf("[提示] %s 接管失败: %v\n", cfg.Name, err)
 			circuit.recordFailure(ops.Now(), opts)
+			if ops.Now().Before(circuit.openUntil) {
+				report(PhaseCircuitOpen, confirmed)
+			} else {
+				report(PhaseTakeoverFailed, confirmed)
+			}
 			continue
 		}
 		lastBundleModTime = confirmed.BundleModTime
@@ -245,26 +283,86 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 	}
 }
 
-func (s Supervisor) takeover(ctx context.Context, cfg app.Config, snap ProcSnapshot, opts Options) error {
+func wasWoken(wake <-chan struct{}) bool {
+	select {
+	case <-wake:
+		return true
+	default:
+		return false
+	}
+}
+
+func isPostUpdate(snap ProcSnapshot, lastBundleModTime time.Time, recovering bool) bool {
+	return recovering || (!lastBundleModTime.IsZero() && !snap.BundleModTime.IsZero() && !snap.BundleModTime.Equal(lastBundleModTime))
+}
+
+func automaticWaitPhase(cfg app.Config, snap ProcSnapshot, now, lastBundleModTime time.Time, recovering, auto bool,
+	opts Options, circuit *takeoverCircuit, skippedPIDs map[int32]skippedInstance, attemptedPIDs map[int32]time.Time,
+) Phase {
+	if !auto {
+		return PhasePaused
+	}
+	open := now.Before(circuit.openUntil)
+	if attemptedAt, ok := attemptedPIDs[snap.MainPID]; ok && attemptedAt.Equal(snap.StartedAt) {
+		if open {
+			return PhaseCircuitOpen
+		}
+		return PhaseTakeoverFailed
+	}
+	if !isPostUpdate(snap, lastBundleModTime, recovering) && !snap.StartedAt.IsZero() && now.Sub(snap.StartedAt) > opts.TakeoverMaxUptime {
+		skippedPIDs[snap.MainPID] = skippedInstance{snap.StartedAt, PhaseSkippedLongRunning}
+		fmt.Printf("[提示] %s 已运行一段时间，等待下次启动或更新后自动接管。\n", cfg.Name)
+		return PhaseSkippedLongRunning
+	}
+	if open {
+		if !circuit.reported {
+			fmt.Printf("[提示] %s 连续接管失败，暂停重试 %s。\n", cfg.Name, opts.CircuitCooldown)
+			circuit.reported = true
+		}
+		return PhaseCircuitOpen
+	}
+	return ""
+}
+
+func (s Supervisor) sleep(ctx context.Context, d time.Duration, wake <-chan struct{}) bool {
+	if wake == nil {
+		return s.Ops.Sleep(ctx, d)
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-wake:
+	case <-timer.C:
+	}
+	return ctx.Err() == nil
+}
+
+func (s Supervisor) takeover(ctx context.Context, cfg app.Config, snap ProcSnapshot, opts Options, wake <-chan struct{}) error {
 	ops := s.Ops
 	if !app.IsExpectedExecutable(snap.MainExe, cfg) {
 		return fmt.Errorf("应用启动路径校验失败: %s", snap.MainExe)
 	}
 	args := process.FilterPreservedLaunchArgs(snap.Cmdline)
 	var proxy process.LaunchProxy
+	var proxyErr error
 	if opts.WithProxy {
-		var err error
 		if s.DetectProxy != nil {
-			proxy, err = s.DetectProxy()
+			proxy, proxyErr = s.DetectProxy()
 		} else {
-			proxy, err = process.DetectLaunchProxyContext(ctx)
-		}
-		if err != nil {
-			return fmt.Errorf("代理检测失败: %w", err)
+			proxy, proxyErr = process.DetectLaunchProxyContext(ctx)
 		}
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	// 代理检测可能耗时，发出退出请求前再次处理期间到达的暂停或手动指令。
+	if wasWoken(wake) {
+		return takeoverInterrupted{}
+	}
+	if proxyErr != nil {
+		return fmt.Errorf("代理检测失败: %w", proxyErr)
 	}
 	if !ops.GracefulQuit(cfg) {
 		return fmt.Errorf("应用未正常退出")
