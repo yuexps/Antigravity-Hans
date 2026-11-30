@@ -2900,9 +2900,10 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
         return this.parentElement?.closest?.(sel) ?? null;
       },
       querySelector(sel) {
-        if (sel.includes('justify-end') && this.className.includes('justify-end')) return this;
-        if (sel === '.flex.items-center' && this.className.includes('flex') && this.className.includes('items-center')) return this;
         for (const c of this.children) {
+          if (sel.includes('justify-end') && c.className.includes('justify-end')) return c;
+          const classes = c.className.split(' ');
+          if (sel === '.flex.items-center' && classes.includes('flex') && classes.includes('items-center')) return c;
           const found = c.querySelector?.(sel);
           if (found) return found;
         }
@@ -2943,13 +2944,19 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
 
   let viewportWidth = 1067;
   let titlebarVisible = true;
+  let hostActionsVisible = true;
   const body = makeEl('body', { left: 0, top: 0, width: 1080, height: 760, right: 1080, bottom: 760 });
   body.isConnected = true;
   const titlebar = makeEl('div', () => (titlebarVisible ? { left: 250, top: 0, width: viewportWidth - 250, height: 40, right: viewportWidth, bottom: 40 } : { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 }));
   titlebar.className = 'flex w-full min-w-0 select-none items-center justify-between overflow-hidden @container/titlebar';
   const leftGroup = makeEl('div', { left: 257, top: 20, width: 8, height: 0, right: 265, bottom: 20 });
   const middle = makeEl('div', { left: 265, top: 18, width: 610, height: 4, right: 875, bottom: 22 });
-  const rightGroup = makeEl('div', () => ({ left: viewportWidth - 192, top: 6, width: 192, height: 28, right: viewportWidth, bottom: 34 }));
+  const rightGroup = makeEl('div', () => {
+    if (hostActionsVisible || actionGroup.children.length) {
+      return { left: viewportWidth - 192, top: 6, width: 192, height: 28, right: viewportWidth, bottom: 34 };
+    }
+    return { left: viewportWidth - 8, top: 20, width: 8, height: 0, right: viewportWidth, bottom: 20 };
+  });
   rightGroup.className = 'flex items-center justify-end shrink-0';
   const actionGroup = makeEl('div', () => ({ left: viewportWidth - 192, top: 6, width: 184, height: 28, right: viewportWidth - 8, bottom: 34 }));
   actionGroup.className = 'flex items-center gap-1';
@@ -3100,6 +3107,16 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
   assert.equal(state.toggleButton.style.left, '120px');
   assert.equal(state.toggleButton.style.top, '200px');
 
+  // Plugin details can have an empty host action group until Hans adds its button.
+  hostActionsVisible = false;
+  ctx.testHooks.setEntryPos('titlebar');
+  state = ctx.testHooks.getEntryState();
+  assert.equal(state.activeEntryMode, 'titlebar', 'the empty desktop action group should accept the titlebar button');
+  assert.equal(state.fallbackActive, false);
+  assert.equal(state.titlebarButton.parentElement, actionGroup);
+  assert.equal(state.toggleButton, null);
+
+  ctx.testHooks.setEntryPos('floating');
   store.delete('antigravityHansEntryPos');
   win.dispatch('storage', { key: 'antigravityHansEntryPos', newValue: null });
   assert.equal(ctx.testHooks.getEntryState().activeEntryMode, 'titlebar', '清除偏好后恢复默认入口');
@@ -3293,4 +3310,106 @@ test('hans overlay colors follow the host theme instead of the system preference
   assert.equal(ideMenu.style.colorScheme, 'dark');
   assert.equal(ideMenu.style.recorded['--vscode-menu-background'], '#1f1f1f');
   assert.equal(ideMenu.style.recorded['--hans-surface'], undefined, 'IDE 已提供主题变量时不应写入内置调色板');
+});
+
+test('2.36.0 customization breadcrumb, search-highlighted marketplace cards, and remaining marketplace plugins are localized', () => {
+  const makeBreadcrumb = (text, attrs = {}) => {
+    const el = {
+      nodeType: 1,
+      textContent: text,
+      matches(selector) {
+        return selector.includes('[data-testid="breadcrumb-segment"]');
+      },
+      closest(selector) {
+        return selector.includes('[data-testid="breadcrumb-segment"]') ? this : null;
+      },
+      getAttribute(name) {
+        return attrs[name] ?? null;
+      },
+    };
+    return { el, textNode: { nodeType: 3, parentElement: el, nodeValue: text } };
+  };
+
+  const customizationsCrumb = makeBreadcrumb('Customizations');
+  context.translateNodeForTest(customizationsCrumb.textNode);
+  assert.equal(customizationsCrumb.textNode.nodeValue, '自定义');
+
+  const bundlesCrumb = makeBreadcrumb('Bundles');
+  context.translateNodeForTest(bundlesCrumb.textNode);
+  assert.equal(bundlesCrumb.textNode.nodeValue, '插件包');
+
+  const pluginCrumb = makeBreadcrumb('github');
+  context.translateNodeForTest(pluginCrumb.textNode);
+  assert.equal(pluginCrumb.textNode.nodeValue, 'github');
+
+  const userProjectNamedCustomizations = makeBreadcrumb('Customizations', { 'aria-label': 'Project' });
+  context.translateNodeForTest(userProjectNamedCustomizations.textNode);
+  assert.equal(userProjectNamedCustomizations.textNode.nodeValue, 'Customizations');
+
+  const linkedProjectCrumb = makeBreadcrumb('Customizations', { href: '/projects/1' });
+  context.translateNodeForTest(linkedProjectCrumb.textNode);
+  assert.equal(linkedProjectCrumb.textNode.nodeValue, 'Customizations');
+
+  // Search-highlighted marketplace card description splits text across <span> nodes.
+  const descEl = {
+    nodeType: 1,
+    matches(selector) {
+      return selector === '[data-testid="customization-card"] .text-sm.text-muted-foreground.truncate';
+    },
+    closest() {
+      return null;
+    },
+    getAttribute() { return null; },
+  };
+  const highlightSpan = {
+    nodeType: 1,
+    parentElement: descEl,
+    matches() { return false; },
+    closest() { return null; },
+    getAttribute() { return null; },
+  };
+  const t1 = { nodeType: 3, parentElement: descEl, nodeValue: 'Access and clone ' };
+  const t2 = { nodeType: 3, parentElement: highlightSpan, nodeValue: 'Git' };
+  const t3 = { nodeType: 3, parentElement: descEl, nodeValue: 'Hub repositories in remote projects' };
+  const tree = [descEl, t1, highlightSpan, t2, t3];
+
+  const origCreateTreeWalker = context.document.createTreeWalker;
+  const origNodeFilter = context.NodeFilter;
+  context.NodeFilter = { SHOW_TEXT: 4, SHOW_ELEMENT: 1 };
+  context.document.createTreeWalker = (root) => {
+    const list = root === descEl ? [t1, t2, t3] : tree;
+    let i = 0;
+    return { nextNode: () => list[i++] ?? null };
+  };
+  try {
+    context.translateNodeForTest(descEl);
+  } finally {
+    context.document.createTreeWalker = origCreateTreeWalker;
+    context.NodeFilter = origNodeFilter;
+  }
+  assert.equal([t1.nodeValue, t2.nodeValue, t3.nodeValue].join(''), '在远程项目中访问和克隆 GitHub 仓库');
+
+  for (const [sourceText, expectedPrefix] of [
+    ['Build and debug pipelines, manage deployments, investigate security findings, and operate Harness with connected tools and reusable workflow skills.', '通过已连接的工具和可复用工作流技能构建和调试流水线'],
+    ['Respond to and investigate incidents, manage on-call schedules and escalations, and write runbooks and skills. Bundles the official incident.io MCP server.', '响应和排查事件'],
+    ['Search the web and read any page as clean markdown with Keenable, a search engine built for AI agents. Keyless: no signup or API key needed.', '使用专为智能体打造的搜索引擎 Keenable'],
+    ['Ask a question of the live web and get a table back. Keenable SELECT runs many searches, reads the pages and extracts the fields you need in one call. Sign in with a Keenable account.', '向实时网页提问并直接返回表格结果'],
+    ['Create, run and debug Leapwork Play tests and runlists, build agents, and hand work to Play\'s AI workflows, right from Antigravity.', '直接在 Antigravity 中创建、运行和调试 Leapwork Play'],
+    ['Official Antigravity plugin for MongoDB Atlas (hosted MCP Server + Skills). Connect to the MongoDB-hosted Atlas MCP server, explore data, manage collections, optimize queries, generate reliable code, implement best practices, develop advanc…', 'MongoDB Atlas 官方 Antigravity 插件'],
+    ['Search the live web and fetch page content with Parallel\'s hosted MCP server. Free access with no Parallel account, API key, or Parallel CLI required.', '使用 Parallel 托管的 MCP 服务器搜索实时网页'],
+    ['Agent plugin for PingOne multi-tenant. Includes skills and a remote MCP server that lets AI agents configure and monitor your PingOne environments.', '面向 PingOne 多租户的智能体插件'],
+    ['Equip Antigravity with specialized Postman skills for the complete API lifecycle. Discover, design, test, document, mock, monitor, and improve APIs through agent-friendly, filesystem-first workflows.', '为 Antigravity 配备覆盖完整 API 生命周期的 Postman 专业技能'],
+    ['Set up Qodo, explore code and repository history, review local changes, and resolve pull-request findings directly from Antigravity.', '直接在 Antigravity 中配置 Qodo'],
+    ['Skills for integrating the Scandit Data Capture SDK: product selection, docs and implementation guides for barcode scanning, ID capture and smart label capture.', '用于集成 Scandit Data Capture SDK 的技能'],
+    ['Query your SentinelOne Singularity Console from Antigravity through a self-hosted, read-only Purple AI MCP server. Requires an active console deployment, your console URL, and an API token.', '通过自托管的只读 Purple AI MCP 服务器从 Antigravity 查询 SentinelOne Singularity 控制台'],
+    ['Set up Sentry monitoring, investigate production errors, and configure alerts and releases with expert skills and live context from your Sentry projects.', '借助专业技能和 Sentry 项目的实时上下文配置 Sentry 监控'],
+    ['SonarQube is the AI code quality and security verification platform used by millions of developers to catch bugs, vulnerabilities, and leaked secrets. This plugin enforces those standards in the agent coding loop: 7,500+ distinct issue type…', 'SonarQube 是数百万开发者使用的 AI 代码质量与安全验证平台'],
+    ['Official Supabase plugin for Antigravity with Supabase skills and MCP access for project management, database work, auth, storage, and Postgres best practices.', 'Supabase 官方 Antigravity 插件'],
+    ['Search and retrieve official documentation across Google Cloud, Gemini, Android, Firebase, Flutter, and Web. Requires Google Cloud credentials (ADC) or an API key.', '搜索并获取 Google Cloud、Gemini、Android、Firebase、Flutter 和 Web 的官方文档'],
+    ['Automate workflows across 10,000+ apps. Run one-off actions or build automations for YouTube, Instagram, Gmail, Facebook Pages, LinkedIn, Slack, Pinterest.', '在超过 10,000 款应用中实现工作流自动化'],
+  ]) {
+    const translated = translate(sourceText);
+    assert.ok(translated.startsWith(expectedPrefix), `expected "${sourceText}" -> "${translated}" to start with "${expectedPrefix}"`);
+    assert.equal(translate(translated), translated, `idempotent for "${sourceText}"`);
+  }
 });

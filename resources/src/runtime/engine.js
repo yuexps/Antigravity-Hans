@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.36.0-20261130-r4';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.36.0-20261130-r5';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -1136,12 +1136,12 @@
     optionsMenu.style.top = top + 'px';
   }
 
-  function isElementVisible(el) {
+  function isElementVisible(el, allowZeroHeight = false) {
     if (!el || !el.isConnected) return false;
     const st = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(el) : null;
     if (st && (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0)) return false;
     const r = el.getBoundingClientRect?.();
-    return !!r && r.width > 0 && r.height > 0;
+    return !!r && r.width > 0 && (r.height > 0 || (allowZeroHeight && r.height === 0));
   }
 
   function rectsOverlap(a, b) {
@@ -1196,7 +1196,8 @@
 
       // Antigravity 桌面版标题栏（@container/titlebar）
       const rightEl = tb.querySelector?.('[class*="justify-end"]') || tb.lastElementChild;
-      if (!rightEl || !isElementVisible(rightEl)) continue;
+      // 插件详情没有原生操作时，右侧容器高度为 0；插入按钮后再验证实际布局。
+      if (!isElementVisible(rightEl, true)) continue;
       const rightRect = rightEl.getBoundingClientRect();
       if (rightRect.top < 0 || rightRect.bottom > maxBottom || rightRect.right > vw + 2) continue;
       const leftEl = tb.firstElementChild && tb.firstElementChild !== rightEl ? tb.firstElementChild : null;
@@ -1586,11 +1587,17 @@
           if (description?.closest?.('[data-mention-menu]')) {
             description.__zh_patched = false;
             nodesToTranslate.push(description);
-          } else if (parent && (projectDeletionParts(parent) || automationManagedParts(parent))) {
-            parent.__zh_patched = false;
-            nodesToTranslate.push(parent);
           } else {
-            nodesToTranslate.push(target);
+            const cardDescription = parent?.closest?.('[data-testid="customization-card"] .text-sm.text-muted-foreground.truncate');
+            if (cardDescription) {
+              cardDescription.__zh_patched = false;
+              nodesToTranslate.push(cardDescription);
+            } else if (parent && (projectDeletionParts(parent) || automationManagedParts(parent))) {
+              parent.__zh_patched = false;
+              nodesToTranslate.push(parent);
+            } else {
+              nodesToTranslate.push(target);
+            }
           }
         } else if (mutation.type === 'attributes') {
           const target = mutation.target;
@@ -1617,6 +1624,13 @@
           if (description?.closest?.('[data-mention-menu]')) {
             description.__zh_patched = false;
             nodesToTranslate.push(description);
+            continue;
+          }
+          const cardDescription = mutation.target.nodeType === Node.ELEMENT_NODE &&
+            mutation.target.closest?.('[data-testid="customization-card"] .text-sm.text-muted-foreground.truncate');
+          if (cardDescription) {
+            cardDescription.__zh_patched = false;
+            nodesToTranslate.push(cardDescription);
             continue;
           }
           if (mutation.target.nodeType === Node.ELEMENT_NODE &&
