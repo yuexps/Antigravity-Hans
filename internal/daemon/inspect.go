@@ -19,6 +19,8 @@ type ProcSnapshot struct {
 	MainPID        int32
 	MainExe        string
 	Cmdline        []string
+	WorkDir        string
+	DisplayEnv     []string
 	StartedAt      time.Time
 	CDPPort        int
 	UpdaterRunning bool
@@ -66,7 +68,13 @@ func inspect(ctx context.Context, cfg app.Config, lastExe string) ProcSnapshot {
 		}
 	}
 	snap := ProcSnapshot{
-		Running: main.PID > 0, MainPID: main.PID, MainExe: main.Exe, Cmdline: main.Cmdline, StartedAt: main.StartedAt,
+		Running:    main.PID > 0,
+		MainPID:    main.PID,
+		MainExe:    main.Exe,
+		Cmdline:    main.Cmdline,
+		WorkDir:    main.Cwd,
+		DisplayEnv: main.DisplayEnv,
+		StartedAt:  main.StartedAt,
 	}
 	snap.UpdaterRunning = inspectUpdater(updaters, cfg, main.Exe, lastExe)
 	if snap.Running && ctx.Err() == nil {

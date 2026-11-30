@@ -88,6 +88,7 @@ func TestPowerShellQuote(t *testing.T) {
 		{"含美元符号（双引号串会被当变量展开）", "C:/Users/a$b/x.lnk", "'C:/Users/a$b/x.lnk'"},
 		{"含反引号（双引号串会被当转义符）", "C:/Users/a`b/x.lnk", "'C:/Users/a`b/x.lnk'"},
 		{"含单引号（需翻倍）", "C:/it's here/x.lnk", "'C:/it''s here/x.lnk'"},
+		{"含 Unicode 弯单引号（防 PowerShell 提前闭合）", "C:/a\u2018b\u2019c\u201ad\u201be", "'C:/a\u2018\u2018b\u2019\u2019c\u201a\u201ad\u201b\u201be'"},
 		{"真实 Windows 路径形状", `C:\Users\Admin\Desktop\Antigravity 中文.lnk`, `'C:\Users\Admin\Desktop\Antigravity 中文.lnk'`},
 	}
 	for _, tc := range cases {

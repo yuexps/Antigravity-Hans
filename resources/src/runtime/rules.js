@@ -1,4 +1,6 @@
 const sortedPhrases = Array.from(phrases.entries()).sort((a, b) => b[0].length - a[0].length);
+// 预建长度 > 15 的可子串替换词表，避免短文本空跑千余条正则。
+const longPhrases = sortedPhrases.filter(([source]) => source.length > 15 && source !== 'Permanently delete');
 
 // 小写词汇索引，便于精准匹配大小写差异
 const lowerPhrases = new Map();
@@ -299,7 +301,7 @@ const dynamicPatterns = [
   [/^Select model, current: (.+)$/g, (_m, name) => '选择模型，当前：' + name.replace(/\b(Extra High|High|Medium|Low)\b/g, (label) => (englishLabels ? label : (phrases.get(label) ?? label)))],
   [/^Select project, current: (.+)$/g, (_m, name) => '选择项目，当前：' + (matchExactPhrase(name) ?? name)],
   [/^Branch, current: (.+)$/g, (_m, branch) => '分支，当前：' + branch],
-  [/^Agent permissions preset selector, current: (.+)$/g, (_m, name) => '智能体权限预设选择器，当前：' + (matchExactPhrase(name) ?? name)],
+  [/^Agent permissions preset selector, current: (.+)$/g, (_m, name) => '智能体权限预设选择器，当前：' + (englishLabels && englishLabelsPreset.has(name.trim().toLowerCase()) ? name : (matchExactPhrase(name) ?? name))],
   [/^Inherits your (?:Global Permissions|全局权限) when working in these conversations\.$/g, '在这些对话中工作时继承您的全局权限。'],
   [/^(Rules|Skills): (\d+) tokens$/g, (_m, type, count) => `${type === 'Rules' ? '规则' : '技能'}：${count} 个 Token`],
   [/Your Plan:\s*(.+)/g, '你的套餐：$1'],
@@ -344,17 +346,23 @@ const patternsPost = [
 
 function replacePhrase(value, source, target) {
   const pattern = getPhraseRegex(source);
-  return value.replace(pattern, target);
+  return value.replace(pattern, () => target);
+}
+
+function applyCustomTranslation(value) {
+  if (!customTranslations.size || !value) return null;
+  const whole = value.trim();
+  if (!whole) return null;
+  const custom = customTranslations.get(whole.toLowerCase());
+  if (custom === undefined) return null;
+  return custom ? value.replace(whole, () => custom) : value;
 }
 
 // 核心翻译流水线：精准完全匹配优先 -> 动态进度栏 -> 长句及复合短语子串 -> 动态变量规则
 function translate(value) {
   if (!value || !/[A-Za-z]/.test(value)) return value;
-  if (customTranslations.size) {
-    const whole = value.trim();
-    const custom = customTranslations.get(whole.toLowerCase());
-    if (custom !== undefined) return custom ? value.replace(whole, () => custom) : value;
-  }
+  const customHit = applyCustomTranslation(value);
+  if (customHit !== null) return customHit;
   if (englishLabels && englishLabelsPreset.has(value.trim().toLowerCase())) return value;
   // 项目名称属于数据；完整删除模板须先于通用词条处理。
   // 观察器重处理译文时，也不能改写名称中的英文。
@@ -470,7 +478,7 @@ function translate(value) {
   // 1. 精准完全匹配（独立按钮、菜单项、短词、快捷键与标点，彻底杜绝短词在未知长句中途破坏）
   const exact = matchExactPhrase(trimmed);
   if (exact) {
-    return value.replace(trimmed, exact);
+    return value.replace(trimmed, () => exact);
   }
 
   // 时间筛选完整翻译，兼容旧词库已经留下的 "Last 7 天" 等半翻译标签。
@@ -483,12 +491,13 @@ function translate(value) {
     return progress;
   }
 
-  // 3. 长句及复合短语子串匹配（仅长度 > 15 的词条允许子串替换，短词禁止中途单点替换）
+  // 3. 长句及复合短语子串匹配（仅长度 > 15 的词条允许子串替换，先用 includes 预检避免短文本空跑千余条正则）
   let next = value;
-  for (const [source, target] of sortedPhrases) {
-    // 删除按钮文案不能作为子串处理，否则会改写无法识别的项目删除提示。
-    if (source.length > 15 && source !== 'Permanently delete') {
-      next = replacePhrase(next, source, target);
+  if (next.length > 15) {
+    for (const [source, target] of longPhrases) {
+      if (next.includes(source)) {
+        next = replacePhrase(next, source, target);
+      }
     }
   }
 
@@ -1017,8 +1026,16 @@ function translateComposedElement(element) {
     return true;
   }
   if (translateSplitVariableText(element)) return true;
-  // 组合句都至少需要 3 个文本节点；叶子元素直接跳过，避免读取整棵子树的 textContent。
-  if (!element.childNodes || element.childNodes.length < 3) return false;
+  // 组合句均为含直接文本子节点的小型容器，过滤大型容器避免反复拼接整棵子树 textContent。
+  if (!element.childNodes || element.childNodes.length < 3 || element.childNodes.length > 16) return false;
+  let hasDirectText = false;
+  for (const child of element.childNodes) {
+    if (child.nodeType === Node.TEXT_NODE && (child.nodeValue || '').trim()) {
+      hasDirectText = true;
+      break;
+    }
+  }
+  if (!hasDirectText) return false;
   const text = (element.textContent || '').replace(/\s+/g, ' ').trim();
   const rule = composedSentences.find((item) => item.match.test(text));
   if (!rule) return false;
@@ -1187,7 +1204,8 @@ function translateElement(element) {
     if (!value) continue;
     const tracked = originals.attrs.get(element)?.get(attr);
     if (tracked && tracked.zh === value) continue;
-    const translated = translateScopedNavigation(element, value) ??
+    const translated = applyCustomTranslation(value) ??
+      translateScopedNavigation(element, value) ??
       (attr === 'aria-label' ? translateAriaLabel(value) : null) ?? translate(value);
     if (translated !== value) writeAttr(element, attr, translated);
   }
@@ -1198,6 +1216,8 @@ function translateTextValue(node) {
   const value = node.nodeValue || '';
   const tracked = originals.texts.get(node);
   if (tracked && tracked.zh === value) return value;
+  const customHit = applyCustomTranslation(value);
+  if (customHit !== null) return customHit;
   // 浮动输入条的占位和计数后缀都有明确的 DOM 上下文，避免翻译草稿或其他同名控件。
   if (value.trim() === 'Ask anything' && node.parentElement?.matches?.('[data-testid="aux-pane-floating-composer-trigger"] > span.opacity-60')) {
     return value.replace('Ask anything', '想问什么都可以');

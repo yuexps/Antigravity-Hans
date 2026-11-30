@@ -61,7 +61,8 @@ func isTargetPage(rawURL, appName string) bool {
 
 // candidateTarget 仅识别目标形态；IDE agent iframe 注入前仍需额外校验进程归属。
 func candidateTarget(target Target, cfg app.Config) (bool, int) {
-	if isTargetPage(target.URL, cfg.Name) {
+	// 顶层应用页面仅允许 page 类型（或测试中未指定类型的 target），避免普通版内嵌本地开发 iframe/webview 被误注入并暴露本机桥接。
+	if (target.Type == "" || target.Type == "page") && isTargetPage(target.URL, cfg.Name) {
 		return true, 0
 	}
 	normalName := app.DefaultNormal().Name

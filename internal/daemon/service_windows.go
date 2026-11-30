@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -43,13 +44,12 @@ func manageWindowsService(action ServiceAction, exe string, args []string, ops w
 		if err := ops.writeRun(windows.ComposeCommandLine(append([]string{exe}, args...))); err != nil {
 			return err
 		}
-		for _, cfg := range process.MonitorTargets(args) {
-			if _, running := ops.monitor(cfg); !running {
-				if err := ops.start(exe, args); err != nil {
-					return fmt.Errorf("已写入登录自启配置，立即启动失败: %w", err)
-				}
-				break
-			}
+		// 重装或扩展目标时先停掉旧守护，确保新参数/新版本生效且不产生双托盘。
+		if ops.stop != nil {
+			ops.stop()
+		}
+		if err := ops.start(exe, args); err != nil {
+			return fmt.Errorf("已写入登录自启配置，立即启动失败: %w", err)
 		}
 		fmt.Println("[成功] 已配置后台守护服务登录自启。")
 	case ServiceUninstall:
@@ -75,6 +75,7 @@ func manageWindowsService(action ServiceAction, exe string, args []string, ops w
 
 func startDetachedDaemon(exe string, args []string) error {
 	cmd := exec.Command(exe, args...)
+	cmd.Dir = filepath.Dir(exe)
 	process.SetSysProcAttr(cmd)
 	if err := cmd.Start(); err != nil {
 		return err

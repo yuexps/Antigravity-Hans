@@ -121,6 +121,10 @@ func dialCDPContext(ctx context.Context, raw string, port int) (*websocket.Conn,
 
 // cdpCall 发送 CDP 命令并等待匹配 ID 的响应。
 func cdpCall(conn *websocket.Conn, method string, params map[string]interface{}) (map[string]interface{}, error) {
+	return cdpCallTimeout(conn, method, params, 5*time.Second)
+}
+
+func cdpCallTimeout(conn *websocket.Conn, method string, params map[string]interface{}, timeout time.Duration) (map[string]interface{}, error) {
 	id := cdpIDCounter.Add(1)
 	payload := map[string]interface{}{
 		"id":     id,
@@ -132,14 +136,14 @@ func cdpCall(conn *websocket.Conn, method string, params map[string]interface{})
 		return nil, err
 	}
 
-	if err := conn.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err := conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 		return nil, err
 	}
 	if err := conn.WriteMessage(websocket.TextMessage, data); err != nil {
 		return nil, fmt.Errorf("发送 CDP 消息失败: %w", err)
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		conn.SetReadDeadline(deadline)
 		_, msg, err := conn.ReadMessage()

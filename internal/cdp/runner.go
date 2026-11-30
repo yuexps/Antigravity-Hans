@@ -69,6 +69,11 @@ func RunContext(ctx context.Context, cfg app.Config, overlaySource string, optio
 	if ctx.Err() != nil {
 		return
 	}
+	// 记住关闭前探测到的运行路径，防止便携目录/非默认路径进程退出后二次 Detect 找不到可执行文件。
+	runningPath := ""
+	if detected.Running && detected.Path != "" {
+		runningPath = detected.Path
+	}
 	if detected.Running {
 		if options.WithProxy {
 			fmt.Printf("[提示] 检测到 %s 正在运行。正在使用当前代理配置重新拉起...\n", detected.Name)
@@ -96,8 +101,14 @@ func RunContext(ctx context.Context, cfg app.Config, overlaySource string, optio
 	}
 	cfg.Port = port
 
-	detected = app.Detect(cfg)
-	targetPath := selectLaunchTarget(detected, options.Interactive, input)
+	var targetPath string
+	if runningPath != "" && app.IsExpectedExecutable(runningPath, cfg) {
+		detected.Port = cfg.Port
+		targetPath = runningPath
+	} else {
+		detected = app.Detect(cfg)
+		targetPath = selectLaunchTarget(detected, options.Interactive, input)
+	}
 	if targetPath == "" || ctx.Err() != nil {
 		return
 	}

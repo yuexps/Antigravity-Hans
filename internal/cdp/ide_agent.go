@@ -91,6 +91,10 @@ func trustedIDEAgentOwner(connections []procnet.ConnectionStat, agentPort, debug
 }
 
 func isTrustedIDEAgentFrame(target Target, cfg app.Config, agentPort int) bool {
+	return isTrustedIDEAgentFrameContext(context.Background(), target, cfg, agentPort)
+}
+
+func isTrustedIDEAgentFrameContext(parentCtx context.Context, target Target, cfg app.Config, agentPort int) bool {
 	port, ok := ideAgentFramePort(target)
 	if cfg.Name != app.DefaultIDE().Name || !ok || port != agentPort {
 		return false
@@ -104,7 +108,7 @@ func isTrustedIDEAgentFrame(target Target, cfg app.Config, agentPort int) bool {
 		agyName += ".exe"
 	}
 	agentExe := filepath.Join(home, ".gemini", "bin", agyName)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(parentCtx, 3*time.Second)
 	defer cancel()
 	connections, err := procnet.ConnectionsWithContext(ctx, "tcp")
 	if err != nil {
@@ -120,7 +124,7 @@ func isTrustedIDEAgentFrame(target Target, cfg app.Config, agentPort int) bool {
 			return ideAgentProcess{}, false
 		}
 		p, err := goprocess.NewProcessWithContext(ctx, pid)
-		if err != nil {
+		if err != nil || !app.IsProcessOwnedByCurrentLinuxUser(p) {
 			failed[pid] = true
 			return ideAgentProcess{}, false
 		}

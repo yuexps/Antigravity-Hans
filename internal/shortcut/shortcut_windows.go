@@ -14,7 +14,6 @@ import (
 
 	"antigravity-hans/internal/app"
 	"antigravity-hans/internal/overlay"
-	"antigravity-hans/internal/safeio"
 )
 
 const minHeadlessConhostBuild = 17763 // Windows 10 1809 引入 conhost --headless
@@ -72,49 +71,42 @@ func create(cfg app.Config, options Options) error {
 	arg := shortcutArguments(cfg, options)
 	lnkTarget, lnkArgs := shortcutTargetAndArgs(selfExeAbs, arg, findHeadlessConhost())
 
-	var psScript string
-	if foundOldLnk != "" {
-		// 复制原快捷方式，并修改 Target 和 Args，保留 IconLocation
-		psScript = fmt.Sprintf(`
-$sh = New-Object -ComObject WScript.Shell
-$oldLnk = $sh.CreateShortcut(%s)
-$newLnk = $sh.CreateShortcut(%s)
-
-# 克隆并修改属性
-$newLnk.TargetPath = %s
-$newLnk.Arguments = %s
-$newLnk.WorkingDirectory = %s
-$newLnk.Description = $oldLnk.Description
-
-# 图标设置：如果原快捷方式使用的是独立 .ico 图标，保留之；
-# 否则，由于 TargetPath 改变为汉化工具，必须显式将 Icon 指向原 App 的可执行文件
-if ($oldLnk.IconLocation -and $oldLnk.IconLocation -like "*.ico*") {
-    $newLnk.IconLocation = $oldLnk.IconLocation
-} elseif ($oldLnk.TargetPath) {
-    $newLnk.IconLocation = $oldLnk.TargetPath + ",0"
-} else {
-    $newLnk.IconLocation = %s + ",0"
-}
-$newLnk.Save()
-`, safeio.PowerShellQuote(foundOldLnk), safeio.PowerShellQuote(targetLnkPath), safeio.PowerShellQuote(lnkTarget), safeio.PowerShellQuote(lnkArgs), safeio.PowerShellQuote(selfDir), safeio.PowerShellQuote(targetExe))
-	} else {
-		// 如果找不到原快捷方式，直接创建一个新的
-		if targetExe == "" {
-			return fmt.Errorf("找不到 %s 的安装路径，无法创建快捷方式", cfg.Name)
-		}
-		psScript = fmt.Sprintf(`
-$sh = New-Object -ComObject WScript.Shell
-$newLnk = $sh.CreateShortcut(%s)
-$newLnk.TargetPath = %s
-$newLnk.Arguments = %s
-$newLnk.WorkingDirectory = %s
-$newLnk.IconLocation = %s + ",0"
-$newLnk.Save()
-`, safeio.PowerShellQuote(targetLnkPath), safeio.PowerShellQuote(lnkTarget), safeio.PowerShellQuote(lnkArgs), safeio.PowerShellQuote(selfDir), safeio.PowerShellQuote(targetExe))
+	if foundOldLnk == "" && targetExe == "" {
+		return fmt.Errorf("找不到 %s 的安装路径，无法创建快捷方式", cfg.Name)
 	}
 
-	// 执行 PowerShell 脚本
-	cmd := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", psScript)
+	// 通过环境变量传参给固定 PowerShell 脚本，避免任何路径字符引发命令注入或语法错误。
+	const psScript = `
+$sh = New-Object -ComObject WScript.Shell
+$newLnk = $sh.CreateShortcut($env:AGY_TARGET_LNK)
+$newLnk.TargetPath = $env:AGY_LNK_TARGET
+$newLnk.Arguments = $env:AGY_LNK_ARGS
+$newLnk.WorkingDirectory = $env:AGY_SELF_DIR
+if ($env:AGY_OLD_LNK) {
+    $oldLnk = $sh.CreateShortcut($env:AGY_OLD_LNK)
+    $newLnk.Description = $oldLnk.Description
+    if ($oldLnk.IconLocation -and $oldLnk.IconLocation -like '*.ico*') {
+        $newLnk.IconLocation = $oldLnk.IconLocation
+    } elseif ($oldLnk.TargetPath) {
+        $newLnk.IconLocation = $oldLnk.TargetPath + ',0'
+    } elseif ($env:AGY_TARGET_EXE) {
+        $newLnk.IconLocation = $env:AGY_TARGET_EXE + ',0'
+    }
+} else {
+    $newLnk.IconLocation = $env:AGY_TARGET_EXE + ',0'
+}
+$newLnk.Save()
+`
+
+	cmd := exec.Command(findWindowsPowerShell(), "-NoProfile", "-NonInteractive", "-Command", psScript)
+	cmd.Env = append(os.Environ(),
+		"AGY_OLD_LNK="+foundOldLnk,
+		"AGY_TARGET_LNK="+targetLnkPath,
+		"AGY_LNK_TARGET="+lnkTarget,
+		"AGY_LNK_ARGS="+lnkArgs,
+		"AGY_SELF_DIR="+selfDir,
+		"AGY_TARGET_EXE="+targetExe,
+	)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("PowerShell 快捷方式生成失败: %v, 输出: %s", err, string(output))
@@ -122,6 +114,16 @@ $newLnk.Save()
 
 	fmt.Printf("[成功] 已在桌面创建快捷方式: %s\n", targetLnkPath)
 	return nil
+}
+
+func findWindowsPowerShell() string {
+	if sysDir, err := windows.GetSystemDirectory(); err == nil && sysDir != "" {
+		candidate := filepath.Join(sysDir, "WindowsPowerShell", "v1.0", "powershell.exe")
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return "powershell.exe"
 }
 
 func shortcutName(cfg app.Config, options Options) string {

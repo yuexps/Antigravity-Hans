@@ -21,7 +21,7 @@ func managePlatformService(action ServiceAction, exe string, args []string) erro
 		log:        serviceFile{base: home, name: launchAgentLog},
 		domain:     fmt.Sprintf("gui/%d", os.Getuid()),
 		run:        runServiceCommand("/bin/launchctl"),
-		stopLegacy: func() { process.StopMonitors(process.MonitorTargets(args)) },
+		stopLegacy: func() { process.StopMonitors(monitorTargets()) },
 	}
 	err = svc.manage(action, exe, args)
 	switch action {
@@ -74,7 +74,8 @@ func (a launchAgent) manage(action ServiceAction, exe string, args []string) err
 		if a.stopLegacy != nil {
 			a.stopLegacy()
 		}
-		for _, cmd := range [][]string{{"bootstrap", a.domain, a.file.path()}, {"enable", target}, {"kickstart", "-k", target}} {
+		// 先 enable 再 bootstrap，由 RunAtLoad=true 直接拉起一次，避免 kickstart -k 与首次加载争抢锁文件。
+		for _, cmd := range [][]string{{"enable", target}, {"bootstrap", a.domain, a.file.path()}} {
 			if _, err := a.run(cmd...); err != nil {
 				return err
 			}
@@ -134,7 +135,9 @@ func (a launchAgent) bootout(target string) error {
 
 func launchAgentMissing(output string) bool {
 	output = strings.ToLower(output)
-	return strings.Contains(output, "no such process") || strings.Contains(output, "could not find service")
+	return strings.Contains(output, "no such process") ||
+		strings.Contains(output, "could not find service") ||
+		strings.Contains(output, "could not find specified service")
 }
 
 func (a launchAgent) prepareLog() error {

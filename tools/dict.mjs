@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildOverlayContent, buildSwarmOverlayContent } from './build-overlay.mjs';
+import { buildOverlayContent, buildSwarmOverlayContent, validatePhraseEntry } from './build-overlay.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -85,8 +85,19 @@ function findExistingMainGroup(key) {
   return null;
 }
 
+function assertValidEntry(group, key, val) {
+  const errors = [];
+  validatePhraseEntry(group, key, val, errors);
+  if (errors.length > 0) {
+    throw new Error('词条校验失败:\n' + errors.map((e) => '  - ' + e).join('\n'));
+  }
+}
+
 function rebuild(group) {
   if (group && isPluginGroup(group)) {
+    if (group !== 'plugin:swarm') {
+      throw new Error(`未配置构建产物的插件分组: ${group}`);
+    }
     const { output, phraseCount } = buildSwarmOverlayContent();
     fs.writeFileSync(SWARM_OUTPUT_PATH, output, 'utf8');
     console.log(`[重建完成] resources/swarm-overlay.js（共 ${phraseCount} 条词条）`);
@@ -103,6 +114,7 @@ function main() {
     case 'add': {
       const [group, key, val] = args;
       if (!group || !key || !val) throw new Error('用法: node tools/dict.mjs add <group> <en> <zh>');
+      assertValidEntry(group, key, val);
       if (isPluginGroup(group)) {
         const dict = loadGroup(group);
         if (Object.prototype.hasOwnProperty.call(dict, key)) {
@@ -124,6 +136,7 @@ function main() {
     case 'set': {
       const [group, key, val] = args;
       if (!group || !key || !val) throw new Error('用法: node tools/dict.mjs set <group> <en> <zh>');
+      assertValidEntry(group, key, val);
       if (!isPluginGroup(group)) {
         const existing = findExistingMainGroup(key);
         if (existing && existing !== group) {
@@ -191,16 +204,27 @@ function main() {
       const group = groupIdx >= 0 ? args[groupIdx + 1] : '';
       if (!file || !group) throw new Error('用法: node tools/dict.mjs import <file.json> --group <group>');
       const incoming = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+        throw new Error('导入文件必须是 JSON 对象（{ "英文": "中文" }）');
+      }
+      const validationErrors = [];
+      for (const [k, v] of Object.entries(incoming)) {
+        validatePhraseEntry(group, k, v, validationErrors);
+      }
+      if (validationErrors.length > 0) {
+        throw new Error('导入词条校验失败，已中止写入:\n' + validationErrors.map((e) => '  - ' + e).join('\n'));
+      }
       const dict = loadGroup(group);
+      const dirtyOtherGroups = new Map();
       let added = 0;
       let updated = 0;
       for (const [k, v] of Object.entries(incoming)) {
         if (!isPluginGroup(group)) {
           const existing = findExistingMainGroup(k);
           if (existing && existing !== group) {
-            const oldDict = loadGroup(existing);
+            const oldDict = dirtyOtherGroups.get(existing) || loadGroup(existing);
             oldDict[k] = v;
-            saveGroup(existing, oldDict);
+            dirtyOtherGroups.set(existing, oldDict);
             updated++;
             continue;
           }
@@ -208,6 +232,9 @@ function main() {
         if (Object.prototype.hasOwnProperty.call(dict, k)) updated++;
         else added++;
         dict[k] = v;
+      }
+      for (const [otherGroup, otherDict] of dirtyOtherGroups) {
+        saveGroup(otherGroup, otherDict);
       }
       saveGroup(group, dict);
       console.log(`[导入完成] ${group}：新增 ${added} 条，更新 ${updated} 条`);

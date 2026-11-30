@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.36.0-20261130-r2';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.36.0-20261130-r4';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -20,6 +20,11 @@
     observer?.disconnect();
     window.removeEventListener('DOMContentLoaded', run);
     flushScheduler?.cancel();
+    for (const [id, entry] of pendingBridgeCalls) {
+      clearTimeout(entry.timer);
+      entry.resolve({ ok: false, cancelled: true, error: '汉化实例已清理' });
+      pendingBridgeCalls.delete(id);
+    }
     restoreIdeNlsMessages();
     removePreferenceSync?.();
     closeHansModal?.();
@@ -53,7 +58,7 @@
 
   let lang = loadPref(LANG_KEY) === 'en' ? 'en' : 'zh';
   let entryPos = readEntryPos(window.__antigravityHansEntryPos) ?? readEntryPos(loadPref(ENTRY_POS_KEY)) ?? 'titlebar';
-  let originalDocLang = null;
+  if (originals.docLang === undefined) originals.docLang = null;
 
   // 自定义翻译名单（由启动器从 custom-translations.txt 注入）：[[原文, 译文], ...]
   // 整段文本与原文一致（忽略大小写和首尾空白）时优先使用；译文为空表示保留英文原文。
@@ -4156,6 +4161,8 @@
 
   // 根据长度倒序排序
 const sortedPhrases = Array.from(phrases.entries()).sort((a, b) => b[0].length - a[0].length);
+// 预建长度 > 15 的可子串替换词表，避免短文本空跑千余条正则。
+const longPhrases = sortedPhrases.filter(([source]) => source.length > 15 && source !== 'Permanently delete');
 
 // 小写词汇索引，便于精准匹配大小写差异
 const lowerPhrases = new Map();
@@ -4456,7 +4463,7 @@ const dynamicPatterns = [
   [/^Select model, current: (.+)$/g, (_m, name) => '选择模型，当前：' + name.replace(/\b(Extra High|High|Medium|Low)\b/g, (label) => (englishLabels ? label : (phrases.get(label) ?? label)))],
   [/^Select project, current: (.+)$/g, (_m, name) => '选择项目，当前：' + (matchExactPhrase(name) ?? name)],
   [/^Branch, current: (.+)$/g, (_m, branch) => '分支，当前：' + branch],
-  [/^Agent permissions preset selector, current: (.+)$/g, (_m, name) => '智能体权限预设选择器，当前：' + (matchExactPhrase(name) ?? name)],
+  [/^Agent permissions preset selector, current: (.+)$/g, (_m, name) => '智能体权限预设选择器，当前：' + (englishLabels && englishLabelsPreset.has(name.trim().toLowerCase()) ? name : (matchExactPhrase(name) ?? name))],
   [/^Inherits your (?:Global Permissions|全局权限) when working in these conversations\.$/g, '在这些对话中工作时继承您的全局权限。'],
   [/^(Rules|Skills): (\d+) tokens$/g, (_m, type, count) => `${type === 'Rules' ? '规则' : '技能'}：${count} 个 Token`],
   [/Your Plan:\s*(.+)/g, '你的套餐：$1'],
@@ -4501,17 +4508,23 @@ const patternsPost = [
 
 function replacePhrase(value, source, target) {
   const pattern = getPhraseRegex(source);
-  return value.replace(pattern, target);
+  return value.replace(pattern, () => target);
+}
+
+function applyCustomTranslation(value) {
+  if (!customTranslations.size || !value) return null;
+  const whole = value.trim();
+  if (!whole) return null;
+  const custom = customTranslations.get(whole.toLowerCase());
+  if (custom === undefined) return null;
+  return custom ? value.replace(whole, () => custom) : value;
 }
 
 // 核心翻译流水线：精准完全匹配优先 -> 动态进度栏 -> 长句及复合短语子串 -> 动态变量规则
 function translate(value) {
   if (!value || !/[A-Za-z]/.test(value)) return value;
-  if (customTranslations.size) {
-    const whole = value.trim();
-    const custom = customTranslations.get(whole.toLowerCase());
-    if (custom !== undefined) return custom ? value.replace(whole, () => custom) : value;
-  }
+  const customHit = applyCustomTranslation(value);
+  if (customHit !== null) return customHit;
   if (englishLabels && englishLabelsPreset.has(value.trim().toLowerCase())) return value;
   // 项目名称属于数据；完整删除模板须先于通用词条处理。
   // 观察器重处理译文时，也不能改写名称中的英文。
@@ -4627,7 +4640,7 @@ function translate(value) {
   // 1. 精准完全匹配（独立按钮、菜单项、短词、快捷键与标点，彻底杜绝短词在未知长句中途破坏）
   const exact = matchExactPhrase(trimmed);
   if (exact) {
-    return value.replace(trimmed, exact);
+    return value.replace(trimmed, () => exact);
   }
 
   // 时间筛选完整翻译，兼容旧词库已经留下的 "Last 7 天" 等半翻译标签。
@@ -4640,12 +4653,13 @@ function translate(value) {
     return progress;
   }
 
-  // 3. 长句及复合短语子串匹配（仅长度 > 15 的词条允许子串替换，短词禁止中途单点替换）
+  // 3. 长句及复合短语子串匹配（仅长度 > 15 的词条允许子串替换，先用 includes 预检避免短文本空跑千余条正则）
   let next = value;
-  for (const [source, target] of sortedPhrases) {
-    // 删除按钮文案不能作为子串处理，否则会改写无法识别的项目删除提示。
-    if (source.length > 15 && source !== 'Permanently delete') {
-      next = replacePhrase(next, source, target);
+  if (next.length > 15) {
+    for (const [source, target] of longPhrases) {
+      if (next.includes(source)) {
+        next = replacePhrase(next, source, target);
+      }
     }
   }
 
@@ -5174,8 +5188,16 @@ function translateComposedElement(element) {
     return true;
   }
   if (translateSplitVariableText(element)) return true;
-  // 组合句都至少需要 3 个文本节点；叶子元素直接跳过，避免读取整棵子树的 textContent。
-  if (!element.childNodes || element.childNodes.length < 3) return false;
+  // 组合句均为含直接文本子节点的小型容器，过滤大型容器避免反复拼接整棵子树 textContent。
+  if (!element.childNodes || element.childNodes.length < 3 || element.childNodes.length > 16) return false;
+  let hasDirectText = false;
+  for (const child of element.childNodes) {
+    if (child.nodeType === Node.TEXT_NODE && (child.nodeValue || '').trim()) {
+      hasDirectText = true;
+      break;
+    }
+  }
+  if (!hasDirectText) return false;
   const text = (element.textContent || '').replace(/\s+/g, ' ').trim();
   const rule = composedSentences.find((item) => item.match.test(text));
   if (!rule) return false;
@@ -5344,7 +5366,8 @@ function translateElement(element) {
     if (!value) continue;
     const tracked = originals.attrs.get(element)?.get(attr);
     if (tracked && tracked.zh === value) continue;
-    const translated = translateScopedNavigation(element, value) ??
+    const translated = applyCustomTranslation(value) ??
+      translateScopedNavigation(element, value) ??
       (attr === 'aria-label' ? translateAriaLabel(value) : null) ?? translate(value);
     if (translated !== value) writeAttr(element, attr, translated);
   }
@@ -5355,6 +5378,8 @@ function translateTextValue(node) {
   const value = node.nodeValue || '';
   const tracked = originals.texts.get(node);
   if (tracked && tracked.zh === value) return value;
+  const customHit = applyCustomTranslation(value);
+  if (customHit !== null) return customHit;
   // 浮动输入条的占位和计数后缀都有明确的 DOM 上下文，避免翻译草稿或其他同名控件。
   if (value.trim() === 'Ask anything' && node.parentElement?.matches?.('[data-testid="aux-pane-floating-composer-trigger"] > span.opacity-60')) {
     return value.replace('Ask anything', '想问什么都可以');
@@ -5429,15 +5454,14 @@ function translateTextValue(node) {
         if (isProtectedAgentContent(node)) restoreTrackedNode(node);
         continue;
       }
+      if (node.__zh_patched) continue;
       if (node.nodeType === Node.TEXT_NODE) {
         if (!isInAntigravityContainer(node)) continue;
-        if (node.__zh_patched) continue;
         const val = node.nodeValue || '';
         const translated = translateTextValue(node);
         if (translated !== val) writeText(node, translated);
         node.__zh_patched = true;
       } else if (node.nodeType === Node.ELEMENT_NODE) {
-        if (node.__zh_patched) continue;
         if (!isInAntigravityContainer(node)) continue;
         translateElement(node);
         node.__zh_patched = true;
@@ -5445,27 +5469,27 @@ function translateTextValue(node) {
     }
   }
 
-  // 把同一轮内的多个变更批次累积到一个定时器，避免每个 MutationObserver 回调各建一个 timer。
+  // 把同一轮内的多个变更批次去重并累积到一个定时器，避免每个 MutationObserver 回调各建一个 timer。
   function createFlushScheduler(flush) {
     let timer = null;
-    let nodes = [];
-    let elements = [];
+    let nodes = new Set();
+    let elements = new Set();
     const cancel = () => {
       if (timer !== null) clearTimeout(timer);
       timer = null;
-      nodes = [];
-      elements = [];
+      nodes = new Set();
+      elements = new Set();
     };
     const schedule = (newNodes, newElements) => {
-      for (const node of newNodes) nodes.push(node);
-      for (const element of newElements) elements.push(element);
+      for (const node of newNodes) nodes.add(node);
+      for (const element of newElements) elements.add(element);
       if (timer !== null) return;
       timer = setTimeout(() => {
         timer = null;
-        const batchNodes = nodes;
-        const batchElements = elements;
-        nodes = [];
-        elements = [];
+        const batchNodes = [...nodes];
+        const batchElements = [...elements];
+        nodes = new Set();
+        elements = new Set();
         flush(batchNodes, batchElements);
       }, 0);
     };
@@ -5473,7 +5497,7 @@ function translateTextValue(node) {
   }
 
   function applyChinese(resetMarks) {
-    if (originalDocLang === null) originalDocLang = document.documentElement.lang || '';
+    if (originals.docLang === null) originals.docLang = document.documentElement.lang || '';
     document.documentElement.lang = 'zh-CN';
     if (resetMarks) {
       // 更新规则时恢复旧版误译的名称，再跳过这些节点。
@@ -5493,7 +5517,7 @@ function translateTextValue(node) {
       flushScheduler?.cancel();
       restoreIdeNlsMessages();
       restoreOriginals();
-      if (originalDocLang !== null) document.documentElement.lang = originalDocLang;
+      if (originals.docLang !== null) document.documentElement.lang = originals.docLang;
     } else {
       applyIdeNlsMessages();
       applyChinese(true);
@@ -5564,7 +5588,7 @@ function translateTextValue(node) {
         setLang(data.lang, false);
         setEnglishLabels(data.englishLabels, false);
       } else if (!isFrame && data.type === preferenceRequest && e.source &&
-        ((isWorkbench && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(e.origin)) ||
+        ((isWorkbench && isValidLoopbackOrigin(e.origin)) ||
           /^plugin:\/\/swarm--swarm_board-[a-z0-9]{1,16}$/i.test(e.origin))) {
         for (const peer of preferencePeers.keys()) {
           try { if (peer.closed) preferencePeers.delete(peer); } catch (_e) { preferencePeers.delete(peer); }
@@ -5592,6 +5616,13 @@ function translateTextValue(node) {
       window.removeEventListener('message', onMessage);
       preferencePeers.clear();
     };
+  }
+
+  function isValidLoopbackOrigin(origin) {
+    const match = typeof origin === 'string' && origin.match(/^http:\/\/127\.0\.0\.1:(\d{1,5})$/);
+    if (!match) return false;
+    const port = Number(match[1]);
+    return port >= 1 && port <= 65535;
   }
 
   // ===== 受控本机桥接（仅发起预定义操作，不传任意命令/路径/URL） =====
@@ -5654,7 +5685,7 @@ function translateTextValue(node) {
     flushScheduler?.cancel();
     restoreIdeNlsMessages();
     restoreOriginals();
-    if (originalDocLang !== null) document.documentElement.lang = originalDocLang;
+    if (originals.docLang !== null) document.documentElement.lang = originals.docLang;
     window.__antigravityZhPatchCleanup?.();
     window.__antigravityZhPatchInstalled = false;
     delete window.__antigravityZhPatchFingerprint;
@@ -5739,11 +5770,16 @@ function translateTextValue(node) {
     const kind = String(document.documentElement?.dataset?.vscodeThemeKind || '');
     if (kind.includes('dark')) return 'dark';
     if (kind.includes('light')) return 'light';
-    const probe = (typeof document.querySelector === 'function' && document.querySelector('.monaco-workbench')) || document.body;
-    const classes = probe?.classList;
-    if (classes && typeof classes.contains === 'function') {
-      if (['vscode-dark', 'vs-dark', 'theme-dark', 'hc-black'].some((name) => classes.contains(name))) return 'dark';
-      if (['vscode-light', 'vs', 'theme-light', 'hc-light'].some((name) => classes.contains(name))) return 'light';
+    const probes = [
+      typeof document.querySelector === 'function' ? document.querySelector('.monaco-workbench') : null,
+      document.body,
+      document.documentElement,
+    ];
+    for (const probe of probes) {
+      const classes = probe?.classList;
+      if (!classes || typeof classes.contains !== 'function') continue;
+      if (['vscode-dark', 'vs-dark', 'theme-dark', 'hc-black', 'dark'].some((name) => classes.contains(name))) return 'dark';
+      if (['vscode-light', 'vs', 'theme-light', 'hc-light', 'light'].some((name) => classes.contains(name))) return 'light';
     }
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       return window.matchMedia('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light';
@@ -5844,6 +5880,7 @@ function translateTextValue(node) {
   function updateToggleUI() {
     refreshMenu?.();
     if (toggleButton) {
+      applyHansThemeTokens(toggleButton);
       // 按钮与菜单都显示当前语言，提示说明下一次单击的操作。
       const label = lang === 'zh' ? '中' : 'EN';
       if (toggleButton.textContent !== label) toggleButton.textContent = label;
@@ -5852,6 +5889,7 @@ function translateTextValue(node) {
       if (toggleButton.getAttribute('aria-label') !== tip) toggleButton.setAttribute('aria-label', tip);
     }
     if (titlebarButton) {
+      applyHansThemeTokens(titlebarButton);
       const tip = 'Antigravity-Hans（当前：' + (lang === 'zh' ? '中文' : 'English') + '，点击打开菜单）';
       titlebarButton.title = tip;
       titlebarButton.setAttribute('aria-label', tip);
@@ -6042,6 +6080,7 @@ function translateTextValue(node) {
         confirmBtn.disabled = true;
         confirmBtn.textContent = '正在退出…';
         const res = await callBridge('exitInjection', 15000);
+        if (cancelled || !confirmBtn.isConnected) return;
         if (!res.ok) {
           confirmBtn.disabled = false;
           confirmBtn.textContent = '确认退出注入';
@@ -6060,7 +6099,7 @@ function translateTextValue(node) {
   }
 
   function showAboutDialog() {
-    const versionText = window.__antigravityHansVersion || 'v0.5.3';
+    const versionText = window.__antigravityHansVersion || "v0.5.4";
     const isDynamic = hasBridge();
     openHansModal('关于 Antigravity-Hans', (body) => {
       const ver = document.createElement('div');
@@ -6178,8 +6217,10 @@ function translateTextValue(node) {
       font: '13px/1.4 system-ui, -apple-system, sans-serif', userSelect: 'none',
     });
     menu.style.setProperty('-webkit-app-region', 'no-drag');
-    // 点击菜单空白（非条目）区域同样关闭菜单。
+    // 点击菜单空白（非条目）区域关闭菜单，但允许点击或拖动右侧滚动条。
     menu.addEventListener('pointerdown', (e) => {
+      if (e.target === menu && menu.scrollHeight > menu.clientHeight &&
+        typeof e.offsetX === 'number' && e.offsetX >= menu.clientWidth) return;
       if (!e.target?.closest?.('[data-hans-menu-row]')) closeOptionsMenu();
     }, true);
 
@@ -6346,10 +6387,13 @@ function translateTextValue(node) {
     if (vw < 640) return null;
 
     const minClearance = 84;
-    // 空隙按实际插入容器的左缘计算：IDE 右侧工具区本身很宽，按整块区域左缘衡量会误判为空间不足。
+    // 空隙按实际插入容器的左缘计算；若按钮已挂在当前容器内，补回按钮自身宽度消除挂载前后临界闪烁。
     const hasClearance = (container, leftPart) => {
       if (!container || !leftPart || !isElementVisible(leftPart)) return true;
-      return container.getBoundingClientRect().left - leftPart.getBoundingClientRect().right >= minClearance;
+      const mountedWidth = (titlebarButton && titlebarButton.isConnected && container.contains?.(titlebarButton))
+        ? ((titlebarButton.getBoundingClientRect?.()?.width || 58) + 4)
+        : 0;
+      return (container.getBoundingClientRect().left - leftPart.getBoundingClientRect().right + mountedWidth) >= minClearance;
     };
     const candidates = typeof document.querySelectorAll === 'function'
       ? [...document.querySelectorAll('[class*="@container/titlebar"], [class*="titlebar"], .part.titlebar')]
@@ -6359,13 +6403,15 @@ function translateTextValue(node) {
       if (!tb || tb.closest?.('[data-agy-hans-ui]')) continue;
       if (!isElementVisible(tb)) continue;
       const tbRect = tb.getBoundingClientRect();
-      if (tbRect.top < 0 || tbRect.top > 16 || tbRect.height < 24 || tbRect.height > 56 || tbRect.width < 300) continue;
+      // Windows 桌面版顶部带有约 30px 窗内菜单栏，标题栏 top 位于菜单栏下方
+      if (tbRect.top < 0 || tbRect.top > 48 || tbRect.height < 24 || tbRect.height > 56 || tbRect.width < 300) continue;
+      const maxBottom = Math.max(64, tbRect.bottom + 8);
 
       // IDE 工作台标题栏
       const ideRight = tb.querySelector?.('.titlebar-right');
       if (ideRight && isElementVisible(ideRight)) {
         const rightRect = ideRight.getBoundingClientRect();
-        if (rightRect.top < 0 || rightRect.bottom > 64 || rightRect.right > vw + 2) continue;
+        if (rightRect.top < 0 || rightRect.bottom > maxBottom || rightRect.right > vw + 2) continue;
         const leftPart = tb.querySelector?.('.titlebar-center') || tb.querySelector?.('.titlebar-left');
         const actionContainer = ideRight.querySelector?.('.action-toolbar-container');
         if (actionContainer && isElementVisible(actionContainer)) {
@@ -6381,7 +6427,7 @@ function translateTextValue(node) {
       const rightEl = tb.querySelector?.('[class*="justify-end"]') || tb.lastElementChild;
       if (!rightEl || !isElementVisible(rightEl)) continue;
       const rightRect = rightEl.getBoundingClientRect();
-      if (rightRect.top < 0 || rightRect.bottom > 64 || rightRect.right > vw + 2) continue;
+      if (rightRect.top < 0 || rightRect.bottom > maxBottom || rightRect.right > vw + 2) continue;
       const leftEl = tb.firstElementChild && tb.firstElementChild !== rightEl ? tb.firstElementChild : null;
       const actionGroup = rightEl.querySelector?.('.flex.items-center') || rightEl;
       if (!hasClearance(actionGroup, leftEl)) continue;
@@ -6394,7 +6440,9 @@ function translateTextValue(node) {
     if (!btn || !btn.isConnected) return false;
     const r = btn.getBoundingClientRect?.();
     const visibility = window.getComputedStyle?.(btn)?.visibility;
-    if (visibility === 'hidden' || !r || r.width < 36 || r.height < 18 || r.top < 0 || r.bottom > 64) return false;
+    const tbRect = anchor?.titlebarEl?.getBoundingClientRect?.();
+    const maxBottom = tbRect ? Math.max(64, tbRect.bottom + 8) : 64;
+    if (visibility === 'hidden' || !r || r.width < 36 || r.height < 18 || r.top < 0 || r.bottom > maxBottom) return false;
     if (r.left < 70 || r.right > (window.innerWidth || 0) - 4) return false;
     if (anchor?.leftEl && isElementVisible(anchor.leftEl) && rectsOverlap(r, anchor.leftEl.getBoundingClientRect())) return false;
     if (anchor?.winControlsEl && isElementVisible(anchor.winControlsEl) && rectsOverlap(r, anchor.winControlsEl.getBoundingClientRect())) return false;
@@ -6431,11 +6479,11 @@ function translateTextValue(node) {
     btn.setAttribute('aria-haspopup', 'menu');
     btn.setAttribute('aria-expanded', 'false');
 
-    // IDE 标题栏沿用原生工具栏尺寸（22px 图标位、垂直居中、透明底），桌面版保留独立胶囊外观。
+    // IDE 标题栏沿用原生工具栏尺寸（22px 图标位、垂直居中、透明底），桌面版使用主题变量保证浅色与深色均清晰可见。
     const isToolbarEntry = anchor.mode === 'ide';
     const skin = isToolbarEntry
       ? { background: 'transparent', hover: 'rgba(90,93,94,0.31)', border: '1px solid transparent' }
-      : { background: 'rgba(255,255,255,0.08)', hover: 'rgba(255,255,255,0.16)', border: '1px solid rgba(255,255,255,0.16)' };
+      : { background: 'transparent', hover: 'var(--hans-hover)', border: '1px solid var(--hans-border)' };
     Object.assign(btn.style, {
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
       height: isToolbarEntry ? '22px' : '24px',
@@ -6451,12 +6499,13 @@ function translateTextValue(node) {
     btn.setAttribute('data-agy-hans-titlebar', '');
     btn.style.setProperty('--agy-hans-hover-bg', skin.hover);
 
-    // 箭头单独控制字号，避免在 11px 文字旁显得过大。
+    // 箭头单独控制字号并禁掉子元素指针事件，确保点击文字或箭头都能正确命中按钮本身。
     const label = document.createElement('span');
     label.textContent = '汉化 ';
+    label.style.pointerEvents = 'none';
     const caret = document.createElement('span');
     caret.textContent = '▾';
-    Object.assign(caret.style, { fontSize: isToolbarEntry ? '8px' : '10px', lineHeight: '1', marginLeft: '2px' });
+    Object.assign(caret.style, { fontSize: isToolbarEntry ? '8px' : '10px', lineHeight: '1', marginLeft: '2px', pointerEvents: 'none' });
     btn.append(label, caret);
 
     const onClick = (e) => { e.stopPropagation(); openOptionsMenu(btn, e.detail === 0); };
@@ -6507,6 +6556,7 @@ function translateTextValue(node) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.setAttribute('data-agy-hans-ui', '');
+    applyHansThemeTokens(btn);
     btn.setAttribute('aria-haspopup', 'menu');
     btn.setAttribute('aria-expanded', 'false');
     Object.assign(btn.style, {
@@ -6520,6 +6570,8 @@ function translateTextValue(node) {
 
     const clamp = (v, max) => Math.max(4, Math.min(v, max - SIZE - 4));
     const placeAt = (left, top) => {
+      // 窗口最小化时 innerWidth/innerHeight 为 0，忽略此次布局防止按钮永久瞬移到左上角。
+      if ((window.innerWidth || 0) < SIZE + 8 || (window.innerHeight || 0) < SIZE + 8) return;
       btn.style.left = clamp(left, window.innerWidth) + 'px';
       btn.style.top = clamp(top, window.innerHeight) + 'px';
       btn.style.right = btn.style.bottom = 'auto';
@@ -6673,7 +6725,8 @@ function translateTextValue(node) {
     ensureHansTheme();
     const onDocPointerDown = (e) => {
       const trigger = activeTriggerEl || currentTriggerButton();
-      if (optionsMenu && !optionsMenu.contains(e.target) && e.target !== trigger) closeOptionsMenu();
+      const inTrigger = trigger && (e.target === trigger || trigger.contains?.(e.target));
+      if (optionsMenu && !optionsMenu.contains(e.target) && !inTrigger) closeOptionsMenu();
     };
     // 点击智能体侧栏等跨域子帧不会触发本页 pointerdown，窗口失焦时同样收起菜单。
     const onWindowBlur = () => closeOptionsMenu();

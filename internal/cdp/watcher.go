@@ -35,6 +35,10 @@ type targetNotification struct {
 	} `json:"params"`
 }
 
+type bridgeSession struct {
+	cancel context.CancelFunc
+}
+
 type sessionWatcher struct {
 	cfg                 app.Config
 	overlaySource       string
@@ -42,15 +46,18 @@ type sessionWatcher struct {
 	mu                  *sync.Mutex
 	ctx                 context.Context
 	cancel              context.CancelFunc
+	wg                  sync.WaitGroup
 	browserConnMu       sync.Mutex
 	browserConn         *websocket.Conn
+	entryPosMu          sync.Mutex
 	exiting             bool
 	injectedSet         map[string]bool
 	injectionPending    map[string]bool
 	verificationPending map[string]bool
 	permanentWarnings   map[string]bool
-	bridgeSessions      map[string]context.CancelFunc
+	bridgeSessions      map[string]*bridgeSession
 	knownTopTargets     map[string]Target
+	knownSubTargets     map[string]Target
 }
 
 func newSessionWatcher(parentCtx context.Context, cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex) *sessionWatcher {
@@ -66,8 +73,9 @@ func newSessionWatcher(parentCtx context.Context, cfg app.Config, overlaySource,
 		injectionPending:    make(map[string]bool),
 		verificationPending: make(map[string]bool),
 		permanentWarnings:   make(map[string]bool),
-		bridgeSessions:      make(map[string]context.CancelFunc),
+		bridgeSessions:      make(map[string]*bridgeSession),
 		knownTopTargets:     make(map[string]Target),
+		knownSubTargets:     make(map[string]Target),
 	}
 }
 
@@ -108,6 +116,7 @@ func WatchContext(ctx context.Context, cfg app.Config, overlaySource, version st
 	defer func() {
 		w.cancel()
 		<-done
+		w.wg.Wait()
 	}()
 	w.watch()
 	return WatchResult{UserExited: w.isExiting()}
@@ -145,7 +154,11 @@ func (w *sessionWatcher) watch() {
 
 	stopWatchdog := make(chan struct{})
 	defer close(stopWatchdog)
-	go w.runWatchdog(stopWatchdog)
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		w.runWatchdog(stopWatchdog)
+	}()
 
 	for {
 		_, msg, err := conn.ReadMessage()
@@ -223,7 +236,11 @@ func (w *sessionWatcher) injectIfMatch(target Target, rawURL, triggerType string
 	w.injectionPending[target.ID] = true
 	w.mu.Unlock()
 
-	go w.executeInjection(target, rawURL, triggerType, agentPort)
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		w.executeInjection(target, rawURL, triggerType, agentPort)
+	}()
 }
 
 func (w *sessionWatcher) executeInjection(target Target, rawURL, triggerType string, agentPort int) {
@@ -236,21 +253,32 @@ func (w *sessionWatcher) executeInjection(target Target, rawURL, triggerType str
 	const maxAttempts = 3
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		if w.ctx.Err() != nil {
+		if w.ctx.Err() != nil || w.isExiting() {
 			return
 		}
-		if agentPort > 0 && !isTrustedIDEAgentFrame(target, w.cfg, agentPort) {
+		if agentPort > 0 && !isTrustedIDEAgentFrameContext(w.ctx, target, w.cfg, agentPort) {
 			return
 		}
-		injected, isPermanent, err := ensureTargetInjected(target, w.overlaySource, agentPort)
+		injected, isPermanent, err := ensureTargetInjectedContext(w.ctx, target, w.overlaySource, agentPort)
 		if injected {
 			w.mu.Lock()
+			if w.exiting || w.ctx.Err() != nil {
+				w.mu.Unlock()
+				// 退出竞态：注入在退出期间刚完成，立即恢复原文防止“复活”汉化。
+				restoreCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				restoreTargetViaCDPContext(restoreCtx, target)
+				cancel()
+				return
+			}
 			w.injectedSet[target.ID] = true
-			if agentPort == 0 && !strings.HasPrefix(strings.ToLower(rawURL), "data:") {
+			isTopBridgePage := agentPort == 0 && !strings.HasPrefix(strings.ToLower(rawURL), "data:")
+			if isTopBridgePage {
 				w.knownTopTargets[target.ID] = target
+			} else if agentPort != 0 {
+				w.knownSubTargets[target.ID] = target
 			}
 			w.mu.Unlock()
-			if agentPort == 0 && !strings.HasPrefix(strings.ToLower(rawURL), "data:") {
+			if isTopBridgePage {
 				w.startBridgeSession(target)
 			}
 			fmt.Printf("[%s] 捕获到目标页面，成功注入汉化: %s (ID: %s)\n", triggerType, formatTargetLabel(target, rawURL, agentPort), target.ID)
@@ -265,7 +293,7 @@ func (w *sessionWatcher) executeInjection(target Target, rawURL, triggerType str
 			return
 		}
 	}
-	if lastErr != nil {
+	if lastErr != nil && w.ctx.Err() == nil && !w.isExiting() {
 		fmt.Printf("[警告] 页面注入失败（已重试 %d 次，后续页面事件或后台巡检将自动补刀）: %v (ID: %s)\n", maxAttempts, lastErr, target.ID)
 	}
 }
@@ -313,24 +341,60 @@ func (w *sessionWatcher) runWatchdog(stop <-chan struct{}) {
 }
 
 func (w *sessionWatcher) inspectTargets() {
-	for _, t := range checkPortContext(w.ctx, w.cfg.Port) {
+	targets := checkPortContext(w.ctx, w.cfg.Port)
+	if len(targets) > 0 {
+		active := make(map[string]bool, len(targets))
+		for _, t := range targets {
+			if t.ID != "" {
+				active[t.ID] = true
+			}
+		}
+		// 清理重连或漏收事件期间已关闭的幽灵目标，避免退出时误报残留窗口。
+		w.mu.Lock()
+		for id := range w.knownTopTargets {
+			if !active[id] {
+				delete(w.knownTopTargets, id)
+				delete(w.injectedSet, id)
+				delete(w.permanentWarnings, id)
+			}
+		}
+		for id := range w.knownSubTargets {
+			if !active[id] {
+				delete(w.knownSubTargets, id)
+				delete(w.injectedSet, id)
+				delete(w.permanentWarnings, id)
+			}
+		}
+		w.mu.Unlock()
+	}
+
+	for _, t := range targets {
 		candidate, agentPort := candidateTarget(t, w.cfg)
 		if !candidate {
 			continue
 		}
 
+		isTopBridgePage := agentPort == 0 && !strings.HasPrefix(strings.ToLower(t.URL), "data:")
 		w.mu.Lock()
 		alreadyInjected := w.injectedSet[t.ID]
 		isPending := w.injectionPending[t.ID] || w.verificationPending[t.ID]
+		needBridge := alreadyInjected && isTopBridgePage && w.bridgeSessions[t.ID] == nil
 		if alreadyInjected && !isPending {
 			w.verificationPending[t.ID] = true
 		}
 		w.mu.Unlock()
 
+		if needBridge {
+			w.startBridgeSession(t)
+		}
 		if !alreadyInjected && !isPending {
 			w.injectIfMatch(t, t.URL, "巡检自愈")
 		} else if alreadyInjected && !isPending {
-			go w.verifyInjectedTarget(t, agentPort)
+			w.wg.Add(1)
+			go func(target Target, port int) {
+				defer w.wg.Done()
+				w.verifyInjectedTarget(target, port)
+			}(t, agentPort)
 		}
 	}
 }
@@ -341,9 +405,13 @@ func (w *sessionWatcher) verifyInjectedTarget(target Target, agentPort int) {
 		delete(w.verificationPending, target.ID)
 		w.mu.Unlock()
 	}()
-	if agentPort > 0 && !isTrustedIDEAgentFrame(target, w.cfg, agentPort) {
+	if w.ctx.Err() != nil || w.isExiting() {
+		return
+	}
+	if agentPort > 0 && !isTrustedIDEAgentFrameContext(w.ctx, target, w.cfg, agentPort) {
 		w.mu.Lock()
 		delete(w.injectedSet, target.ID)
+		delete(w.knownSubTargets, target.ID)
 		w.mu.Unlock()
 		return
 	}
@@ -351,7 +419,7 @@ func (w *sessionWatcher) verifyInjectedTarget(target Target, agentPort int) {
 	if agentPort == swarmFrame {
 		fingerprint = overlay.Fingerprint(resources.SwarmOverlayJS)
 	}
-	if !IsTargetInjected(target, fingerprint) {
+	if !isTargetInjectedContext(w.ctx, target, fingerprint) {
 		w.mu.Lock()
 		delete(w.injectedSet, target.ID)
 		w.mu.Unlock()
@@ -369,14 +437,14 @@ func (w *sessionWatcher) handleNotification(msg []byte) {
 		if targetID := notif.Params.TargetID; targetID != "" {
 			w.mu.Lock()
 			delete(w.injectedSet, targetID)
-			delete(w.injectionPending, targetID)
 			delete(w.permanentWarnings, targetID)
 			delete(w.knownTopTargets, targetID)
-			cancelBridge := w.bridgeSessions[targetID]
+			delete(w.knownSubTargets, targetID)
+			sess := w.bridgeSessions[targetID]
 			delete(w.bridgeSessions, targetID)
 			w.mu.Unlock()
-			if cancelBridge != nil {
-				cancelBridge()
+			if sess != nil {
+				sess.cancel()
 			}
 		}
 		return
@@ -520,7 +588,14 @@ func (w *sessionWatcher) beginExit(callerTargetID string) (otherCount, restoredC
 			others = append(others, t)
 		}
 	}
+	var subs []Target
+	for _, t := range w.knownSubTargets {
+		subs = append(subs, t)
+	}
 	w.mu.Unlock()
+
+	restoreCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 
 	restored := 0
 	var restoreMu sync.Mutex
@@ -529,11 +604,19 @@ func (w *sessionWatcher) beginExit(callerTargetID string) (otherCount, restoredC
 		wg.Add(1)
 		go func(target Target) {
 			defer wg.Done()
-			if restoreTargetViaCDP(target) {
+			if restoreTargetViaCDPContext(restoreCtx, target) {
 				restoreMu.Lock()
 				restored++
 				restoreMu.Unlock()
 			}
+		}(t)
+	}
+	// 同步恢复所有已注入的 IDE 智能体与 Swarm 子帧，避免顶层恢复原文但侧边栏仍留中文。
+	for _, t := range subs {
+		wg.Add(1)
+		go func(target Target) {
+			defer wg.Done()
+			restoreTargetViaCDPContext(restoreCtx, target)
 		}(t)
 	}
 	wg.Wait()
@@ -555,6 +638,14 @@ func (w *sessionWatcher) closeBrowserConn() {
 	}
 }
 
+func marshalJSString(s string) string {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return `""`
+	}
+	return string(data)
+}
+
 func (w *sessionWatcher) startBridgeSession(target Target) {
 	if target.ID == "" || target.WebSocketDebuggerURL == "" {
 		return
@@ -565,14 +656,19 @@ func (w *sessionWatcher) startBridgeSession(target Target) {
 		return
 	}
 	sessCtx, sessCancel := context.WithCancel(w.ctx)
-	w.bridgeSessions[target.ID] = sessCancel
+	sess := &bridgeSession{cancel: sessCancel}
+	w.bridgeSessions[target.ID] = sess
 	w.mu.Unlock()
 
+	w.wg.Add(1)
 	go func() {
+		defer w.wg.Done()
 		defer func() {
 			sessCancel()
 			w.mu.Lock()
-			delete(w.bridgeSessions, target.ID)
+			if w.bridgeSessions[target.ID] == sess {
+				delete(w.bridgeSessions, target.ID)
+			}
 			w.mu.Unlock()
 		}()
 
@@ -595,11 +691,31 @@ func (w *sessionWatcher) startBridgeSession(target Target) {
 		bc := newBridgeConn(conn)
 		readDone := make(chan struct{})
 		deps := defaultBridgeDeps(w.cfg, w.version, w.beginExit)
+		// 限制单页桥接并发并串行化入口位置落盘，避免并发洪泛与旧写覆盖新写。
+		actionSem := make(chan struct{}, 4)
+		var actionWG sync.WaitGroup
 
 		go func() {
 			defer close(readDone)
 			bc.readLoop(func(payload string) {
+				select {
+				case actionSem <- struct{}{}:
+				default:
+					return
+				}
+				actionWG.Add(1)
 				go func() {
+					defer actionWG.Done()
+					defer func() { <-actionSem }()
+					// 若为入口偏好写入，串行化落盘避免乱序覆盖。
+					var probe struct {
+						Action string `json:"action"`
+					}
+					if json.Unmarshal([]byte(payload), &probe) == nil &&
+						(probe.Action == "setEntryFloating" || probe.Action == "setEntryTitlebar") {
+						w.entryPosMu.Lock()
+						defer w.entryPosMu.Unlock()
+					}
 					reqID, resp := handleBridgeAction(sessCtx, payload, target.ID, deps)
 					if reqID == "" {
 						return
@@ -608,8 +724,8 @@ func (w *sessionWatcher) startBridgeSession(target Target) {
 					if err != nil {
 						return
 					}
-					expr := fmt.Sprintf("window.__antigravityHansBridgeResolve && window.__antigravityHansBridgeResolve(%q, %s)", reqID, string(respBytes))
-					_, _ = bc.call("Runtime.evaluate", map[string]interface{}{
+					expr := fmt.Sprintf("window.__antigravityHansBridgeResolve && window.__antigravityHansBridgeResolve(%s, %s)", marshalJSString(reqID), string(respBytes))
+					_, _ = bc.call(sessCtx, "Runtime.evaluate", map[string]interface{}{
 						"expression":   expr,
 						"awaitPromise": false,
 					})
@@ -620,21 +736,22 @@ func (w *sessionWatcher) startBridgeSession(target Target) {
 			})
 		}()
 
-		if _, err := bc.call("Runtime.enable", nil); err != nil {
+		if _, err := bc.call(sessCtx, "Runtime.enable", nil); err != nil {
 			return
 		}
-		if _, err := bc.call("Runtime.addBinding", map[string]interface{}{"name": bridgeBindingName}); err != nil {
+		if _, err := bc.call(sessCtx, "Runtime.addBinding", map[string]interface{}{"name": bridgeBindingName}); err != nil {
 			return
 		}
 		initExpr := fmt.Sprintf(
-			"window.__antigravityHansEntryPos = %q; window.__antigravityHansBridgeAvailable = true; window.__antigravityHansVersion = %q; window.__antigravityHansMode = 'dynamic'; window.dispatchEvent(new CustomEvent('antigravity-hans-bridge-ready'));",
-			deps.loadEntryPosition(), w.version,
+			"window.__antigravityHansEntryPos = %s; window.__antigravityHansBridgeAvailable = true; window.__antigravityHansVersion = %s; window.__antigravityHansMode = 'dynamic'; window.dispatchEvent(new CustomEvent('antigravity-hans-bridge-ready'));",
+			marshalJSString(deps.loadEntryPosition()), marshalJSString(w.version),
 		)
-		_, _ = bc.call("Runtime.evaluate", map[string]interface{}{
+		_, _ = bc.call(sessCtx, "Runtime.evaluate", map[string]interface{}{
 			"expression":   initExpr,
 			"awaitPromise": false,
 		})
 
 		<-readDone
+		actionWG.Wait()
 	}()
 }

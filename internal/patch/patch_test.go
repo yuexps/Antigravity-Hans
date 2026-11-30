@@ -293,4 +293,95 @@ func TestSetAndGetIDELocalePreservesJSONComments(t *testing.T) {
 	if parsed["enable-crash-reporter"] != false || parsed["locale"] != "zh-cn" {
 		t.Fatalf("unexpected parsed argv.json: %+v", parsed)
 	}
+
+	// 4. Windows CRLF + 已有尾随逗号 + 尾随注释不应生成双逗号或非法 JSON
+	crlfTrailing := "{\r\n\t\"enable-crash-reporter\": true,\r\n\t// trailing comment\r\n}\r\n"
+	for _, p := range paths {
+		if err := os.WriteFile(p, []byte(crlfTrailing), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := setIDELocale("zh-cn"); err != nil {
+		t.Fatalf("crlf setIDELocale failed: %v", err)
+	}
+	if got := getIDELocale(); got != "zh-cn" {
+		t.Fatalf("after crlf insert getIDELocale() = %q, want zh-cn", got)
+	}
+	raw, err = os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed = nil
+	if err := json.Unmarshal(removeJSONComments(raw), &parsed); err != nil {
+		t.Fatalf("crlf argv.json invalid JSON: %v\n%s", err, raw)
+	}
+	if parsed["enable-crash-reporter"] != true || parsed["locale"] != "zh-cn" {
+		t.Fatalf("unexpected crlf argv.json: %+v", parsed)
+	}
+}
+
+func TestInstallPatchRefreshesBackupAfterIDEUpgrade(t *testing.T) {
+	cfg := app.Config{Kind: app.KindIDE, Name: "patch-test-never-running", Exe: "patch-test-never-running.exe"}
+	installDir := filepath.Join(t.TempDir(), "installation")
+	appDir := filepath.Join(installDir, "resources", "app")
+	workbenchDir := filepath.Join(appDir, "out", "vs", "code", "electron-browser", "workbench")
+	if err := os.MkdirAll(workbenchDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	htmlPath := filepath.Join(workbenchDir, "workbench.html")
+	mainJSPath := filepath.Join(appDir, "out", "main.js")
+	productPath := filepath.Join(appDir, "product.json")
+	for name, content := range map[string]string{
+		filepath.Join(appDir, "package.json"): "{}",
+		htmlPath:                              "<html><body>v1</body></html>",
+		mainJSPath:                            "console.log('v1');\n",
+		productPath:                           `{"checksums":{"vs/code/electron-browser/workbench/workbench.html":"v1-sum","main.js":"v1-main"}}`,
+	} {
+		if err := os.WriteFile(name, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inst := AppInstance{Name: "upgrade fixture", Dir: installDir, ExePath: filepath.Join(installDir, "patch-test-never-running.exe")}
+	if !Install(cfg, inst, "console.log('zh-v1');") {
+		t.Fatal("v1 install failed")
+	}
+
+	// 模拟 IDE 升级到 v2（官方安装器覆盖原文件但保留旧 .bak）
+	const v2HTML = "<html><body>v2</body></html>"
+	const v2Main = "const s = '//# sourceMappingURL=literal'; console.log('v2');\n"
+	const v2Product = `{"checksums":{"vs/code/electron-browser/workbench/workbench.html":"v2-sum","main.js":"v2-main"}}`
+	for name, content := range map[string]string{
+		htmlPath:    v2HTML,
+		mainJSPath:  v2Main,
+		productPath: v2Product,
+	} {
+		if err := os.WriteFile(name, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if !Install(cfg, inst, "console.log('zh-v2');") {
+		t.Fatal("v2 install failed")
+	}
+	patchedMain, err := os.ReadFile(mainJSPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(patchedMain), v2Main) {
+		t.Fatalf("appendMainHookSnippet corrupted inline sourceMappingURL literal: %q", patchedMain)
+	}
+
+	// 卸载后应还原为 v2 原文件，而不是 v1 旧备份
+	if !Uninstall(cfg, inst) {
+		t.Fatal("v2 uninstall failed")
+	}
+	for path, want := range map[string]string{
+		htmlPath:    v2HTML,
+		mainJSPath:  v2Main,
+		productPath: v2Product,
+	} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want {
+			t.Fatalf("%s restored to %q (err=%v), want v2 %q", path, got, err, want)
+		}
+	}
 }

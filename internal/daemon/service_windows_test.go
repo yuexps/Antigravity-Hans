@@ -36,10 +36,10 @@ func TestWindowsServiceLifecycle(t *testing.T) {
 		}
 	}
 	argv, err := windows.DecomposeCommandLine(startupValue)
-	if err != nil || !slices.Equal(argv, append([]string{exe}, args...)) || starts != 1 {
-		t.Fatalf("登录自启值或启动次数错误: %q, %v, %d", argv, err, starts)
+	if err != nil || !slices.Equal(argv, append([]string{exe}, args...)) || starts != 2 || stops != 2 {
+		t.Fatalf("登录自启值或重启次数错误: %q, %v, starts=%d stops=%d", argv, err, starts, stops)
 	}
-	if err := manageWindowsService(ServiceUninstall, "", nil, ops); err != nil || stops != 1 || startupValue != "" {
+	if err := manageWindowsService(ServiceUninstall, "", nil, ops); err != nil || stops != 3 || startupValue != "" {
 		t.Fatalf("卸载状态错误: %v %d %q", err, stops, startupValue)
 	}
 }

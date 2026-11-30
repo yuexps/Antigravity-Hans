@@ -108,7 +108,10 @@ func (d bridgeDeps) loadEntryPosition() string {
 }
 
 func (d bridgeDeps) saveEntryPosition(position string) bridgeResponse {
-	root, err := os.OpenRoot(d.configDir)
+	if d.configDir == "" {
+		return bridgeResponse{Error: "无法保存入口位置"}
+	}
+	root, err := safeio.OpenOrCreateDirectory(d.configDir)
 	if err == nil {
 		defer root.Close()
 		err = safeio.WriteRootFileAtomic(root, d.entryPositionFile(), []byte(position), 0600)
@@ -235,10 +238,10 @@ func queryUpstreamRelease(ctx context.Context, deps bridgeDeps) bridgeResponse {
 	}
 }
 
-// compareSemver 比较语义化版本号（如 v0.5.3 vs v0.5.4）；非标准版本（如 dev）视为低于正式版。
+// compareSemver 比较语义化版本号（如 v0.5.3 vs v0.5.4）；非标准版本（如 dev）视为低于正式版，预发布版低于同号正式版。
 func compareSemver(current, latest string) int {
-	cParts, cOK := parseSemver(current)
-	lParts, lOK := parseSemver(latest)
+	cParts, cPre, cOK := parseSemver(current)
+	lParts, lPre, lOK := parseSemver(latest)
 	if !cOK && !lOK {
 		return 0
 	}
@@ -256,30 +259,40 @@ func compareSemver(current, latest string) int {
 			return 1
 		}
 	}
+	if cPre && !lPre {
+		return -1
+	}
+	if !cPre && lPre {
+		return 1
+	}
 	return 0
 }
 
-func parseSemver(raw string) ([3]int, bool) {
+func parseSemver(raw string) ([3]int, bool, bool) {
 	var parts [3]int
 	s := strings.TrimSpace(strings.TrimPrefix(strings.ToLower(raw), "v"))
+	prerelease := false
 	if idx := strings.IndexAny(s, "-+"); idx >= 0 {
+		if s[idx] == '-' {
+			prerelease = true
+		}
 		s = s[:idx]
 	}
 	if s == "" {
-		return parts, false
+		return parts, false, false
 	}
 	segs := strings.Split(s, ".")
 	if len(segs) < 2 || len(segs) > 3 {
-		return parts, false
+		return parts, false, false
 	}
 	for i := 0; i < len(segs); i++ {
 		n, err := strconv.Atoi(segs[i])
 		if err != nil || n < 0 {
-			return parts, false
+			return parts, false, false
 		}
 		parts[i] = n
 	}
-	return parts, true
+	return parts, prerelease, true
 }
 
 // bridgeConn 管理单个页面目标的 CDP 长连接，支持并发命令与 Runtime.bindingCalled 事件分发。
@@ -288,16 +301,18 @@ type bridgeConn struct {
 	writeMu sync.Mutex
 	waitMu  sync.Mutex
 	waiters map[int64]chan map[string]interface{}
+	closed  chan struct{}
 }
 
 func newBridgeConn(conn *websocket.Conn) *bridgeConn {
 	return &bridgeConn{
 		conn:    conn,
 		waiters: make(map[int64]chan map[string]interface{}),
+		closed:  make(chan struct{}),
 	}
 }
 
-func (b *bridgeConn) call(method string, params map[string]interface{}) (map[string]interface{}, error) {
+func (b *bridgeConn) call(ctx context.Context, method string, params map[string]interface{}) (map[string]interface{}, error) {
 	id := cdpIDCounter.Add(1)
 	ch := make(chan map[string]interface{}, 1)
 	b.waitMu.Lock()
@@ -326,18 +341,25 @@ func (b *bridgeConn) call(method string, params map[string]interface{}) (map[str
 		return nil, err
 	}
 
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
 	select {
 	case resp := <-ch:
 		if err := cdpResponseError(resp, method); err != nil {
 			return nil, err
 		}
 		return resp, nil
-	case <-time.After(5 * time.Second):
+	case <-b.closed:
+		return nil, fmt.Errorf("等待 %s 响应期间连接已断开", method)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
 		return nil, fmt.Errorf("等待 %s 响应超时", method)
 	}
 }
 
 func (b *bridgeConn) readLoop(onBinding func(payload string)) {
+	defer close(b.closed)
 	for {
 		_ = b.conn.SetReadDeadline(time.Time{})
 		_, msg, err := b.conn.ReadMessage()
@@ -389,19 +411,25 @@ const restoreTargetExpression = `(() => {
 })()`
 
 func restoreTargetViaCDP(target Target) bool {
+	return restoreTargetViaCDPContext(context.Background(), target)
+}
+
+func restoreTargetViaCDPContext(ctx context.Context, target Target) bool {
 	if target.WebSocketDebuggerURL == "" {
 		return false
 	}
-	conn, _, err := dialCDP(target.WebSocketDebuggerURL, target.DebugPort)
+	conn, _, err := dialCDPContext(ctx, target.WebSocketDebuggerURL, target.DebugPort)
 	if err != nil {
 		return false
 	}
 	defer conn.Close()
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClose()
 
-	resp, err := cdpCall(conn, "Runtime.evaluate", map[string]interface{}{
+	resp, err := cdpCallTimeout(conn, "Runtime.evaluate", map[string]interface{}{
 		"expression":    restoreTargetExpression,
 		"returnByValue": true,
-	})
+	}, 3*time.Second)
 	if err != nil {
 		return false
 	}

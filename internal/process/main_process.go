@@ -16,10 +16,12 @@ import (
 
 // MainProcess 描述核验过的应用主进程，用于在请求退出前比对身份。
 type MainProcess struct {
-	PID       int32
-	Exe       string
-	Cmdline   []string
-	StartedAt time.Time
+	PID        int32
+	Exe        string
+	Cmdline    []string
+	Cwd        string
+	DisplayEnv []string
+	StartedAt  time.Time
 }
 
 // ReadMainProcess 仅检查已经按名称粗筛过的进程。
@@ -58,7 +60,31 @@ func ReadMainProcess(p *goprocess.Process, name string, cfg app.Config) (MainPro
 	if err != nil || created <= 0 || !app.IsExpectedExecutable(exe, cfg) {
 		return MainProcess{}, false
 	}
-	return MainProcess{PID: p.Pid, Exe: exe, Cmdline: cmdline, StartedAt: time.UnixMilli(created)}, true
+	cwd, _ := p.Cwd()
+	return MainProcess{
+		PID:        p.Pid,
+		Exe:        exe,
+		Cmdline:    cmdline,
+		Cwd:        cwd,
+		DisplayEnv: extractDisplayEnv(env),
+		StartedAt:  time.UnixMilli(created),
+	}, true
+}
+
+// extractDisplayEnv 提取原进程图形会话环境变量，供 Linux systemd 服务接管重拉时继承。
+func extractDisplayEnv(env []string) []string {
+	var display []string
+	for _, entry := range env {
+		key, _, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS":
+			display = append(display, entry)
+		}
+	}
+	return display
 }
 
 // GracefulQuitInstance 仅向身份仍一致的主进程请求正常退出。

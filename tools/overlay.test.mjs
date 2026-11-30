@@ -1926,6 +1926,77 @@ test('IDE titlebar entry measures clearance against the toolbar container, not t
   assert.equal(buildAnchor({ actionLeft: 960 }).anchor, null, '工具容器空间不足时必须回退');
 });
 
+test('desktop titlebar entry accepts Windows titlebar offset below in-window menu bar', () => {
+  const box = (left, right, top, bottom) => ({ left, top, right, bottom, width: right - left, height: bottom - top });
+  function makeNode(className, rect, children = []) {
+    const matches = (selector) => {
+      if (selector.startsWith('[class*="')) return className.includes(selector.slice(9, -2));
+      return selector.split('.').filter(Boolean).every((cls) => className.split(/\s+/).includes(cls));
+    };
+    return {
+      nodeType: 1, className, children, rect, isConnected: true,
+      get firstElementChild() { return this.children[0] ?? null; },
+      get lastElementChild() { return this.children[this.children.length - 1] ?? null; },
+      getAttribute() { return null; },
+      closest() { return null; },
+      getBoundingClientRect() { return this.rect; },
+      querySelector(selector) {
+        for (const child of this.children) {
+          if (child.matches(selector)) return child;
+          const found = child.querySelector(selector);
+          if (found) return found;
+        }
+        return null;
+      },
+      matches,
+    };
+  }
+
+  function runProbe({ tbTop = 30, tbBottom = 70, rightTop = 36, rightBottom = 64, btnRect = box(1470, 1528, 38, 62) } = {}) {
+    const left = makeNode('flex items-center', box(257, 639, rightTop, rightBottom));
+    const actionGroup = makeNode('flex items-center gap-1', box(1531, 1667, rightTop, rightBottom));
+    const right = makeNode('flex items-center justify-end shrink-0', box(1531, 1707.33, rightTop, rightBottom), [actionGroup]);
+    const titlebar = makeNode('flex w-full @container/titlebar', box(257, 1707.33, tbTop, tbBottom), [left, right]);
+    const document = { readyState: 'loading', querySelectorAll: () => [titlebar], body: {} };
+    const ctx = {
+      window: {
+        location: { href: 'https://127.0.0.1:22332/c/test' }, innerWidth: 1707, top: null,
+        addEventListener() {}, removeEventListener() {},
+      },
+      document,
+    };
+    ctx.window.top = ctx.window;
+    vm.createContext(ctx);
+    vm.runInContext(
+      source.replace('  function run() {', '  globalThis.hook = { findTitlebarAnchor, verifyTitlebarButtonGeometry };\n  function run() {'),
+      ctx,
+    );
+    const anchor = ctx.hook.findTitlebarAnchor();
+    const btn = { isConnected: true, getBoundingClientRect: () => btnRect };
+    return { anchor, actionGroup, valid: anchor ? ctx.hook.verifyTitlebarButtonGeometry(btn, anchor) : false };
+  }
+
+  // Windows 桌面版顶部有 30px 窗内菜单栏，标题栏位于 30..70
+  const winDesktop = runProbe();
+  assert.ok(winDesktop.anchor, 'Windows 桌面版标题栏应被识别');
+  assert.equal(winDesktop.anchor.mode, 'desktop');
+  assert.equal(winDesktop.anchor.container, winDesktop.actionGroup);
+  assert.equal(winDesktop.valid, true, '标题栏内按钮几何校验应通过');
+
+  // DPI 缩放下按钮底缘略超 64px 但仍在标题栏内，也应通过
+  const scaled = runProbe({ rightTop: 38, rightBottom: 68, btnRect: box(1470, 1528, 42, 66) });
+  assert.ok(scaled.anchor);
+  assert.equal(scaled.valid, true);
+
+  // 按钮掉出标题栏下方应拒绝
+  const overflowed = runProbe({ btnRect: box(1470, 1528, 72, 96) });
+  assert.equal(overflowed.valid, false, '超出标题栏下沿的按钮应被拒绝');
+
+  // 页面正文中的伪标题栏（top 过深）仍应忽略
+  const midPage = runProbe({ tbTop: 120, tbBottom: 160, rightTop: 126, rightBottom: 154 });
+  assert.equal(midPage.anchor, null, '正文区域中的非顶栏元素不得被识别为标题栏');
+});
+
 test('normal app shares preferences only with the recognized Swarm plugin frame', () => {
   const listeners = new Map();
   const window = {

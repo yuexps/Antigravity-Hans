@@ -56,16 +56,29 @@ func verifyExternalOverlayInfo(info os.FileInfo, data []byte) error {
 }
 
 func readExternalOverlay(path string, allowExternal bool) (string, error) {
-	// 信任标记仅跳过来源校验，保留文件类型、大小与安全读取限制。
-	data, info, err := safeio.ReadRegularFile(path, maxExternalOverlaySize)
+	// 同一受限目录句柄内完成目录属主核验与文件安全读取，防止父目录 TOCTOU 与符号链接替换。
+	root, err := safeio.OpenDirectory(filepath.Dir(path))
 	if err != nil {
 		return "", err
+	}
+	defer root.Close()
+
+	data, info, err := safeio.ReadRootRegularFile(root, filepath.Base(path), maxExternalOverlaySize)
+	if err != nil {
+		return "", err
+	}
+	// 即使显式信任来源，仍保留内容体积与脚本完整性标记校验，避免损坏文件导致页面持续注入失败。
+	if info.Size() > maxExternalOverlaySize || len(data) > maxExternalOverlaySize {
+		return "", fmt.Errorf("体积超出上限 (%d 字节)", info.Size())
+	}
+	if !strings.Contains(string(data), overlaySentinel) {
+		return "", fmt.Errorf("内容缺少汉化脚本标记 %q", overlaySentinel)
 	}
 	if !allowExternal {
 		if err := verifyExternalOverlayInfo(info, data); err != nil {
 			return "", err
 		}
-		parent, err := os.Stat(filepath.Dir(path))
+		parent, err := root.Stat(".")
 		if err != nil {
 			return "", err
 		}
@@ -76,11 +89,20 @@ func readExternalOverlay(path string, allowExternal bool) (string, error) {
 	return string(data), nil
 }
 
+func executableDir() (string, error) {
+	exePath, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if realPath, err := filepath.EvalSymlinks(exePath); err == nil {
+		exePath = realPath
+	}
+	return filepath.Dir(exePath), nil
+}
+
 // LoadSource 优先从可执行文件同目录加载外部 JS，若不存在或校验不通过则回退至内嵌版本。
 func LoadSource(allowExternal bool) string {
-	exePath, err := os.Executable()
-	if err == nil {
-		exeDir := filepath.Dir(exePath)
+	if exeDir, err := executableDir(); err == nil {
 		extPath := filepath.Join(exeDir, ExternalFileName)
 		if source, err := readExternalOverlay(extPath, allowExternal); err == nil {
 			if allowExternal {

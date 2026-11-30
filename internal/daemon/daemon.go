@@ -134,6 +134,7 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 	ops := s.Ops
 	release, ok := ops.AcquireLock(cfg)
 	if !ok {
+		s.Controller.report(cfg.Name, PhaseMonitoredElsewhere, ProcSnapshot{})
 		return
 	}
 	defer release()
@@ -143,6 +144,7 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 	attemptedPIDs := make(map[int32]time.Time)
 	var lastBundleModTime, recoverUntil time.Time
 	var circuit takeoverCircuit
+	pendingTakeover := false
 	report := func(phase Phase, snap ProcSnapshot) { s.Controller.report(cfg.Name, phase, snap) }
 
 	for ctx.Err() == nil {
@@ -162,6 +164,7 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 		}
 		auto, manual, wake := s.Controller.controls(cfg.Name)
 		if !snap.Running {
+			pendingTakeover = false
 			phase := PhaseIdle
 			if snap.UpdaterRunning {
 				phase = PhaseUpdating
@@ -189,6 +192,7 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 			continue
 		}
 		if snap.CDPPort > 0 {
+			pendingTakeover = false
 			s.Controller.dropManual(cfg.Name)
 			lastBundleModTime = snap.BundleModTime
 			recoverUntil = time.Time{}
@@ -232,6 +236,21 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 			continue
 		}
 		if !manual {
+			// 上一轮接管启动后若仍未探测到新进程 CDP 端口，计入熔断并记录新 PID，避免无限重启死循环。
+			if pendingTakeover {
+				pendingTakeover = false
+				attemptedPIDs[snap.MainPID] = snap.StartedAt
+				circuit.recordFailure(now, opts)
+				if now.Before(circuit.openUntil) {
+					report(PhaseCircuitOpen, snap)
+				} else {
+					report(PhaseTakeoverFailed, snap)
+				}
+				if !s.sleep(ctx, opts.PollInterval, wake) {
+					return
+				}
+				continue
+			}
 			phase := automaticWaitPhase(cfg, snap, now, lastBundleModTime, recovering, auto, opts, &circuit, skippedPIDs, attemptedPIDs)
 			if phase != "" {
 				report(phase, snap)
@@ -287,7 +306,7 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 			continue
 		}
 		lastBundleModTime = confirmed.BundleModTime
-		circuit = takeoverCircuit{}
+		pendingTakeover = true
 	}
 }
 
@@ -439,8 +458,8 @@ func (o *systemOps) GracefulQuit(cfg app.Config) bool {
 	return process.GracefulQuitInstance(o.ctx, cfg, process.MainProcess{PID: snap.MainPID, Exe: snap.MainExe, StartedAt: snap.StartedAt})
 }
 func (*systemOps) SelectFreePort(preferred int) (int, bool) { return cdp.SelectFreePort(preferred) }
-func (*systemOps) LaunchWithDebug(exe string, port int, proxy process.LaunchProxy, args []string) error {
-	return process.LaunchWithDebugArgs(exe, port, proxy, args)
+func (o *systemOps) LaunchWithDebug(exe string, port int, proxy process.LaunchProxy, args []string) error {
+	return process.LaunchWithDebugContext(exe, port, proxy, o.snapshot.DisplayEnv, o.snapshot.WorkDir, args)
 }
 func (o *systemOps) WaitForPort(port int, timeoutMs int) bool {
 	return cdp.WaitForPortContext(o.ctx, port, timeoutMs)

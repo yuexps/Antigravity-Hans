@@ -1,17 +1,13 @@
 package daemon
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"antigravity-hans/internal/app"
-	"antigravity-hans/internal/process"
 	"antigravity-hans/internal/safeio"
 )
 
@@ -107,10 +103,6 @@ func monitorTargets() []app.Config {
 	return []app.Config{app.DefaultNormal(), app.DefaultIDE()}
 }
 
-func printMonitorStatus() {
-	printMonitorStatusWith(process.ReadActiveMonitor)
-}
-
 func printMonitorStatusWith(read func(app.Config) (int32, bool)) {
 	for _, cfg := range monitorTargets() {
 		if pid, running := read(cfg); running {
@@ -118,21 +110,6 @@ func printMonitorStatusWith(read func(app.Config) (int32, bool)) {
 		} else {
 			fmt.Printf("%s 汉化监视未运行\n", cfg.Name)
 		}
-	}
-}
-
-type serviceCommand func(...string) (string, error)
-
-func runServiceCommand(exe string) serviceCommand {
-	return func(args ...string) (string, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		output, err := exec.CommandContext(ctx, exe, args...).CombinedOutput()
-		details := strings.TrimSpace(string(output))
-		if err != nil {
-			return details, fmt.Errorf("%s %s: %w (%s)", exe, strings.Join(args, " "), err, details)
-		}
-		return details, nil
 	}
 }
 
@@ -174,19 +151,6 @@ func (f serviceFile) read() ([]byte, error) {
 	defer root.Close()
 	data, _, err := safeio.ReadRootRegularFile(root, filepath.Base(f.name), maxServiceFileSize)
 	return data, err
-}
-
-func printServiceFile(file serviceFile) error {
-	data, err := file.read()
-	if errors.Is(err, os.ErrNotExist) {
-		fmt.Printf("后台守护服务未安装 (%s)\n", file.path())
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	fmt.Printf("后台守护服务配置 (%s)\n%s\n", file.path(), strings.TrimSpace(string(data)))
-	return nil
 }
 
 func (f serviceFile) write(data []byte) error {

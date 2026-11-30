@@ -25,7 +25,9 @@
 
   const originals = new WeakMap();
   const originalAttrs = new WeakMap();
-  let observer, timer, requestTimer;
+  const trackedTexts = new Set();
+  const trackedAttrs = new Set();
+  let observer, bootObserver, bootTimer, timer, requestTimer;
   let cancelled = false;
   let lang = 'zh';
   try { if (window.localStorage?.getItem('antigravityHansLang') === 'en') lang = 'en'; } catch (_e) { /* unavailable */ }
@@ -59,12 +61,14 @@
     if (!apply) {
       if (record && value === record.translated) node.nodeValue = record.original;
       originals.delete(node);
+      trackedTexts.delete(node);
       return;
     }
     if (record && value === record.translated) return;
     const next = translate(value, node);
     if (next !== value) {
       originals.set(node, { original: value, translated: next });
+      trackedTexts.add(node);
       node.nodeValue = next;
     }
   }
@@ -84,17 +88,25 @@
       if (next !== value) {
         if (!records) originalAttrs.set(element, (records = new Map()));
         records.set(attr, { original: value, translated: next });
+        trackedAttrs.add(element);
         element.setAttribute(attr, next);
       }
     }
+    if (!apply) trackedAttrs.delete(element);
   }
 
   function refresh(apply = lang === 'zh') {
+    if (!apply) {
+      // 直接按追踪集合还原，动态状态类（如 .working/.needs_you）移除后也能彻底还原。
+      for (const node of [...trackedTexts]) processText(node, false);
+      for (const element of [...trackedAttrs]) processAttributes(element, false);
+      return;
+    }
     for (const root of document.querySelectorAll(textSelectors.join(','))) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) processText(node, apply);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) processText(node, true);
     }
-    for (const element of document.querySelectorAll(attributeSelectors.join(','))) processAttributes(element, apply);
+    for (const element of document.querySelectorAll(attributeSelectors.join(','))) processAttributes(element, true);
   }
 
   function setLang(next) {
@@ -108,8 +120,10 @@
     let topWindow;
     try { topWindow = window.top; } catch (_e) { return; }
     if (event.source !== topWindow || !event.data || event.data.type !== 'antigravity-hans-preferences-state') return;
-    if (event.origin !== 'null' && event.origin !== 'vscode-file://vscode-app' &&
-        !/^https?:\/\/(?:127\.0\.0\.1|localhost):\d{1,5}$/.test(event.origin)) return;
+    if (event.origin !== 'null' && event.origin !== 'vscode-file://vscode-app') {
+      const m = typeof event.origin === 'string' && event.origin.match(/^https?:\/\/(?:127\.0\.0\.1|localhost):(\d{1,5})$/);
+      if (!m || Number(m[1]) < 1 || Number(m[1]) > 65535) return;
+    }
     setLang(event.data.lang);
   }
 
@@ -118,9 +132,7 @@
     catch (_e) { /* parent unavailable */ }
   }
 
-  function boot() {
-    if (cancelled) return;
-    if (!markers.every((selector) => document.querySelector(selector))) return;
+  function startObserver() {
     window.__antigravityZhPatchInstalled = true;
     window.__observedDocument = document;
     window.__antigravityZhPatchFingerprint = fingerprint;
@@ -136,14 +148,42 @@
     requestTimer = setInterval(requestPreferences, 3000);
   }
 
+  function boot() {
+    if (cancelled) return;
+    if (markers.every((selector) => document.querySelector(selector))) {
+      startObserver();
+      return;
+    }
+    // SPA 慢挂载或热更新时短暂等待标记节点就绪，避免静默漏翻。
+    if (typeof MutationObserver !== 'function' || !document.documentElement) return;
+    bootObserver = new MutationObserver(() => {
+      if (cancelled) { bootObserver?.disconnect(); return; }
+      if (!markers.every((selector) => document.querySelector(selector))) return;
+      bootObserver.disconnect();
+      bootObserver = undefined;
+      if (bootTimer !== undefined) { clearTimeout(bootTimer); bootTimer = undefined; }
+      startObserver();
+    });
+    bootObserver.observe(document.documentElement, { subtree: true, childList: true });
+    bootTimer = setTimeout(() => {
+      bootTimer = undefined;
+      bootObserver?.disconnect();
+      bootObserver = undefined;
+    }, 10000);
+  }
+
   window.__antigravityZhPatchCleanup = () => {
     cancelled = true;
     observer?.disconnect();
+    bootObserver?.disconnect();
+    if (bootTimer !== undefined) clearTimeout(bootTimer);
     if (timer !== undefined) clearTimeout(timer);
     if (requestTimer !== undefined) clearInterval(requestTimer);
     window.removeEventListener('DOMContentLoaded', boot);
     window.removeEventListener('message', onMessage);
     refresh(false);
+    window.__antigravityZhPatchInstalled = false;
+    delete window.__antigravityZhPatchFingerprint;
   };
   if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', boot, { once: true });
   else boot();

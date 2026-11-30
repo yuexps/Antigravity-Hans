@@ -54,9 +54,13 @@ export function wrapFrameSource(target, source) {
   if (target.kind === 'swarm') {
     return (
       `(() => { if (location.protocol !== 'plugin:' || location.hostname.toLowerCase() !== ${JSON.stringify(target.host)} || ` +
-      `(location.pathname !== '/' && location.pathname !== '') || ` +
-      `!document.querySelector('[data-testid="swarm-tabs"]') || ` +
-      `!document.querySelector('[data-testid="swarm-empty-state"]')) return;\n${body}\n})()`
+      `(location.pathname !== '/' && location.pathname !== '')) return;\n` +
+      `const runSwarm = () => {\n${body}\n};\n` +
+      `if (document.querySelector('[data-testid="swarm-tabs"]')) { runSwarm(); return; }\n` +
+      `if (typeof MutationObserver !== 'function' || !document.documentElement) return;\n` +
+      `const obs = new MutationObserver(() => { if (document.querySelector('[data-testid="swarm-tabs"]')) { obs.disconnect(); clearTimeout(t); runSwarm(); } });\n` +
+      `const t = setTimeout(() => obs.disconnect(), 10000);\n` +
+      `obs.observe(document.documentElement, { childList: true, subtree: true });\n})()`
     );
   }
   if (target.kind === 'ide-agent') {
@@ -67,6 +71,20 @@ export function wrapFrameSource(target, source) {
     );
   }
   return '';
+}
+
+function isWorkbenchHostURL(rawURL) {
+  if (typeof rawURL !== 'string' || !rawURL) return false;
+  try {
+    const u = new URL(rawURL);
+    const localFile = u.protocol === 'file:' && (u.hostname === '' || u.hostname.toLowerCase() === 'localhost');
+    const vscodeFile = u.protocol === 'vscode-file:' && u.hostname.toLowerCase() === 'vscode-app';
+    if (!localFile && !vscodeFile) return false;
+    const base = path.posix.basename(u.pathname.toLowerCase());
+    return base === 'workbench.html' || base === 'workbench-jetski-agent.html';
+  } catch {
+    return false;
+  }
 }
 
 function loadOverlayScripts() {
@@ -89,6 +107,10 @@ function injectFrame(frame, scripts) {
   if (!frame || frame.isDestroyed?.()) return;
   const target = classifyFrameURL(frame.url);
   if (!target) return;
+  // 仅向 IDE 工作台内的跨域子帧注入，避免误伤独立窗口或用户本地前端预览。
+  if (target.kind === 'ide-agent') {
+    if (!frame.top || frame === frame.top || !isWorkbenchHostURL(frame.top.url)) return;
+  }
   const raw = target.kind === 'swarm' ? scripts.swarm : scripts.overlay;
   const wrapped = wrapFrameSource(target, raw);
   if (!wrapped) return;
@@ -99,11 +121,13 @@ async function installElectronHook() {
   if (globalThis.__antigravityHansMainHookInstalled) return;
   globalThis.__antigravityHansMainHookInstalled = true;
 
-  const { app, webFrameMain } = await import('electron');
+  const { app, webContents, webFrameMain } = await import('electron');
   const scripts = loadOverlayScripts();
   if (!scripts.overlay && !scripts.swarm) return;
 
-  app.on('web-contents-created', (_event, wc) => {
+  const attachWebContents = (wc) => {
+    if (!wc || wc.isDestroyed?.() || wc.__antigravityHansAttached) return;
+    wc.__antigravityHansAttached = true;
     const injectByIds = (_e, _isMain, processId, routingId) => {
       try {
         const frame = webFrameMain.fromId(processId, routingId);
@@ -127,7 +151,11 @@ async function installElectronHook() {
       injectByIds(_e, _isMain, processId, routingId);
     });
     wc.on('dom-ready', injectSubtree);
-  });
+    injectSubtree();
+  };
+
+  app.on('web-contents-created', (_event, wc) => attachWebContents(wc));
+  for (const wc of webContents?.getAllWebContents?.() || []) attachWebContents(wc);
 }
 
 if (typeof process !== 'undefined' && process.versions?.electron) {

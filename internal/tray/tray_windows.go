@@ -109,11 +109,15 @@ func Run(ctx context.Context, handlers Handlers, notify <-chan struct{}) error {
 	if ctx.Err() != nil {
 		return nil
 	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
 	t := &windowsTray{
 		user:     syscall.NewLazyDLL("user32.dll"),
 		shell:    syscall.NewLazyDLL("shell32.dll"),
 		handlers: handlers,
 	}
+	defWindowProc := t.user.NewProc("DefWindowProcW")
 	kernel := syscall.NewLazyDLL("kernel32.dll")
 	instance, _, err := kernel.NewProc("GetModuleHandleW").Call(0)
 	if instance == 0 {
@@ -124,6 +128,10 @@ func Run(ctx context.Context, handlers Handlers, notify <-chan struct{}) error {
 	state := t
 	defer func() { state = nil }()
 	wndProc := windows.NewCallback(func(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
+		if state == nil {
+			res, _, _ := defWindowProc.Call(hwnd, uintptr(msg), wp, lp)
+			return res
+		}
 		return state.windowProc(hwnd, msg, wp, lp)
 	})
 	class := windowClass{

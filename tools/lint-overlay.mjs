@@ -7,13 +7,82 @@ import fs from 'node:fs';
 const file = process.argv[2] ?? 'resources/antigravity-hans-overlay.js';
 const source = fs.readFileSync(file, 'utf8');
 
-const arrayStart = source.indexOf('[', source.indexOf('const phrases = new Map(['));
-const arrayEnd = source.indexOf('\n  ]);', arrayStart);
+const mapPos = source.indexOf('const phrases = new Map([');
+const arrayStart = mapPos >= 0 ? source.indexOf('[', mapPos) : -1;
+const arrayEnd = arrayStart >= 0 ? source.indexOf('\n  ]);', arrayStart) : -1;
 if (arrayStart < 0 || arrayEnd < 0) {
   console.error('未能在 ' + file + ' 中定位词库数组');
   process.exit(2);
 }
-const entries = new Function('return ' + source.slice(arrayStart, arrayEnd + 4))();
+
+// 静态解析 [[en, zh], ...] 字符串二元组数组（支持单/双引号字面量），避免 new Function 执行任意代码。
+function parsePhraseTupleArray(text) {
+  let i = 0;
+  const n = text.length;
+  const skipWS = () => {
+    while (i < n) {
+      if (/\s/.test(text[i])) { i++; continue; }
+      if (text[i] === '/' && text[i + 1] === '/') {
+        while (i < n && text[i] !== '\n') i++;
+        continue;
+      }
+      break;
+    }
+  };
+  const parseString = () => {
+    const quote = text[i];
+    if (quote !== '"' && quote !== "'") throw new Error(`位置 ${i} 期望字符串字面量`);
+    i++;
+    let out = '';
+    while (i < n && text[i] !== quote) {
+      if (text[i] === '\\') {
+        i++;
+        if (i >= n) throw new Error('字符串转义未闭合');
+        const esc = text[i++];
+        if (esc === 'n') out += '\n';
+        else if (esc === 'r') out += '\r';
+        else if (esc === 't') out += '\t';
+        else if (esc === 'u') {
+          const hex = text.slice(i, i + 4);
+          if (!/^[0-9a-fA-F]{4}$/.test(hex)) throw new Error('无效的 \\u 转义');
+          out += String.fromCharCode(parseInt(hex, 16));
+          i += 4;
+        } else {
+          out += esc;
+        }
+      } else {
+        out += text[i++];
+      }
+    }
+    if (text[i] !== quote) throw new Error('字符串未闭合');
+    i++;
+    return out;
+  };
+
+  skipWS();
+  if (text[i++] !== '[') throw new Error('词库外层必须为数组');
+  const result = [];
+  while (true) {
+    skipWS();
+    if (text[i] === ']') { i++; break; }
+    if (text[i++] !== '[') throw new Error(`位置 ${i - 1} 期望词条二元组 '['`);
+    skipWS();
+    const k = parseString();
+    skipWS();
+    if (text[i++] !== ',') throw new Error(`位置 ${i - 1} 期望 ','`);
+    skipWS();
+    const v = parseString();
+    skipWS();
+    if (text[i] === ',') { i++; skipWS(); }
+    if (text[i++] !== ']') throw new Error(`位置 ${i - 1} 期望 ']'`);
+    result.push([k, v]);
+    skipWS();
+    if (text[i] === ',') i++;
+  }
+  return result;
+}
+
+const entries = parsePhraseTupleArray(source.slice(arrayStart, arrayEnd + 4));
 
 const errors = [];
 const warnings = [];

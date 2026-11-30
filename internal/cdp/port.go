@@ -79,7 +79,7 @@ func findOwnedCDPPort(parent context.Context, cfg app.Config, pid int32) (int, b
 			continue
 		}
 		p, err := goprocess.NewProcess(connection.Pid)
-		if err != nil {
+		if err != nil || !app.IsProcessOwnedByCurrentLinuxUser(p) {
 			continue
 		}
 		name, _ := p.Name()
@@ -89,7 +89,7 @@ func findOwnedCDPPort(parent context.Context, cfg app.Config, pid int32) (int, b
 		}
 	}
 	var additional []int
-	browserOnly := pid != 0 || (!cfg.IsIDE() && cfg.Name == app.DefaultNormal().Name)
+	browserOnly := pid != 0 || cfg.Name == app.DefaultNormal().Name || cfg.IsIDE()
 	if browserOnly {
 		for port := range owners {
 			additional = append(additional, port)

@@ -114,26 +114,66 @@ func create(cfg app.Config, options Options) error {
 		return err
 	}
 
-	// 4. 复制图标；写入端也不跟随预置的符号链接。
+	// 4. 复制图标：优先读取原应用 Info.plist 中的 CFBundleIconFile，避免盲取字典序首个文档图标。
 	if originalAppPath != "" {
-		origResources := filepath.Join(originalAppPath, "Contents", "Resources")
-		if files, err := os.ReadDir(origResources); err == nil {
-			for _, file := range files {
-				if filepath.Ext(file.Name()) == ".icns" {
-					data, _, err := safeio.ReadRegularFile(filepath.Join(origResources, file.Name()), 16<<20)
-					if err == nil {
-						err = safeio.WriteRootFileAtomic(root, filepath.Join(resourcesRel, "icon.icns"), data, 0644)
-					}
-					if err != nil {
-						fmt.Printf("[提示] 未能复制快捷方式图标: %v\n", err)
-					}
-					break
-				}
+		if iconPath := findMacAppIconPath(originalAppPath); iconPath != "" {
+			data, _, err := safeio.ReadRegularFile(iconPath, 16<<20)
+			if err == nil {
+				err = safeio.WriteRootFileAtomic(root, filepath.Join(resourcesRel, "icon.icns"), data, 0644)
+			}
+			if err != nil {
+				fmt.Printf("[提示] 未能复制快捷方式图标: %v\n", err)
 			}
 		}
 	}
 	fmt.Printf("[成功] 已在应用程序目录创建包装应用: %s\n", wrapperAppPath)
 	return nil
+}
+
+// findMacAppIconPath 从原应用 Info.plist 定位主图标文件，解析失败时回退扫描 Resources。
+func findMacAppIconPath(appBundlePath string) string {
+	origResources := filepath.Join(appBundlePath, "Contents", "Resources")
+	if plistData, _, err := safeio.ReadRegularFile(filepath.Join(appBundlePath, "Contents", "Info.plist"), 2<<20); err == nil {
+		if name := parsePlistString(string(plistData), "CFBundleIconFile"); name != "" {
+			base := filepath.Base(name)
+			if filepath.Ext(base) == "" {
+				base += ".icns"
+			}
+			candidate := filepath.Join(origResources, base)
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				return candidate
+			}
+		}
+	}
+	files, err := os.ReadDir(origResources)
+	if err != nil {
+		return ""
+	}
+	for _, file := range files {
+		if filepath.Ext(file.Name()) == ".icns" {
+			return filepath.Join(origResources, file.Name())
+		}
+	}
+	return ""
+}
+
+func parsePlistString(plist, key string) string {
+	marker := "<key>" + key + "</key>"
+	idx := strings.Index(plist, marker)
+	if idx < 0 {
+		return ""
+	}
+	rest := plist[idx+len(marker):]
+	start := strings.Index(rest, "<string>")
+	if start < 0 {
+		return ""
+	}
+	rest = rest[start+len("<string>"):]
+	end := strings.Index(rest, "</string>")
+	if end < 0 {
+		return ""
+	}
+	return strings.TrimSpace(rest[:end])
 }
 
 func macLauncherScript(selfExe, arg string, trustCustomTranslations bool) string {

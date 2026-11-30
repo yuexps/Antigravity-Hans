@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -76,7 +75,13 @@ func CustomTranslationsPrelude(entries []CustomTranslation) string {
 }
 
 func readCustomTranslationsFile(path string, allowUnverified bool) ([]CustomTranslation, error) {
-	data, info, err := safeio.ReadRegularFile(path, maxCustomTranslationsSize)
+	root, err := safeio.OpenDirectory(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+
+	data, info, err := safeio.ReadRootRegularFile(root, filepath.Base(path), maxCustomTranslationsSize)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +89,7 @@ func readCustomTranslationsFile(path string, allowUnverified bool) ([]CustomTran
 		if err := safeio.VerifyCustomTranslationsOwner(info); err != nil {
 			return nil, err
 		}
-		parent, err := os.Stat(filepath.Dir(path))
+		parent, err := root.Stat(".")
 		if err != nil {
 			return nil, err
 		}
@@ -97,11 +102,11 @@ func readCustomTranslationsFile(path string, allowUnverified bool) ([]CustomTran
 
 // LoadCustomTranslations 读取可执行文件同目录下的自定义翻译名单；文件不存在时返回 nil。
 func LoadCustomTranslations(allowUnverified bool) []CustomTranslation {
-	exePath, err := os.Executable()
+	exeDir, err := executableDir()
 	if err != nil {
 		return nil
 	}
-	path := filepath.Join(filepath.Dir(exePath), CustomTranslationsFileName)
+	path := filepath.Join(exeDir, CustomTranslationsFileName)
 	entries, err := readCustomTranslationsFile(path, allowUnverified)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {

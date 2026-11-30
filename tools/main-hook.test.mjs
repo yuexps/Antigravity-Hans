@@ -52,12 +52,17 @@ test('wrapFrameSource enforces runtime location and DOM marker guards', () => {
 
   const swarmTarget = classifyFrameURL('plugin://swarm--swarm_board-7192/');
   const swarmWrapped = wrapFrameSource(swarmTarget, 'globalThis.ran = true;');
-  for (const [location, hasMarkers, expected] of [
+  for (const [location, hasTabs, expected] of [
     [{ protocol: 'plugin:', hostname: 'swarm--swarm_board-7192', pathname: '/' }, true, true],
     [{ protocol: 'plugin:', hostname: 'swarm--swarm_board-7192', pathname: '/' }, false, false],
     [{ protocol: 'plugin:', hostname: 'other--swarm_board-7192', pathname: '/' }, true, false],
   ]) {
-    const ctx = { location, document: { querySelector: () => (hasMarkers ? {} : null) } };
+    const ctx = {
+      location,
+      document: {
+        querySelector: (sel) => (hasTabs && sel === '[data-testid="swarm-tabs"]' ? {} : null),
+      },
+    };
     vm.runInNewContext(swarmWrapped, ctx);
     assert.equal(ctx.ran === true, expected);
   }

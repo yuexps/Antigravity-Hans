@@ -16,10 +16,13 @@ const (
 // BuildLaunchAgentPlist 生成当前用户的 launchd 服务配置。
 func BuildLaunchAgentPlist(exePath string, args []string, logPath string) ([]byte, error) {
 	var out strings.Builder
-	out.WriteString(xml.Header + `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+	out.WriteString(xml.Header)
+	out.WriteString(`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>` + launchAgentLabel + `</string>
+  <key>Label</key><string>`)
+	out.WriteString(launchAgentLabel)
+	out.WriteString(`</string>
   <key>ProgramArguments</key>
   <array>
 `)
@@ -50,7 +53,8 @@ func BuildLaunchAgentPlist(exePath string, args []string, logPath string) ([]byt
 }
 
 func writePlistString(out *strings.Builder, indent, value string) error {
-	out.WriteString(indent + "<string>")
+	out.WriteString(indent)
+	out.WriteString("<string>")
 	if err := xml.EscapeText(out, []byte(value)); err != nil {
 		return err
 	}
@@ -61,7 +65,7 @@ func writePlistString(out *strings.Builder, indent, value string) error {
 // BuildSystemdUnit 生成当前用户的 systemd 服务配置。
 func BuildSystemdUnit(exePath string, args []string) string {
 	var out strings.Builder
-	out.WriteString("[Unit]\nDescription=Antigravity-Hans daemon\n\n[Service]\nType=exec\nExecStart=:")
+	out.WriteString("[Unit]\nDescription=Antigravity-Hans daemon\nAfter=graphical-session.target\n\n[Service]\nType=exec\nExecStart=:")
 	for i, arg := range append([]string{exePath}, args...) {
 		if i > 0 {
 			out.WriteByte(' ')

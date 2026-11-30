@@ -79,12 +79,21 @@ func RunMainMenuContext(ctx context.Context, version, overlaySource string, trus
 				fmt.Printf("\n正在启动 %s 动态汉化...\n", cfg.Name)
 				cdp.RunContext(ctx, cfg, overlaySource, cdp.RunOptions{Interactive: true, WithProxy: withProxy, Version: version}, reader)
 			}
+			if ctx.Err() != nil {
+				return
+			}
 			pressEnterToContinue(reader)
 		case "3":
-			RunPatchMenu(overlaySource)
+			runPatchMenuWithReader(reader, overlaySource)
+			if ctx.Err() != nil {
+				return
+			}
 			pressEnterToContinue(reader)
 		case "4":
-			runShortcutMenu(reader, shortcutType, trustCustom)
+			runShortcutMenu(ctx, reader, shortcutType, trustCustom)
+			if ctx.Err() != nil {
+				return
+			}
 			pressEnterToContinue(reader)
 		case "5":
 			runServiceMenu(ctx, reader, trustCustom)
@@ -141,7 +150,7 @@ func runServiceMenu(ctx context.Context, reader *bufio.Reader, trustCustom bool)
 	}
 }
 
-func runShortcutMenu(reader *bufio.Reader, shortcutType string, trustCustom bool) {
+func runShortcutMenu(ctx context.Context, reader *bufio.Reader, shortcutType string, trustCustom bool) {
 	fmt.Printf("\n请选择要创建%s快捷方式的目标：\n", shortcutType)
 	fmt.Println(" [1] 全部生成 (默认)")
 	fmt.Println(" [2] 仅 APP")
@@ -154,7 +163,10 @@ func runShortcutMenu(reader *bufio.Reader, shortcutType string, trustCustom bool
 	}
 	fmt.Printf("\n请选择 (1-%d, 直接回车默认为 1): ", lastChoice)
 
-	subLine, _ := reader.ReadString('\n')
+	subLine, err := reader.ReadString('\n')
+	if (err != nil && subLine == "") || ctx.Err() != nil {
+		return
+	}
 	subChoice := strings.TrimSpace(subLine)
 	options := shortcut.Options{TrustCustomTranslations: trustCustom}
 	var targets []app.Config
@@ -180,7 +192,10 @@ func runShortcutMenu(reader *bufio.Reader, shortcutType string, trustCustom bool
 
 // RunPatchMenu 启动静态补丁交互管理菜单。
 func RunPatchMenu(overlaySource string) {
-	reader := bufio.NewReader(os.Stdin)
+	runPatchMenuWithReader(bufio.NewReader(os.Stdin), overlaySource)
+}
+
+func runPatchMenuWithReader(reader *bufio.Reader, overlaySource string) {
 
 	fmt.Println("\nAntigravity-Hans 静态补丁管理工具")
 	fmt.Println("----------------------------------------")

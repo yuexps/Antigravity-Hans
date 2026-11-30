@@ -10,5 +10,10 @@ func RevealInFileManager(targetPath string) error {
 	if err != nil {
 		return err
 	}
-	return exec.Command("/usr/bin/open", "-R", resolved).Start()
+	cmd := exec.Command("/usr/bin/open", "-R", "--", resolved)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }

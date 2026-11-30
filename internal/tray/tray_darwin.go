@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"structs"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -42,6 +43,7 @@ func (d *darwinDelegateClass) register() (objc.Class, error) {
 			[]objc.MethodDef{
 				{Cmd: selector("refreshMenu"), Fn: refreshMenu},
 				{Cmd: selector("stopApp"), Fn: stopApp},
+				{Cmd: selector("applicationDidFinishLaunching:"), Fn: onDidFinishLaunching},
 				{Cmd: selector("onToggleAuto:"), Fn: onToggleAuto},
 				{Cmd: selector("onTakeover:"), Fn: onTakeover},
 				{Cmd: selector("onOpenLog:"), Fn: onOpenLog},
@@ -52,6 +54,8 @@ func (d *darwinDelegateClass) register() (objc.Class, error) {
 }
 
 type darwinTray struct {
+	ctx            context.Context
+	stopped        atomic.Bool
 	handlers       Handlers
 	model          MenuModel
 	app            objc.ID
@@ -80,7 +84,7 @@ func Run(ctx context.Context, handlers Handlers, notify <-chan struct{}) error {
 	}
 	defer drainPool()()
 
-	t := &darwinTray{handlers: handlers, stateIvar: class.InstanceVariable(trayStateIvarName)}
+	t := &darwinTray{ctx: ctx, handlers: handlers, stateIvar: class.InstanceVariable(trayStateIvarName)}
 	var pin runtime.Pinner
 	pin.Pin(t)
 	defer pin.Unpin()
@@ -101,14 +105,19 @@ func Run(ctx context.Context, handlers Handlers, notify <-chan struct{}) error {
 	// NSValue 只保存不透明地址。释放 delegate 前清除地址，最后解除 Go 对象的固定。
 	t.stateReference = cocoaClass("NSValue").Send(selector("valueWithPointer:"), t).Send(selector("retain"))
 	t.delegate.SetIvar(t.stateIvar, t.stateReference)
+	t.app.Send(selector("setDelegate:"), t.delegate)
 	t.statusItem.Send(selector("setMenu:"), t.menu)
 	t.delegate.Send(selector("refreshMenu"))
+
+	if ctx.Err() != nil {
+		return nil
+	}
 
 	// 调度协程单独持有 delegate，主线程可在 stopApp 中释放托盘的所有权。
 	delegate := t.delegate.Send(selector("retain"))
 	loopDone := make(chan struct{})
 	dispatchDone := make(chan struct{})
-	go dispatchMacTray(ctx, notify, delegate, loopDone, dispatchDone)
+	go dispatchMacTray(ctx, notify, delegate, t, loopDone, dispatchDone)
 	t.app.Send(selector("run"))
 	close(loopDone)
 	<-dispatchDone
@@ -116,19 +125,25 @@ func Run(ctx context.Context, handlers Handlers, notify <-chan struct{}) error {
 	return nil
 }
 
-func dispatchMacTray(ctx context.Context, notify <-chan struct{}, delegate objc.ID, loopDone <-chan struct{}, done chan<- struct{}) {
+func dispatchMacTray(ctx context.Context, notify <-chan struct{}, delegate objc.ID, t *darwinTray, loopDone <-chan struct{}, done chan<- struct{}) {
+	// NSAutoreleasePool 绑定创建它的 OS 线程，锁定线程防止 Go 调度迁移导致 libobjc SIGABRT。
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	defer close(done)
 	refresh, stop := selector("refreshMenu"), selector("stopApp")
-	perform := selector("performSelectorOnMainThread:withObject:waitUntilDone:")
+	perform := selector("performSelectorOnMainThread:withObject:waitUntilDone:modes:")
 	schedule := func(sel objc.SEL) {
 		defer drainPool()()
-		delegate.Send(perform, sel, objc.ID(0), false)
+		// 投递到 NSRunLoopCommonModes，确保展开菜单（NSEventTrackingRunLoopMode）时也能响应退出与刷新。
+		modes := cocoaClass("NSArray").Send(selector("arrayWithObject:"), nsString("kCFRunLoopCommonModes"))
+		delegate.Send(perform, sel, objc.ID(0), false, modes)
 	}
 	for {
 		select {
 		case <-loopDone:
 			return
 		case <-ctx.Done():
+			t.stopped.Store(true)
 			schedule(stop)
 			return
 		case _, ok := <-notify:
@@ -142,6 +157,9 @@ func dispatchMacTray(ctx context.Context, notify <-chan struct{}, delegate objc.
 }
 
 func (t *darwinTray) release() {
+	if t.app != 0 && t.delegate != 0 {
+		t.app.Send(selector("setDelegate:"), objc.ID(0))
+	}
 	if t.statusItem != 0 {
 		t.menu.Send(selector("cancelTracking"))
 		t.statusBar.Send(selector("removeStatusItem:"), t.statusItem)
@@ -319,9 +337,20 @@ func macWakeEvent(location nsPoint) objc.ID {
 		uint(15), location, uint(0), 0.0, int(0), objc.ID(0), int16(0), int(0), int(0))
 }
 
+func onDidFinishLaunching(delegate objc.ID, _ objc.SEL, _ objc.ID) {
+	defer drainPool()()
+	if t := delegateTray(delegate); t != nil && (t.stopped.Load() || t.ctx.Err() != nil) {
+		stopApp(delegate, 0)
+	}
+}
+
 func stopApp(delegate objc.ID, _ objc.SEL) {
 	defer drainPool()()
 	if t := delegateTray(delegate); t != nil {
+		if !objc.Send[bool](t.app, selector("isRunning")) {
+			t.stopped.Store(true)
+			return
+		}
 		t.release()
 		t.app.Send(selector("stop:"), objc.ID(0))
 		t.app.Send(selector("postEvent:atStart:"), macWakeEvent(nsPoint{}), true)

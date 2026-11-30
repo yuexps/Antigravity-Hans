@@ -23,7 +23,18 @@ func LaunchWithDebug(appPath string, port int, proxy LaunchProxy) error {
 
 // LaunchWithDebugArgs 以调试模式后台重拉应用并保留原启动参数。
 func LaunchWithDebugArgs(appPath string, port int, proxy LaunchProxy, extraArgs []string) error {
-	cmd := debugCommand(appPath, port, proxy, os.Environ(), extraArgs...)
+	return LaunchWithDebugContext(appPath, port, proxy, nil, "", extraArgs)
+}
+
+// LaunchWithDebugContext 以调试模式后台重拉应用，补充缺失的图形会话环境变量并保留原工作目录。
+func LaunchWithDebugContext(appPath string, port int, proxy LaunchProxy, displayEnv []string, workDir string, extraArgs []string) error {
+	environ := mergeMissingEnv(os.Environ(), displayEnv)
+	cmd := debugCommand(appPath, port, proxy, environ, extraArgs...)
+	if workDir != "" {
+		if info, err := os.Stat(workDir); err == nil && info.IsDir() {
+			cmd.Dir = workDir
+		}
+	}
 	SetSysProcAttr(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
@@ -31,6 +42,27 @@ func LaunchWithDebugArgs(appPath string, port int, proxy LaunchProxy, extraArgs 
 	// 回收已退出的子进程，守护进程可以持续运行多轮。
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+func mergeMissingEnv(base, extra []string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	existing := make(map[string]bool, len(base))
+	for _, entry := range base {
+		if key, _, ok := strings.Cut(entry, "="); ok {
+			existing[key] = true
+		}
+	}
+	out := make([]string, len(base), len(base)+len(extra))
+	copy(out, base)
+	for _, entry := range extra {
+		if key, _, ok := strings.Cut(entry, "="); ok && !existing[key] {
+			out = append(out, entry)
+			existing[key] = true
+		}
+	}
+	return out
 }
 
 func debugCommand(appPath string, port int, proxy LaunchProxy, environ []string, extraArgs ...string) *exec.Cmd {

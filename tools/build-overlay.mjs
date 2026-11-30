@@ -35,7 +35,7 @@ const ZH_PERMISSIVE = /(允许|启用|批准|接受|信任|始终|授权)/;
 const ZH_RESTRICTIVE = /(拒绝|禁用|拦截|阻止|从不|禁止|取消授权|撤销)/;
 
 // 校验单条词库键值对的合法性与权限语义一致性
-function validatePhraseEntry(sourceLabel, key, val, errors) {
+export function validatePhraseEntry(sourceLabel, key, val, errors) {
   if (typeof val !== 'string') {
     errors.push(`[${sourceLabel}] 译文不是字符串: ${JSON.stringify(key)}`);
     return false;
@@ -67,10 +67,19 @@ function readTextLF(filePath) {
   return fs.readFileSync(filePath, 'utf8').replace(/\r\n/g, '\n');
 }
 
+function replaceRequired(content, pattern, replacement, label) {
+  if (!pattern.test(content)) {
+    throw new Error(`模板缺少必需占位符: ${label}`);
+  }
+  return content.replace(pattern, () => replacement);
+}
+
 export function buildOverlayContent() {
   const engine = readTextLF(ENGINE_PATH);
   const rules = readTextLF(RULES_PATH).replace(/\n$/, '');
   const ideNls = JSON.parse(readTextLF(IDE_NLS_PATH));
+  const versionPath = path.join(ROOT, 'VERSION');
+  const defaultVersion = fs.existsSync(versionPath) ? readTextLF(versionPath).trim() || 'v0.5.3' : 'v0.5.3';
 
   const seen = new Map();
   const entries = [];
@@ -78,7 +87,9 @@ export function buildOverlayContent() {
 
   for (const fileName of DICT_FILES) {
     const filePath = path.join(DICT_DIR, fileName);
-    if (!fs.existsSync(filePath)) continue;
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`缺少必需词库文件: resources/src/dict/${fileName}`);
+    }
     const dict = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     for (const [key, val] of Object.entries(dict)) {
       if (!validatePhraseEntry(fileName, key, val, errors)) continue;
@@ -101,18 +112,11 @@ export function buildOverlayContent() {
   const ideNlsLines = ideNls.map((item) => `    ${JSON.stringify(item)},`).join('\n');
   const phraseLines = entries.map(([k, v]) => `    [${JSON.stringify(k)}, ${JSON.stringify(v)}],`).join('\n');
 
-  if (
-    !engine.includes('/* __IDE_NLS_ENTRIES__ */') ||
-    !engine.includes('/* __PHRASES_ENTRIES__ */') ||
-    !engine.includes('/* __RULES_MODULE__ */')
-  ) {
-    throw new Error('engine.js 缺少必需占位符');
-  }
-
-  const output = engine
-    .replace('    /* __IDE_NLS_ENTRIES__ */', () => ideNlsLines)
-    .replace('    /* __PHRASES_ENTRIES__ */', () => phraseLines)
-    .replace('  /* __RULES_MODULE__ */', () => rules);
+  let output = engine;
+  output = replaceRequired(output, /^[ \t]*\/\* __IDE_NLS_ENTRIES__ \*\/$/m, ideNlsLines, '/* __IDE_NLS_ENTRIES__ */');
+  output = replaceRequired(output, /^[ \t]*\/\* __PHRASES_ENTRIES__ \*\/$/m, phraseLines, '/* __PHRASES_ENTRIES__ */');
+  output = replaceRequired(output, /^[ \t]*\/\* __RULES_MODULE__ \*\/$/m, rules, '/* __RULES_MODULE__ */');
+  output = replaceRequired(output, /'__HANS_DEFAULT_VERSION__'/, JSON.stringify(defaultVersion), "'__HANS_DEFAULT_VERSION__'");
 
   return { output, phraseCount: entries.length, ideNlsCount: ideNls.length };
 }
@@ -151,25 +155,13 @@ export function buildSwarmOverlayContent() {
   const formatList = (items) => items.map((item) => `    ${JSON.stringify(item)},`).join('\n');
   const phraseLines = entries.map(([k, v]) => `    [${JSON.stringify(k)}, ${JSON.stringify(v)}],`).join('\n');
 
-  const placeholders = [
-    "'__SWARM_HOST_PATTERN__'",
-    "'__SWARM_FINGERPRINT__'",
-    '/* __SWARM_MARKERS__ */',
-    '/* __SWARM_TEXT_SELECTORS__ */',
-    '/* __SWARM_ATTR_SELECTORS__ */',
-    '/* __SWARM_PHRASES__ */',
-  ];
-  for (const ph of placeholders) {
-    if (!runtime.includes(ph)) throw new Error(`runtime/swarm.js 缺少必需占位符: ${ph}`);
-  }
-
-  const output = runtime
-    .replace("'__SWARM_HOST_PATTERN__'", () => JSON.stringify(config.hostPattern))
-    .replace("'__SWARM_FINGERPRINT__'", () => JSON.stringify(config.fingerprint))
-    .replace('    /* __SWARM_MARKERS__ */', () => formatList(config.markers))
-    .replace('    /* __SWARM_TEXT_SELECTORS__ */', () => formatList(config.textSelectors))
-    .replace('    /* __SWARM_ATTR_SELECTORS__ */', () => formatList(config.attributeSelectors))
-    .replace('    /* __SWARM_PHRASES__ */', () => phraseLines);
+  let output = runtime;
+  output = replaceRequired(output, /'__SWARM_HOST_PATTERN__'/, JSON.stringify(config.hostPattern), "'__SWARM_HOST_PATTERN__'");
+  output = replaceRequired(output, /'__SWARM_FINGERPRINT__'/, JSON.stringify(config.fingerprint), "'__SWARM_FINGERPRINT__'");
+  output = replaceRequired(output, /^[ \t]*\/\* __SWARM_MARKERS__ \*\/$/m, formatList(config.markers), '/* __SWARM_MARKERS__ */');
+  output = replaceRequired(output, /^[ \t]*\/\* __SWARM_TEXT_SELECTORS__ \*\/$/m, formatList(config.textSelectors), '/* __SWARM_TEXT_SELECTORS__ */');
+  output = replaceRequired(output, /^[ \t]*\/\* __SWARM_ATTR_SELECTORS__ \*\/$/m, formatList(config.attributeSelectors), '/* __SWARM_ATTR_SELECTORS__ */');
+  output = replaceRequired(output, /^[ \t]*\/\* __SWARM_PHRASES__ \*\/$/m, phraseLines, '/* __SWARM_PHRASES__ */');
 
   return { output, phraseCount: entries.length };
 }

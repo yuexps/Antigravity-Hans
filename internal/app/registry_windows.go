@@ -67,7 +67,7 @@ func GetPathsFromRegistry(appName, exeName string) []string {
 			}
 
 			if loc, _, err := sk.GetStringValue("InstallLocation"); err == nil && loc != "" {
-				loc = strings.Trim(loc, `'"`)
+				loc = strings.TrimSpace(strings.Trim(strings.TrimSpace(loc), `'"`))
 				fullPath := filepath.Join(loc, exeName)
 				if _, err := os.Stat(fullPath); err == nil {
 					found[fullPath] = struct{}{}
@@ -76,7 +76,7 @@ func GetPathsFromRegistry(appName, exeName string) []string {
 
 			if icon, _, err := sk.GetStringValue("DisplayIcon"); err == nil && icon != "" {
 				parts := strings.SplitN(icon, ",", 2)
-				iconPath := strings.Trim(parts[0], `'"`)
+				iconPath := strings.TrimSpace(strings.Trim(strings.TrimSpace(parts[0]), `'"`))
 				if strings.HasSuffix(strings.ToLower(iconPath), ".exe") &&
 					strings.EqualFold(filepath.Base(iconPath), exeName) {
 					if _, err := os.Stat(iconPath); err == nil {

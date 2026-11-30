@@ -175,17 +175,13 @@ func setIDELocale(locale string) error {
 		if re.MatchString(content) {
 			content = re.ReplaceAllString(content, replaceField)
 		} else {
-			// 没有 locale 字段，插入到最后一个 } 前
+			// 没有 locale 字段，插入到最后一个 } 前；兼容 CRLF 与末尾注释行。
 			lastBrace := strings.LastIndex(content, "}")
 			if lastBrace == -1 {
 				lastErr = fmt.Errorf("%s 格式异常，未找到 '}'", argvPath)
 				continue
 			}
-			before := strings.TrimRight(content[:lastBrace], " \t\n")
-			if !strings.HasSuffix(before, ",") && !strings.HasSuffix(before, "{") {
-				before += ","
-			}
-			content = before + "\n\t" + initialField + "\n" + content[lastBrace:]
+			content = insertJSONFieldBeforeClosingBrace(content, lastBrace, initialField)
 		}
 
 		if err := writeFileAtomic(filepath.Dir(argvPath), filepath.Base(argvPath), []byte(content)); err != nil {
@@ -204,10 +200,77 @@ func setIDELocale(locale string) error {
 	return nil
 }
 
-// removeJSONComments 去除 JSON 中的 // 行注释，用于解析 argv.json
+// insertJSONFieldBeforeClosingBrace 在保持原有换行和尾随注释的前提下安全插入字段。
+func insertJSONFieldBeforeClosingBrace(content string, lastBrace int, field string) string {
+	eol := "\n"
+	if strings.Contains(content, "\r\n") {
+		eol = "\r\n"
+	}
+	prefix := content[:lastBrace]
+	// 从末尾反向跳过空白和纯 // 注释行，定位最后一个有效 JSON token 末尾。
+	tokenEnd := len(prefix)
+	for tokenEnd > 0 {
+		trimmed := strings.TrimRight(prefix[:tokenEnd], " \t\r\n")
+		if len(trimmed) == 0 {
+			tokenEnd = 0
+			break
+		}
+		lineStart := strings.LastIndexByte(trimmed, '\n') + 1
+		if strings.HasPrefix(strings.TrimLeft(trimmed[lineStart:], " \t"), "//") {
+			tokenEnd = lineStart
+			continue
+		}
+		tokenEnd = len(trimmed)
+		break
+	}
+	beforeToken := prefix[:tokenEnd]
+	afterToken := prefix[tokenEnd:]
+	if tokenEnd > 0 && !strings.HasSuffix(beforeToken, ",") && !strings.HasSuffix(beforeToken, "{") {
+		beforeToken += ","
+	}
+	tail := strings.TrimRight(afterToken, " \t\r\n")
+	if tail != "" {
+		return beforeToken + tail + eol + "\t" + field + eol + content[lastBrace:]
+	}
+	return beforeToken + eol + "\t" + field + eol + content[lastBrace:]
+}
+
+// removeJSONComments 去除 JSONC 中的 // 注释（保留字符串内 //）和尾随逗号，供标准 json.Unmarshal 解析。
 func removeJSONComments(data []byte) []byte {
-	re := regexp.MustCompile(`(?m)^\s*//.*$`)
-	return re.ReplaceAll(data, []byte(""))
+	var out []byte
+	inString := false
+	escaped := false
+	for i := 0; i < len(data); i++ {
+		ch := data[i]
+		if inString {
+			out = append(out, ch)
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == '"' {
+				inString = false
+			}
+			continue
+		}
+		if ch == '"' {
+			inString = true
+			out = append(out, ch)
+			continue
+		}
+		if ch == '/' && i+1 < len(data) && data[i+1] == '/' {
+			for i < len(data) && data[i] != '\n' {
+				i++
+			}
+			if i < len(data) {
+				out = append(out, '\n')
+			}
+			continue
+		}
+		out = append(out, ch)
+	}
+	trailingCommaRe := regexp.MustCompile(`,(\s*[}\]])`)
+	return trailingCommaRe.ReplaceAll(out, []byte("$1"))
 }
 
 // isZhLocale 判断 locale 值是否为中文

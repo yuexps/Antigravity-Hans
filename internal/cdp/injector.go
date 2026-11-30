@@ -42,15 +42,14 @@ func checkPortContext(ctx context.Context, port int) []Target {
 }
 
 func checkTargetInjectedOnConn(conn *websocket.Conn, fingerprint ...string) (bool, error) {
-	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	expression := "window.__antigravityZhPatchInstalled === true && window.__observedDocument === document"
 	if len(fingerprint) > 0 {
 		expression += fmt.Sprintf(" && window.__antigravityZhPatchFingerprint === %q", fingerprint[0])
 	}
-	resp, err := cdpCall(conn, "Runtime.evaluate", map[string]interface{}{
+	resp, err := cdpCallTimeout(conn, "Runtime.evaluate", map[string]interface{}{
 		"expression":    expression,
 		"returnByValue": true,
-	})
+	}, 2*time.Second)
 	if err != nil {
 		return false, err
 	}
@@ -66,10 +65,14 @@ func checkTargetInjectedOnConn(conn *websocket.Conn, fingerprint ...string) (boo
 
 // EnsureTargetInjected 在单条 WebSocket 连接中完成检测、脚本注入与复核。
 func EnsureTargetInjected(target Target, overlaySource string) (bool, bool, error) {
-	return ensureTargetInjected(target, overlaySource, 0)
+	return ensureTargetInjectedContext(context.Background(), target, overlaySource, 0)
 }
 
 func ensureTargetInjected(target Target, overlaySource string, agentPort int) (bool, bool, error) {
+	return ensureTargetInjectedContext(context.Background(), target, overlaySource, agentPort)
+}
+
+func ensureTargetInjectedContext(ctx context.Context, target Target, overlaySource string, agentPort int) (bool, bool, error) {
 	var agentRoute string
 	var swarmHost string
 	if agentPort == swarmFrame {
@@ -91,21 +94,23 @@ func ensureTargetInjected(target Target, overlaySource string, agentPort int) (b
 		return false, true, fmt.Errorf("webSocketDebuggerUrl 为空")
 	}
 
-	conn, resp, err := dialCDP(target.WebSocketDebuggerURL, target.DebugPort)
+	conn, resp, err := dialCDPContext(ctx, target.WebSocketDebuggerURL, target.DebugPort)
 	if err != nil {
 		isPermanent := (resp != nil && (resp.StatusCode == 404 || resp.StatusCode == 500)) ||
 			strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "No such target")
 		return false, isPermanent, fmt.Errorf("连接 WebSocket 失败: %w", err)
 	}
 	defer conn.Close()
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClose()
 
 	fingerprint := overlay.Fingerprint(overlaySource)
 	if injected, err := checkTargetInjectedOnConn(conn, fingerprint); err == nil && injected {
 		return true, false, nil
 	}
 
-	if err := rejectLegacyOverlay(conn); err != nil {
-		return false, true, err
+	if isLegacy, err := rejectLegacyOverlay(conn); err != nil {
+		return false, isLegacy, err
 	}
 
 	injectionSource := buildInjectionSource(overlaySource, fingerprint, agentPort, swarmHost, agentRoute)
@@ -118,7 +123,6 @@ func ensureTargetInjected(target Target, overlaySource string, agentPort int) (b
 		}
 	}
 
-	conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	evalResp, err := cdpCall(conn, "Runtime.evaluate", map[string]interface{}{
 		"expression":   injectionSource,
 		"awaitPromise": false,
@@ -137,20 +141,20 @@ func ensureTargetInjected(target Target, overlaySource string, agentPort int) (b
 	return true, false, nil
 }
 
-func rejectLegacyOverlay(conn *websocket.Conn) error {
-	legacyResp, legacyErr := cdpCall(conn, "Runtime.evaluate", map[string]interface{}{
+func rejectLegacyOverlay(conn *websocket.Conn) (bool, error) {
+	legacyResp, legacyErr := cdpCallTimeout(conn, "Runtime.evaluate", map[string]interface{}{
 		"expression":    "window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && typeof window.__antigravityZhPatchCleanup !== 'function'",
 		"returnByValue": true,
-	})
+	}, 2*time.Second)
 	if legacyErr != nil {
-		return legacyErr
+		return false, legacyErr
 	}
 	if result, ok := legacyResp["result"].(map[string]interface{}); ok {
 		if value, ok := result["result"].(map[string]interface{}); ok && value["value"] == true {
-			return fmt.Errorf("页面仍运行没有清理入口的旧版汉化脚本，请重新加载此窗口以更新词库")
+			return true, fmt.Errorf("页面仍运行没有清理入口的旧版汉化脚本，请重新加载此窗口以更新词库")
 		}
 	}
-	return nil
+	return false, nil
 }
 
 func buildInjectionSource(overlaySource, fingerprint string, agentPort int, swarmHost, agentRoute string) string {
@@ -166,14 +170,20 @@ func buildInjectionSource(overlaySource, fingerprint string, agentPort int, swar
 
 // IsTargetInjected 检测页面当前文档是否已注入指定版本的汉化补丁。
 func IsTargetInjected(target Target, fingerprint ...string) bool {
+	return isTargetInjectedContext(context.Background(), target, fingerprint...)
+}
+
+func isTargetInjectedContext(ctx context.Context, target Target, fingerprint ...string) bool {
 	if target.WebSocketDebuggerURL == "" {
 		return false
 	}
-	conn, _, err := dialCDP(target.WebSocketDebuggerURL, target.DebugPort)
+	conn, _, err := dialCDPContext(ctx, target.WebSocketDebuggerURL, target.DebugPort)
 	if err != nil {
 		return false
 	}
 	defer conn.Close()
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClose()
 
 	injected, _ := checkTargetInjectedOnConn(conn, fingerprint...)
 	return injected

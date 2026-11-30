@@ -23,7 +23,8 @@ func managePlatformService(action ServiceAction, exe string, args []string) erro
 	unit := serviceFile{base: base, name: filepath.Join(dir, "user", systemdUnitName)}
 	systemctl := runServiceCommand("systemctl")
 	run := func(args ...string) (string, error) { return systemctl(append([]string{"--user"}, args...)...) }
-	err := manageSystemd(action, unit, exe, args, run)
+	stopLegacy := func() { process.StopMonitors(monitorTargets()) }
+	err := manageSystemd(action, unit, exe, args, run, stopLegacy)
 	switch action {
 	case ServiceInstall:
 		if err == nil {
@@ -39,22 +40,24 @@ func managePlatformService(action ServiceAction, exe string, args []string) erro
 	return err
 }
 
-func manageSystemd(action ServiceAction, unit serviceFile, exe string, args []string, run serviceCommand) error {
+func manageSystemd(action ServiceAction, unit serviceFile, exe string, args []string, run serviceCommand, stopLegacy func()) error {
 	switch action {
 	case ServiceInstall:
-		state, _ := run("is-active", systemdUnitName)
 		if err := unit.write([]byte(BuildSystemdUnit(exe, args))); err != nil {
 			return err
 		}
 		if _, err := run("daemon-reload"); err != nil {
 			return err
 		}
-		if _, err := run("enable", "--now", systemdUnitName); err != nil {
+		// 先停止可能存在的手动监视器，避免新拉起的 systemd 服务因单实例锁冲突以退出码 0 静默退出。
+		if stopLegacy != nil {
+			stopLegacy()
+		}
+		if _, err := run("enable", systemdUnitName); err != nil {
 			return err
 		}
-		if state == "active" {
-			// enable --now 不会重启活动单元，重新安装时应加载新参数。
-			_, err := run("restart", systemdUnitName)
+		// 无条件 restart，统一覆盖 inactive/active/activating/reloading 状态并加载最新配置。
+		if _, err := run("restart", systemdUnitName); err != nil {
 			return err
 		}
 	case ServiceUninstall:

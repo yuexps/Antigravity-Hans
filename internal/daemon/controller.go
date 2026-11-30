@@ -22,6 +22,7 @@ const (
 	PhasePaused             Phase = "已暂停自动汉化"
 	PhaseCircuitOpen        Phase = "启用失败，稍后重试"
 	PhaseTakeoverFailed     Phase = "启用失败，等待下次启动"
+	PhaseMonitoredElsewhere Phase = "已由其他监视器接管"
 )
 
 // manualRequestTTL 是手动接管请求的有效期，避免过期请求在后续轮次误触发接管。

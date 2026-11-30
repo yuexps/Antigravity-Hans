@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"antigravity-hans/internal/app"
 	"antigravity-hans/internal/cdp"
@@ -76,24 +77,38 @@ func runMain(ctx context.Context, args []string) int {
 		return 0
 	}
 
-	// 旧菜单可能阻塞等待终端输入，收到信号后允许主程序结束。
-	done := make(chan struct{})
+	// 仅传入信任修饰参数时仍进入交互主菜单，避免 Windows 无法在菜单中使用自定义词库。
+	enterMenu := isMenuOnlyArgs(args) && interactive
+	done := make(chan int, 1)
 	go func() {
-		defer close(done)
-		if len(args) == 0 {
+		if enterMenu {
 			cli.RunMainMenuContext(ctx, Version, overlaySource, trustCustom)
-		} else {
-			dispatchCLI(ctx, args, overlaySource, interactive, trustCustom, Version)
+			done <- 0
+			return
 		}
+		done <- dispatchCLI(ctx, args, overlaySource, interactive, trustCustom, Version)
 	}()
 	select {
+	case code := <-done:
+		return code
 	case <-ctx.Done():
-	case <-done:
-	}
-	if ctx.Err() != nil {
+		// 给予后台收尾短暂宽限期（释放监视器锁、完成原子写入），避免中断破坏状态。
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
 		fmt.Println("\n\n[提示] 汉化监视已由用户终止退出。")
+		return 0
 	}
-	return 0
+}
+
+func isMenuOnlyArgs(args []string) bool {
+	for _, arg := range args {
+		if arg != "--trust-external-overlay" && arg != overlay.TrustCustomTranslationsArg {
+			return false
+		}
+	}
+	return true
 }
 
 func runDaemonTray(ctx context.Context, targets []app.Config, overlaySource string, opts daemon.Options) {
@@ -153,10 +168,11 @@ func daemonLogAction() func() {
 	if path == "" {
 		return nil
 	}
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-		return nil
-	}
 	return func() {
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			fmt.Printf("[提示] 日志文件尚未生成: %s\n", path)
+			return
+		}
 		if err := process.RevealInFileManager(path); err != nil {
 			fmt.Printf("[提示] 无法在文件管理器中显示日志: %v\n", err)
 		}
@@ -235,7 +251,19 @@ func parseBackgroundCLI(args []string, isWindows bool) (backgroundCLI, error) {
 	return result, nil
 }
 
-func dispatchCLI(ctx context.Context, args []string, overlaySource string, interactive, trustCustom bool, version string) {
+func dispatchCLI(ctx context.Context, args []string, overlaySource string, interactive, trustCustom bool, version string) int {
+	for _, arg := range args {
+		switch arg {
+		case "--patch", "-patch", "--shortcut", "-shortcut", "--create-shortcut",
+			"--app", "-app", "--ide", "-ide", "--attach-only", "--with-proxy",
+			"--nogui", "--trust-external-overlay", overlay.TrustCustomTranslationsArg:
+		default:
+			fmt.Printf("[错误] 未知参数: %s\n", arg)
+			printCLIUsage()
+			return 1
+		}
+	}
+
 	input := bufio.NewReader(os.Stdin)
 
 	isPatch := slices.Contains(args, "--patch") || slices.Contains(args, "-patch")
@@ -249,37 +277,43 @@ func dispatchCLI(ctx context.Context, args []string, overlaySource string, inter
 		switch {
 		case !app.IsWindows:
 			fmt.Println("[错误] 自动代理启动仅支持 Windows。")
-			return
+			return 1
 		case isPatch || attachOnly || (!isShortcut && !isApp && !isIDE):
 			fmt.Println("[错误] --with-proxy 仅用于动态汉化启动或生成快捷方式，不能与 --attach-only 一起使用。")
-			return
+			return 1
 		}
 	}
 	if isPatch {
 		cli.RunPatchMenu(overlaySource)
-		return
+		return 0
 	}
 
 	if isShortcut {
-		runShortcutCLI(isApp, isIDE, shortcut.Options{TrustCustomTranslations: trustCustom, WithProxy: withProxy})
-		return
+		return runShortcutCLI(isApp, isIDE, shortcut.Options{TrustCustomTranslations: trustCustom, WithProxy: withProxy})
+	}
+	if isApp && isIDE {
+		fmt.Println("[错误] 动态监视模式一次只能指定 --app 或 --ide；如需同时托管两者请使用 --daemon。")
+		return 1
 	}
 	options := cdp.RunOptions{Interactive: interactive, AttachOnly: attachOnly, WithProxy: withProxy, Version: version}
 	if isIDE {
 		cdp.RunContext(ctx, app.DefaultIDE(), overlaySource, options, input)
-		return
+		return 0
 	}
 	if isApp {
 		cdp.RunContext(ctx, app.DefaultNormal(), overlaySource, options, input)
-		return
+		return 0
 	}
 
 	printCLIUsage()
+	return 1
 }
 
-func runShortcutCLI(isApp, isIDE bool, options shortcut.Options) {
+func runShortcutCLI(isApp, isIDE bool, options shortcut.Options) int {
 	var targets []app.Config
 	switch {
+	case isApp && isIDE:
+		targets = []app.Config{app.DefaultNormal(), app.DefaultIDE()}
 	case isIDE:
 		targets = []app.Config{app.DefaultIDE()}
 	case isApp:
@@ -287,11 +321,14 @@ func runShortcutCLI(isApp, isIDE bool, options shortcut.Options) {
 	default:
 		targets = []app.Config{app.DefaultNormal(), app.DefaultIDE()}
 	}
+	exitCode := 0
 	for _, cfg := range targets {
 		if err := shortcut.Create(cfg, options); err != nil {
 			fmt.Printf("[错误] 创建快捷方式失败: %v\n", err)
+			exitCode = 1
 		}
 	}
+	return exitCode
 }
 
 func printCLIUsage() {
