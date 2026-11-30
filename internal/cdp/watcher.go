@@ -87,13 +87,8 @@ func getBrowserWSURL(port int) (string, error) {
 	return validated, nil
 }
 
-// Watch 基于 CDP 监听应用页面事件并自动维持汉化注入。
-func Watch(cfg app.Config, overlaySource string, injectedSet map[string]bool, mu *sync.Mutex) {
-	WatchWithVersion(cfg, overlaySource, "dev", injectedSet, mu)
-}
-
-// WatchWithVersion 基于 CDP 监听应用页面事件并自动维持汉化注入，同时向页面提供受控管理桥接。
-func WatchWithVersion(cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex) {
+// Watch 基于 CDP 监听应用页面事件并自动维持汉化注入，同时向页面提供受控管理桥接。
+func Watch(cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex) {
 	fmt.Printf("启动 %s 汉化监视模式 (CDP 事件驱动型)...\n", cfg.Name)
 
 	wsURL, err := waitForBrowserWSURL(cfg.Port)

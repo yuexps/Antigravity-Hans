@@ -1816,6 +1816,115 @@ test('IDE workbench synchronizes language and label preferences with cross-origi
   top.window.__antigravityZhPatchCleanup();
 });
 
+test('IDE agent frames follow the workbench language on chat and plugin routes', () => {
+  function makeAgentFrame(pathname) {
+    const listeners = new Map();
+    const parent = { nodeType: 1, closest() { return null; }, getAttribute() { return null; }, setAttribute() {} };
+    const feedback = { nodeType: 3, nodeValue: 'Give Feedback', parentElement: parent };
+    const document = {
+      nodeType: 9, readyState: 'loading', documentElement: { lang: 'en' },
+      querySelectorAll() { return []; },
+      createTreeWalker() { let i = 0; const nodes = [parent, feedback]; return { nextNode: () => nodes[i++] ?? null }; },
+    };
+    const window = {
+      location: { protocol: 'http:', hostname: '127.0.0.1', pathname, href: 'http://127.0.0.1:62524' + pathname },
+      localStorage: { getItem: () => null, setItem() {} },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); },
+      removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+    };
+    const ctx = {
+      window, document, Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_NODE: 9 }, NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 },
+      setInterval: () => 1, clearInterval: () => {},
+    };
+    vm.createContext(ctx);
+    vm.runInContext(source.replace('  function run() {', '  globalThis.hooks = { startPreferenceSync, setLang, applyChinese, setEnglishLabels };\n  function run() {'), ctx);
+    return { ctx, window, feedback, dispatch(type, event) { for (const fn of listeners.get(type) ?? []) fn(event); } };
+  }
+
+  const topProxy = { postMessage() {} };
+  const state = { type: 'antigravity-hans-preferences-state', lang: 'en', englishLabels: false };
+  for (const route of ['/', '/settings-standalone', '/c/0cda9c66-37d4-4102-a2b0-1e2f351cca52', '/forked/abc/dev_1', '/customizations/plugins/test-plugin']) {
+    const frame = makeAgentFrame(route);
+    frame.window.top = topProxy;
+    frame.ctx.hooks.applyChinese(false);
+    assert.equal(frame.feedback.nodeValue, '提供反馈', route);
+    frame.ctx.hooks.startPreferenceSync();
+    frame.dispatch('message', { data: state, source: topProxy, origin: 'vscode-file://vscode-app' });
+    assert.equal(frame.feedback.nodeValue, 'Give Feedback', `${route} 未跟随工作台语言状态`);
+    frame.window.__antigravityZhPatchCleanup();
+  }
+
+  for (const route of ['/unknown-route', '/c/', '/c/../etc', '/settings-standalone/x']) {
+    const frame = makeAgentFrame(route);
+    frame.window.top = topProxy;
+    frame.ctx.hooks.applyChinese(false);
+    frame.ctx.hooks.startPreferenceSync();
+    frame.dispatch('message', { data: state, source: topProxy, origin: 'vscode-file://vscode-app' });
+    assert.equal(frame.feedback.nodeValue, '提供反馈', `${route} 不应接受语言状态`);
+    frame.window.__antigravityZhPatchCleanup();
+  }
+});
+
+test('IDE titlebar entry measures clearance against the toolbar container, not the whole right region', () => {
+  const box = (left, right, top = 0, bottom = 34) => ({ left, top, right, bottom, width: right - left, height: bottom - top });
+  function makeNode(className, rect, children = []) {
+    const matches = (selector) => (selector.startsWith('[class*="')
+      ? className.includes(selector.slice(9, -2))
+      : className.split(/\s+/).includes(selector.slice(1)));
+    return {
+      nodeType: 1, className, children, rect, isConnected: true,
+      get firstElementChild() { return this.children[0] ?? null; },
+      getAttribute() { return null; },
+      setAttribute() {},
+      closest() { return null; },
+      getBoundingClientRect() { return this.rect; },
+      querySelector(selector) {
+        for (const child of this.children) {
+          if (child.matches(selector)) return child;
+          const found = child.querySelector(selector);
+          if (found) return found;
+        }
+        return null;
+      },
+      matches,
+    };
+  }
+
+  function buildAnchor({ actionLeft = 1414, winControls = true, actionContainer = true } = {}) {
+    const center = makeNode('titlebar-center', box(757, 949));
+    const toolbar = makeNode('action-toolbar-container', box(actionLeft, actionLeft + 155));
+    const controls = makeNode('window-controls-container', box(1583, 1707));
+    const rightChildren = [];
+    if (actionContainer) rightChildren.push(toolbar);
+    if (winControls) rightChildren.push(controls);
+    const right = makeNode('titlebar-right', box(959, 1707), rightChildren);
+    const titlebar = makeNode('part titlebar', box(0, 1707, 0, 35), [makeNode('titlebar-left', box(0, 747)), center, right]);
+    const document = { readyState: 'loading', querySelectorAll: () => [titlebar], body: {} };
+    const ctx = {
+      window: {
+        location: { href: 'vscode-file://vscode-app/workbench.html' }, innerWidth: 1707, top: null,
+        addEventListener() {}, removeEventListener() {},
+      },
+      document,
+    };
+    ctx.window.top = ctx.window;
+    vm.createContext(ctx);
+    vm.runInContext(source.replace('  function run() {', '  globalThis.hook = { findTitlebarAnchor };\n  function run() {'), ctx);
+    return { anchor: ctx.hook.findTitlebarAnchor(), toolbar, right };
+  }
+
+  // 命令中心与右侧工具区只差 10px，但按钮实际插入的工具容器距命令中心 465px。
+  const mounted = buildAnchor();
+  assert.ok(mounted.anchor, 'IDE 布局应返回标题栏锚点');
+  assert.equal(mounted.anchor.mode, 'ide');
+  assert.equal(mounted.anchor.container, mounted.toolbar);
+
+  // 无工具容器时改为插入右侧区域本身，空隙不足仍应回退。
+  assert.equal(buildAnchor({ actionContainer: false }).anchor, null, '右侧区域紧邻命令中心时必须回退');
+  // 工具容器本身紧邻命令中心时同样回退。
+  assert.equal(buildAnchor({ actionLeft: 960 }).anchor, null, '工具容器空间不足时必须回退');
+});
+
 test('normal app shares preferences only with the recognized Swarm plugin frame', () => {
   const listeners = new Map();
   const window = {
@@ -2668,6 +2777,11 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
         recordMutation(this, 'attributes', { attributeName: k });
       },
       getAttribute(k) { return attrs.get(k) ?? null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) {
+        attrs.delete(k);
+        recordMutation(this, 'attributes', { attributeName: k });
+      },
       append(...items) {
         const setConn = (n, v) => { n.isConnected = v; for (const c of n.children || []) setConn(c, v); };
         for (const item of items) {
@@ -2707,6 +2821,8 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
         return this.children.some((c) => c.contains?.(target));
       },
       closest(sel) {
+        const attrName = sel.startsWith('[') && sel.endsWith(']') ? sel.slice(1, -1) : null;
+        if (attrName && attrs.has(attrName)) return this;
         if (sel.includes('[data-agy-hans-ui]') && attrs.has('data-agy-hans-ui')) return this;
         return this.parentElement?.closest?.(sel) ?? null;
       },
@@ -2983,7 +3099,36 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
   await new Promise(setImmediate);
   assert.equal(win.__antigravityHansEntryPos, 'titlebar');
 
-  // 7. exitAndRestore 清理界面但不改变用户语言偏好
+  // 7. 点击菜单空白或窗口失焦都会收起菜单，点击条目保持打开
+  const menuCount = () => body.children.filter((c) => c.getAttribute?.('role') === 'menu').length;
+  const trigger = ctx.testHooks.getEntryState().titlebarButton || ctx.testHooks.getEntryState().toggleButton;
+  ctx.testHooks.openOptionsMenu(trigger);
+  assert.equal(menuCount(), 1);
+  const blankMenu = body.children.find((c) => c.getAttribute?.('role') === 'menu');
+  blankMenu.dispatch('pointerdown', { target: blankMenu });
+  assert.equal(menuCount(), 0, '点击菜单空白应关闭菜单');
+
+  ctx.testHooks.openOptionsMenu(trigger);
+  const rowMenu = body.children.find((c) => c.getAttribute?.('role') === 'menu');
+  const rowEl = rowMenu.children.find((c) => c.getAttribute?.('role') === 'menuitemradio');
+  rowMenu.dispatch('pointerdown', { target: rowEl });
+  assert.equal(menuCount(), 1, '点击条目不应关闭菜单');
+  win.dispatch('blur');
+  assert.equal(menuCount(), 0, '窗口失焦应关闭菜单');
+
+  // 7.1 键盘与指针高亮互斥，选中项带强调标记
+  ctx.testHooks.openOptionsMenu(trigger);
+  const menuK = body.children.find((c) => c.getAttribute?.('role') === 'menu');
+  assert.ok(menuK.children.some((c) => c.getAttribute?.('data-agy-hans-checked') != null), '选中项应带强调标记');
+  assert.equal(menuK.hasAttribute('data-agy-hans-kbd'), false, '指针打开菜单不进入键盘高亮');
+  menuK.dispatch('keydown', { key: 'ArrowDown' });
+  assert.equal(menuK.hasAttribute('data-agy-hans-kbd'), true, '键盘导航进入键盘高亮');
+  menuK.dispatch('pointermove', {});
+  assert.equal(menuK.hasAttribute('data-agy-hans-kbd'), false, '指针移动退出键盘高亮');
+  menuK.dispatch('pointerdown', { target: menuK });
+  assert.equal(menuCount(), 0);
+
+  // 8. exitAndRestore 清理界面但不改变用户语言偏好
   store.set('antigravityHansLang', 'zh');
   ctx.testHooks.exitAndRestore();
   assert.equal(store.get('antigravityHansLang'), 'zh', '退出注入不得改写语言偏好');
