@@ -296,7 +296,7 @@ func (t *windowsTray) popupMenu(hwnd uintptr) {
 			if checked {
 				flags = mfChecked
 			}
-			appendItem("自动接管新启动应用", flags, func() {
+			appendItem("自动汉化", flags, func() {
 				if t.handlers.ToggleAutoTakeover != nil {
 					t.handlers.ToggleAutoTakeover()
 				}
@@ -309,8 +309,8 @@ func (t *windowsTray) popupMenu(hwnd uintptr) {
 				}
 			})
 		},
-		openLog: func() { appendItem("打开运行日志", 0, t.handlers.OpenLog) },
-		quit:    func() { appendItem("退出 Antigravity-Hans", 0, t.handlers.Quit) },
+		openLog: func() { appendItem("查看日志", 0, t.handlers.OpenLog) },
+		quit:    func() { appendItem("退出汉化助手", 0, t.handlers.Quit) },
 	})
 	var p winPoint
 	t.user.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&p)))

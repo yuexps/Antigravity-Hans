@@ -11,16 +11,16 @@ import (
 type Phase string
 
 const (
-	PhaseIdle               Phase = "待命中 · 等待启动"
-	PhaseWatching           Phase = "已汉化运行中"
-	PhaseUpdating           Phase = "等待官方更新完成..."
-	PhaseTakeover           Phase = "正在接管重拉..."
-	PhaseSkippedLongRunning Phase = "已运行未汉化（防打断）"
-	PhaseSkippedUserExited  Phase = "已从页面退出汉化"
-	PhaseSkippedAttachOnly  Phase = "仅连接模式 · 未开启调试口"
-	PhasePaused             Phase = "自动接管已暂停"
-	PhaseCircuitOpen        Phase = "连续接管失败 · 冷却中"
-	PhaseTakeoverFailed     Phase = "接管失败 · 等待下次启动"
+	PhaseIdle               Phase = "等待启动"
+	PhaseWatching           Phase = "已汉化"
+	PhaseUpdating           Phase = "等待更新完成..."
+	PhaseTakeover           Phase = "正在启用汉化..."
+	PhaseSkippedLongRunning Phase = "已运行（未自动重启）"
+	PhaseSkippedUserExited  Phase = "已临时退出汉化"
+	PhaseSkippedAttachOnly  Phase = "等待汉化连接"
+	PhasePaused             Phase = "已暂停自动汉化"
+	PhaseCircuitOpen        Phase = "启用失败，稍后重试"
+	PhaseTakeoverFailed     Phase = "启用失败，等待下次启动"
 )
 
 // TargetStatus 是一个守护目标的最近观测。

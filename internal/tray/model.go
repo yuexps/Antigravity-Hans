@@ -44,38 +44,41 @@ type MenuModel struct {
 // BuildMenuModel 将守护状态转换为原生菜单所需的文本和开关。
 func BuildMenuModel(snap Snapshot, hasLog bool) MenuModel {
 	m := MenuModel{
-		BarTitle: "汉", AppearsDisabled: true, Header: "Antigravity-Hans",
+		BarTitle: "汉", AppearsDisabled: true, Header: "Antigravity 汉化助手",
 		ShowAutoToggle: !snap.AttachOnly, AutoChecked: snap.AutoTakeover, ShowOpenLog: hasLog,
-	}
-	if snap.Version != "" {
-		m.Header += " " + snap.Version
 	}
 	active := 0
 	for _, target := range snap.Targets {
-		m.StatusLines = append(m.StatusLines, target.Name+"："+target.StatusLine)
+		bullet := "○ "
 		if target.Active {
+			bullet = "● "
 			active++
 		}
+		m.StatusLines = append(m.StatusLines, bullet+target.Name+"："+target.StatusLine)
 		if !snap.AttachOnly && target.CanTakeoverNow {
 			m.TakeoverTargets = append(m.TakeoverTargets, target.Name)
 		}
 	}
 	m.AppearsDisabled = active == 0
-	m.BarTooltip = "Antigravity-Hans · "
+	m.BarTooltip = "Antigravity 汉化助手 · "
 	switch {
 	case active > 0:
-		m.BarTooltip += fmt.Sprintf("已汉化 %d/%d 个目标", active, len(snap.Targets))
+		if len(snap.Targets) == 1 {
+			m.BarTooltip += "已汉化"
+		} else {
+			m.BarTooltip += fmt.Sprintf("已汉化 %d/%d", active, len(snap.Targets))
+		}
 		if m.ShowAutoToggle && !m.AutoChecked {
-			m.BarTooltip += " · 自动接管已暂停"
+			m.BarTooltip += "（已暂停自动汉化）"
 		}
 	case m.ShowAutoToggle && !m.AutoChecked:
-		m.BarTooltip += "自动接管已暂停"
+		m.BarTooltip += "已暂停自动汉化"
 	case snap.AttachOnly:
 		m.BarTooltip += "仅连接模式"
 	case len(snap.Targets) == 1:
 		m.BarTooltip += snap.Targets[0].StatusLine
 	default:
-		m.BarTooltip += "等待应用启动或接管"
+		m.BarTooltip += "等待启动"
 	}
 	return m
 }
@@ -100,7 +103,7 @@ func (m MenuModel) populate(actions menuActions) {
 		actions.toggle(m.AutoChecked)
 	}
 	for i, name := range m.TakeoverTargets {
-		actions.takeover(i, "立即重启并汉化 "+name)
+		actions.takeover(i, "重启并汉化 "+name)
 	}
 	if m.ShowAutoToggle || len(m.TakeoverTargets) > 0 || m.ShowOpenLog {
 		if m.ShowOpenLog {

@@ -203,7 +203,7 @@ func refreshMenu(delegate objc.ID, _ objc.SEL) {
 		button.Send(selector("setImage:"), t.icon)
 		button.Send(selector("setImagePosition:"), int(1)) // NSImageOnly
 		button.Send(selector("setTitle:"), nsString(""))
-		button.Send(selector("setAccessibilityTitle:"), nsString("Antigravity-Hans"))
+		button.Send(selector("setAccessibilityTitle:"), nsString("Antigravity 汉化助手"))
 	} else {
 		button.Send(selector("setTitle:"), nsString(t.model.BarTitle))
 	}
@@ -237,13 +237,13 @@ func fillMacMenu(menu, delegate objc.ID, m MenuModel) {
 			if checked {
 				state = 1
 			}
-			appendItem("自动接管新启动应用", "onToggleAuto:", true).Send(selector("setState:"), state)
+			appendItem("自动汉化", "onToggleAuto:", true).Send(selector("setState:"), state)
 		},
 		takeover: func(i int, title string) {
 			appendItem(title, "onTakeover:", true).Send(selector("setTag:"), i)
 		},
-		openLog: func() { appendItem("打开运行日志", "onOpenLog:", true) },
-		quit:    func() { appendItem("退出 Antigravity-Hans", "onQuit:", true) },
+		openLog: func() { appendItem("查看日志", "onOpenLog:", true) },
+		quit:    func() { appendItem("退出汉化助手", "onQuit:", true) },
 	})
 }
 

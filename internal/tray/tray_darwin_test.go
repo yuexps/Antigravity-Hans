@@ -45,8 +45,8 @@ func TestDarwinDelegateAndMenu(t *testing.T) {
 	}
 	var calls []string
 	snap := Snapshot{Version: "v-test", AutoTakeover: true, Targets: []TargetState{
-		{Name: "Antigravity", StatusLine: "已运行未汉化", CanTakeoverNow: true},
-		{Name: "Antigravity IDE", StatusLine: "已从页面退出汉化", CanTakeoverNow: true},
+		{Name: "Antigravity", StatusLine: "已运行（未自动重启）", CanTakeoverNow: true},
+		{Name: "Antigravity IDE", StatusLine: "已临时退出汉化", CanTakeoverNow: true},
 	}}
 	state := &darwinTray{
 		handlers: Handlers{
@@ -74,16 +74,16 @@ func TestDarwinDelegateAndMenu(t *testing.T) {
 		title, action string
 		enabled       bool
 	}{
-		{title: "Antigravity-Hans v-test"},
-		{title: "Antigravity：已运行未汉化"},
-		{title: "Antigravity IDE：已从页面退出汉化"},
+		{title: "Antigravity 汉化助手"},
+		{title: "○ Antigravity：已运行（未自动重启）"},
+		{title: "○ Antigravity IDE：已临时退出汉化"},
 		{},
-		{"自动接管新启动应用", "onToggleAuto:", true},
-		{"立即重启并汉化 Antigravity", "onTakeover:", true},
-		{"立即重启并汉化 Antigravity IDE", "onTakeover:", true},
-		{"打开运行日志", "onOpenLog:", true},
+		{"自动汉化", "onToggleAuto:", true},
+		{"重启并汉化 Antigravity", "onTakeover:", true},
+		{"重启并汉化 Antigravity IDE", "onTakeover:", true},
+		{"查看日志", "onOpenLog:", true},
 		{},
-		{"退出 Antigravity-Hans", "onQuit:", true},
+		{"退出汉化助手", "onQuit:", true},
 	}
 	if count := objc.Send[int](state.menu, selector("numberOfItems")); count != len(want) {
 		t.Fatalf("菜单项数量得到 %d，期望 %d", count, len(want))
