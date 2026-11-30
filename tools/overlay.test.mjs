@@ -214,6 +214,7 @@ test('2.6.0 IDE settings options and placeholders preserve commands and identifi
   }
   for (const name of ['Fig', 'Piper (g4)', 'Cog (GoB)', 'Google Chrome', 'chromium/src', 'refs/heads/main']) {
     assert.equal(translate(name), name);
+
   }
 });
 
@@ -2795,6 +2796,7 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
       },
       appendChild(item) { this.append(item); return item; },
       insertBefore(item, ref) {
+        if (ref && ref.parentElement !== this) throw new Error('NotFoundError');
         const setConn = (n, v) => { n.isConnected = v; for (const c of n.children || []) setConn(c, v); };
         item.parentElement = this;
         setConn(item, this.isConnected);
@@ -3023,6 +3025,7 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
   assert.equal(store.get('antigravityHansEntryPos'), 'floating');
   assert.equal(state.activeEntryMode, 'floating');
   assert.ok(state.toggleButton && !state.titlebarButton);
+  assert.equal(state.toggleButton.textContent, 'EN', 'floating badge identifies the active language');
   assert.equal(state.toggleButton.style.left, '120px');
   assert.equal(state.toggleButton.style.top, '200px');
 
@@ -3041,6 +3044,14 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
   // 3. 键盘激活标题栏菜单，Escape 关闭并焦点回归
   state.titlebarButton.dispatch('keydown', { key: 'Enter' });
   assert.equal(state.titlebarButton.getAttribute('aria-expanded'), 'true');
+  const keyboardMenu = body.children.find((el) => el.getAttribute('role') === 'menu');
+  const languageGroup = keyboardMenu.children.find((el) => el.getAttribute('aria-label') === '界面语言');
+  const [chinese, english] = languageGroup.children.filter((el) => el.getAttribute('role') === 'menuitemradio');
+  assert.equal(chinese.getAttribute('aria-checked'), 'false');
+  assert.equal(chinese.firstElementChild.textContent, '');
+  assert.equal(english.getAttribute('aria-checked'), 'true');
+  assert.equal(english.firstElementChild.textContent, '✓');
+  assert.equal(doc.activeElement, english, 'opening by keyboard focuses the active language');
   doc.dispatch('keydown', { key: 'Escape' });
   assert.equal(state.titlebarButton.getAttribute('aria-expanded'), 'false');
   assert.equal(doc.activeElement, state.titlebarButton, 'Escape 关闭后焦点应回归标题栏按钮');
@@ -3062,7 +3073,8 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
 
   // 5. 标题栏工具栏消失时回退，切回悬浮圆钮可立即持久化
   titlebarVisible = false;
-  win.dispatch('resize');
+  titlebar.setAttribute('class', 'hidden');
+  dispatchDomChanges();
   assert.equal(ctx.testHooks.getEntryState().activeEntryMode, 'floating');
   ctx.testHooks.setEntryPos('floating');
   assert.equal(store.get('antigravityHansEntryPos'), 'floating');
@@ -3110,21 +3122,23 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
 
   ctx.testHooks.openOptionsMenu(trigger);
   const rowMenu = body.children.find((c) => c.getAttribute?.('role') === 'menu');
-  const rowEl = rowMenu.children.find((c) => c.getAttribute?.('role') === 'menuitemradio');
+  const menuLanguageGroup = rowMenu.children.find((c) => c.getAttribute?.('aria-label') === '界面语言');
+  assert.ok(menuLanguageGroup, '菜单应按组划分');
+  const rowEl = menuLanguageGroup.children.find((c) => c.getAttribute?.('role') === 'menuitemradio');
   rowMenu.dispatch('pointerdown', { target: rowEl });
   assert.equal(menuCount(), 1, '点击条目不应关闭菜单');
   win.dispatch('blur');
   assert.equal(menuCount(), 0, '窗口失焦应关闭菜单');
 
-  // 7.1 键盘与指针高亮互斥，选中项带强调标记
+  // 7.1 分组语义与选中标记，关闭后不留残余
   ctx.testHooks.openOptionsMenu(trigger);
   const menuK = body.children.find((c) => c.getAttribute?.('role') === 'menu');
-  assert.ok(menuK.children.some((c) => c.getAttribute?.('data-agy-hans-checked') != null), '选中项应带强调标记');
-  assert.equal(menuK.hasAttribute('data-agy-hans-kbd'), false, '指针打开菜单不进入键盘高亮');
-  menuK.dispatch('keydown', { key: 'ArrowDown' });
-  assert.equal(menuK.hasAttribute('data-agy-hans-kbd'), true, '键盘导航进入键盘高亮');
-  menuK.dispatch('pointermove', {});
-  assert.equal(menuK.hasAttribute('data-agy-hans-kbd'), false, '指针移动退出键盘高亮');
+  const groupLabels = menuK.children.filter((c) => c.getAttribute?.('aria-label')).map((g) => g.getAttribute('aria-label'));
+  assert.deepEqual(groupLabels, ['界面语言', '入口位置']);
+  const checkedRows = menuK.children
+    .flatMap((c) => c.children ?? [])
+    .filter((c) => c.getAttribute?.('aria-checked') === 'true');
+  assert.ok(checkedRows.length >= 1, '选中项应带 aria-checked');
   menuK.dispatch('pointerdown', { target: menuK });
   assert.equal(menuCount(), 0);
 
@@ -3143,4 +3157,32 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
   assert.equal(ctx.testHooks.getEntryState().activeEntryMode, 'floating');
   assert.equal(bridgeCalls.length, 2, 'applying a persisted choice must not write it back');
   ctx.testHooks.exitAndRestore();
+});
+
+test('2.36.0 official marketplace and installed skill descriptions are localized', () => {
+  const entries = JSON.parse(fs.readFileSync(new URL('../resources/src/dict/marketplace.json', import.meta.url), 'utf8'));
+  for (const [name, lead, translation] of [
+    ['gcalendar', 'Read, create, and manage Google Calendar events.', '读取、创建和管理 Google 日历活动。'],
+    ['gdocs', 'Read, create, edit, and manage Google Docs.', '读取、创建、编辑和管理 Google 文档。'],
+    ['gdrive', 'Browse, search, and manage Google Drive files and folders.', '浏览、搜索和管理 Google 云端硬盘中的文件和文件夹。'],
+    ['gsheets', 'Read, write, format, and manage Google Sheets.', '读取、写入、格式化和管理 Google 表格。'],
+    ['gslides', 'Read, create, and edit Google Slides presentations.', '读取、创建和编辑 Google 幻灯片。'],
+    ['conversations', 'Manage local Antigravity conversations programmatically', '通过 HTTP+JSON 管理 Antigravity 的本地对话。'],
+    ['mcp-app-development', 'Build, package, and debug MCP Apps for Antigravity', '为 Antigravity 构建、打包和调试 MCP 应用。'],
+  ]) {
+    const description = Object.keys(entries).find((text) => text.startsWith(lead));
+    assert.ok(description, name);
+    assert.ok(translate(description).startsWith(translation), name);
+    const parent = {
+      nodeType: 1,
+      closest(selector) {
+        return selector.includes('[data-testid="workspace-customizations-view"] .group') ? this : null;
+      },
+    };
+    const idNode = { nodeType: 3, parentElement: parent, nodeValue: name };
+    context.translateNodeForTest(idNode);
+    assert.equal(idNode.nodeValue, name);
+  }
+  assert.equal(translate('Antigravity for science highlights, and an overview of the main science plugins.'), '介绍 Antigravity 的科研功能和主要科研插件。');
+  assert.equal(translate('Connect Antigravity to your ClickUp workspace — manage tasks, track time, and collaborate with your team without switching context.'), '将 Antigravity 连接到你的 ClickUp 工作区，无需切换界面即可管理任务、记录工时并协作。');
 });

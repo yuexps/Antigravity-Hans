@@ -172,7 +172,14 @@ func cocoaClass(name string) objc.ID { return objc.ID(objc.GetClass(name)) }
 
 func drainPool() func() {
 	pool := cocoaClass("NSAutoreleasePool").Send(selector("new"))
-	return func() { pool.Send(selector("drain")) }
+	drained := false
+	return func() {
+		if drained || pool == 0 {
+			return
+		}
+		drained = true
+		pool.Send(selector("drain"))
+	}
 }
 
 func nsString(s string) objc.ID {

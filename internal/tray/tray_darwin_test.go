@@ -3,6 +3,7 @@
 package tray
 
 import (
+	"os"
 	"runtime"
 	"slices"
 	"testing"
@@ -10,6 +11,12 @@ import (
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 )
+
+// AppKit 自动释放池归属创建它的线程：测试协程发生线程迁移会让 drain 落到别的线程上。
+func TestMain(m *testing.M) {
+	runtime.LockOSThread()
+	os.Exit(m.Run())
+}
 
 func loadCocoaForTest(t *testing.T) {
 	t.Helper()

@@ -637,6 +637,7 @@ function automationManagedParts(element) {
 const protectedCustomizationNameSelector = [
   '[data-testid="workspace-customizations-view"] span[data-tooltip-id].text-sm.font-medium.truncate',
   '[data-testid="workspace-customizations-view"] .group.flex.items-start.justify-between span.font-medium.truncate',
+  '[data-testid="customization-card"] .font-medium.text-foreground.truncate',
 ].join(', ');
 
 function restoreProtectedCustomizationNames() {

@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.36.0-20261128-r3';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.36.0-20261130-r2';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -13,6 +13,7 @@
   let removeToggleUI = null;
   let removePreferenceSync = null;
   let closeHansModal = null;
+  let hansThemeStyle = null;
   let ideNlsChanges = [];
   window.__antigravityZhPatchCleanup = () => {
     cancelled = true;
@@ -23,6 +24,7 @@
     removePreferenceSync?.();
     closeHansModal?.();
     removeToggleUI?.();
+    hansThemeStyle?.remove();
     if (window.__antigravityZhSetLang === setLang) delete window.__antigravityZhSetLang;
     if (window.__antigravityZhExitAndRestore === exitAndRestore) delete window.__antigravityZhExitAndRestore;
     if (window.__antigravityHansBridgeResolve === resolveBridgeCall) delete window.__antigravityHansBridgeResolve;
@@ -1288,13 +1290,20 @@
 
   const phrases = new Map([
     ["How to manage and create plugins — namespaced bundles of skills, agents, rules, MCP servers and hooks that install, enable and disable as a single unit. Use this skill when the user wants to enable, disable, install or uninstall a plugin, when they want to create a new plugin, or when a new customization should be packaged into a plugin rather than left loose. Also triggered by the /plugin slash command. Don't use for the underlying customization system itself — discovery roots, loading priority, or authoring a standalone skill, agent, rule, hook or MCP server outside a plugin; see the customizations guide skill for those.", "介绍如何管理和创建插件。插件通过命名空间将技能、智能体、规则、MCP 服务器和钩子打包为一个整体，以便安装、启用和停用。当用户需要启用、停用、安装、卸载或创建插件，或者希望把新自定义项打包为插件时使用此技能。/plugin 斜杠命令也会触发此技能。不要将其用于底层自定义系统本身，例如发现根目录、加载优先级，或在插件外独立编写技能、智能体、规则、钩子或 MCP 服务器；这些情况请参阅自定义指南技能。"],
+    ["Read, create, edit, and manage Google Docs. Use when the user shares a docs.google.com URL, asks to summarize or extract content from a doc, wants a doc drafted, edited, formatted, or commented on, wants tables, images, or smart chips inserted, wants markdown imported or synchronized with a doc, or wants a doc exported. Requires a known document ID — to find documents, use the gdrive skill from the Google Drive plugin; if it isn't installed, ask the user for the doc link. Don't use for Google Sheets, Slides, or Drive file management.", "读取、创建、编辑和管理 Google 文档。适用于打开 docs.google.com 链接、总结或提取内容、起草和编辑文档、设置格式、添加评论、插入表格、图片或智能条状标签、导入或同步 Markdown，以及导出文档。需要已知文档 ID。可通过 Google 云端硬盘插件的 gdrive 技能查找文档，未安装时可请用户提供文档链接。不适用于 Google 表格、幻灯片或云端硬盘文件管理。"],
+    ["Read, create, and manage Google Calendar events. Use when the user shares a calendar.google.com URL, asks what is on their schedule, wants an event found, created, updated, deleted, or moved, wants to RSVP, wants free/busy or scheduling conflicts checked before proposing a time, wants focus time or an out-of-office block created, wants an event quick-added from a phrase or imported from an ICS file, or wants to know where someone is working from and which timezone they are in. Don't use for Gmail, Chat, or Tasks.", "读取、创建和管理 Google 日历活动。适用于打开 calendar.google.com 链接、查看日程、查找或调整活动、回复邀请、检查空闲时间或日程冲突、安排专注或外出时段、用简短描述快速添加活动、导入 ICS 文件，以及查询工作地点和时区。不适用于 Gmail、Chat 或 Google Tasks。"],
+    ["Manage local Antigravity conversations programmatically over HTTP+JSON: create a new conversation (with an optional initial prompt), list conversations, read conversation metadata and run state, rename, archive, pin, star, tag, or group conversations, and delete conversations. Use when the user asks to list, rename, pin, star, archive, delete, or start conversations, including the current one, or when a script, plugin, or automation needs to manage conversations outside of subagent tool calls.", "通过 HTTP+JSON 管理 Antigravity 的本地对话。支持创建对话并可选填入初始提示，列出对话、读取元数据与运行状态，以及重命名、归档、置顶、加星标、加标签、分组或删除。也适用于脚本、插件或自动化任务管理对话。"],
     ["How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that orchestrates many agents with `agent`, `parallel`, `pipeline`, and `phase`. Use when a task splits into many independent or staged pieces of agent work (fan out over files, modules, bugs, or review angles, then aggregate), or when the user asks for a workflow. Don't use for a single delegated task (use a subagent) or for legacy workflow files (see migrate-workflows).", "介绍如何使用 `run_workflow` 工具编写和运行动态工作流脚本：通过 Python 脚本中的 `agent`、`parallel`、`pipeline` 和 `phase` 协调多个智能体。当任务可分成多个独立或分阶段的智能体工作（例如按文件、模块、缺陷或审查角度分发后再汇总），或者用户要求使用工作流时使用此技能。不要将其用于单个委派任务（请使用子智能体）或旧版工作流文件（请参阅 migrate-workflows）。"],
+    ["Read, write, format, and manage Google Sheets. Use when the user shares a sheets.google.com or docs.google.com/spreadsheets URL, asks to read or summarize spreadsheet data, wants cells written, formatted, sorted, merged, or validated, wants rows/columns inserted or deleted, wants charts, pivot tables, or tables added, wants CSV imported, or wants a spreadsheet created, copied, shared, or exported. Don't use for Google Docs, Slides, or Drive file management.", "读取、写入、格式化和管理 Google 表格。适用于打开 sheets.google.com 或 docs.google.com/spreadsheets 链接、读取或汇总数据、写入单元格、设置格式、排序、合并或验证数据、插入或删除行列、添加图表、数据透视表或表格、导入 CSV，以及创建、复制、共享或导出电子表格。不适用于 Google 文档、幻灯片或云端硬盘文件管理。"],
+    ["Browse, search, and manage Google Drive files and folders. Use when the user shares a drive.google.com URL, asks what is in a folder, wants a file found, downloaded, uploaded, updated in place, moved, copied, or renamed, wants a Google file exported to PDF, Markdown, or CSV, wants comments read or added, wants sharing and permissions checked or changed, or wants Drive activity watched. Don't use for editing the contents of a Doc, Sheet, or Slides deck.", "浏览、搜索和管理 Google 云端硬盘中的文件和文件夹。支持打开 drive.google.com 链接、查看文件夹内容、查找、下载、上传、原位更新、移动、复制或重命名文件，将 Google 文件导出为 PDF、Markdown 或 CSV，读取或添加评论，检查或调整共享权限，以及关注云端硬盘动态。不适用于编辑文档、表格或演示文稿的正文。"],
     ["Teamwork Graph CLI is Atlassian's agent-first interface to your entire work context: Jira issues, Confluence pages, Bitbucket PRs, along with your connected third-party data sources. Purpose-built for coding agents like Antigravity (terminal or desktop), and powered by Atlassian's context graph. Try: \"draft a Jira issue from this PR and link it to the epic.\" Run /twg-setup after install to connect Atlassian Teamwork Graph CLI to Antigravity.", "Teamwork Graph CLI 是 Atlassian 面向智能体的工作上下文接口，可访问 Jira 问题、Confluence 页面、Bitbucket 拉取请求和已连接的第三方数据源。它基于 Atlassian 上下文图谱，专为 Antigravity 等终端或桌面编程智能体构建。试着说：“根据此拉取请求起草 Jira 问题并将其关联到史诗任务。”安装后运行 /twg-setup，将 Atlassian Teamwork Graph CLI 连接到 Antigravity。"],
     ["Provides a comprehensive guide, quick reference, and sitemap for Google Antigravity (AGY), including the Antigravity CLI (agy), Antigravity 2.0, Antigravity IDE, Python SDK, slash commands, keybindings, and customizations (skills, rules, MCP, sidecars). Activate this skill when the user asks questions about how to use, configure, or customize Antigravity, AGY, the agy CLI, the Antigravity IDE, or Antigravity 2.0.", "提供 Google Antigravity (AGY) 的全面指南、快速参考与站点地图，包括 Antigravity CLI (agy)、Antigravity 2.0、Antigravity IDE、Python SDK、斜杠命令、快捷键及自定义项（技能、规则、MCP、Sidecar）。当用户询问如何使用、配置或自定义 Antigravity、AGY、agy CLI、Antigravity IDE 或 Antigravity 2.0 时激活此技能。"],
     ["Migrates the user's MCP servers, skills, slash commands, subagents, and instruction files from other coding agents (Claude Code, Codex, Cursor, Gemini CLI) into one new Antigravity plugin. Use when the user wants to bring over, import, or migrate their setup or config from another agent or tool. Don't use for installing Marketplace plugins or authoring a new plugin from scratch (use the plugin skill).", "将用户在其他编码智能体（Claude Code、Codex、Cursor、Gemini CLI）中的 MCP 服务器、技能、斜杠命令、子智能体和指令文件迁移到一个新的 Antigravity 插件。当用户希望从其他智能体或工具导入或迁移其设置、配置时使用。不要用于安装插件市场中的插件或从头创建新插件（请使用 plugin 技能）。"],
     ["Within each group, models share a weekly limit and a 5-hour limit. Quota is consumed proportionally to the cost of the tokens. Thus, limits will last longer with shorter tasks or using more cost-effective models. The 5-hour limit smooths out aggregate demand to fairly distribute global capacity across all users, while your weekly limit is tied directly to your individual tier.", "在每个分组中，模型共享每周限额和 5 小时限额。额度的消耗与 Token 的成本成比例。因此，使用较短的任务或更具性价比的模型可以让限额维持更久。5 小时限额平滑了总体需求，以便在所有用户之间公平地分配全局容量，而您的每周限额则直接与您的个人套餐等级挂钩。"],
     ["Allow the agent to automatically view and edit files outside the current workspace. Use with caution: this gives the agent access to additional potentially-relevant information, but also allows the agent to access credential files, secrets, and other files outside of the workspace that could be targeted in prompt injection attacks or other exploits by malicious actors.", "允许智能体自动查看和编辑当前工作区之外的文件。请谨慎使用：此操作虽可让智能体获取更多潜在相关上下文，但也会使其能够访问工作区外的凭据、机密文件等，可能在提示词注入攻击或其他恶意漏洞利用中带来风险。"],
+    ["Build, package, and debug MCP Apps for Antigravity: MCP server tools whose results render as interactive UI in the conversation, in the side pane, or full-page from the sidebar. Use when adding a UI to an MCP tool, building or theming the app itself, packaging it as a plugin, or debugging an app that doesn't render or behave as expected.", "为 Antigravity 构建、打包和调试 MCP 应用。MCP 服务器工具的结果可以在对话、侧栏或从侧栏打开的全页界面中以交互方式展示。适用于为 MCP 工具添加界面、构建应用或设置主题、打包插件，以及排查渲染或行为异常。"],
     ["When enabled, Agent can use browser tools to open URLs, read web pages, and interact with browser content. This allows the Agent access to important (and often critical) knowledge and methods of validation, but any browser integration does increase exposure to external malicious parties for security exploits.", "启用后，智能体可以使用浏览器工具打开 URL、读取网页并与浏览器内容交互。这能让智能体获取重要知识和验证方式，但任何浏览器集成都可能增加遭受外部恶意利用的风险。"],
+    ["Read, create, and edit Google Slides presentations. Use when creating presentations, when the user shares a slides.google.com URL, asks to summarize or extract content from a deck, wants slides drafted or updated, or wants a presentation exported. Don't use for Google Docs, Sheets, or Drive file management.", "读取、创建和编辑 Google 幻灯片。适用于制作演示文稿、打开 slides.google.com 链接、总结或提取演示内容、起草或更新幻灯片，以及导出演示文稿。不适用于 Google 文档、表格或云端硬盘文件管理。"],
     ["Give each Best of N fork its own clone of your Git repository instead of a copy-on-write overlay. Each fork is then a real repository, so commits it makes are kept when you choose it as the winner. Forks take longer to create, and the wait grows with the size of your repository. See go/jetski-best-of-n.", "为每个 Best of N 分支提供独立的 Git 仓库克隆，而非写时复制叠加层。每个分支都是真实仓库，因此在您将其选为优胜方案后会保留其提交记录。创建分支耗时更长，且等待时间随仓库体积增加。"],
     ["Let the agent use browser tools to open URLs, read web pages, and interact with browser content. This allows the agent access to important (and often critical) knowledge and methods of validation, but any browser integration does increase exposure to external malicious parties for security exploits.", "允许智能体使用浏览器工具打开网址、读取网页并与网页内容交互。这能让智能体获取重要（甚至关键）的信息与验证手段，但任何浏览器集成都会增加遭受外部恶意攻击与漏洞利用的风险。"],
     ["Let the agent use browser tools to open URLs, read web pages, and interact with browser content. This gives the agent access to important (and often critical) knowledge and methods of validation, but any browser integration does increase exposure to external malicious parties for security exploits.", "允许智能体使用浏览器工具打开 URL、读取网页并与浏览器内容交互。这能让智能体获取重要知识和验证方式，但任何浏览器集成都可能增加遭受外部恶意利用的风险。"],
@@ -1308,6 +1317,8 @@
     ["How to render rich interactive HTML widgets inline in the chat or as standalone artifacts. Use this skill when you want to show the user diagrams, data visualizations, interactive controls, educational walkthroughs, or any rich visual content beyond plain text and markdown.", "介绍如何在对话中内嵌或以独立产物形式呈现丰富的交互式 HTML 组件。需要向用户展示图表、数据可视化、交互控件、教学演示，或纯文本和 Markdown 之外的其他丰富视觉内容时使用此技能。"],
     ["Give each Best of N fork a full clone of your workspace, including its local commit history. Choosing a winner then gives your workspace that fork's state, so the commits it made are kept. Forks take longer to create than the default CitC clone. See go/jetski-best-of-n.", "为每个 Best of N 分支提供包含本地提交历史的完整工作区克隆。选出优胜方案后，工作区将采用该分支的状态并保留其提交记录。创建耗时比默认 CitC 克隆更长。"],
     ["Slightly modify your UI to ensure more consistent demos. This is only recommended for demo purposes. In most cases, you can run \"Antigravity: Start Demo Mode\" and \"Antigravity: Stop Demo Mode\" to control this switch and update your ~/.gemini/antigravity data directory.", "微调界面以确保演示效果更加一致。仅建议用于演示目的。大多数情况下，您可以运行“Antigravity: Start Demo Mode”和“Antigravity: Stop Demo Mode”来控制此开关并更新 ~/.gemini/antigravity 数据目录。"],
+    ["Build applications and shell workflows with the Gemini Interactions API, Decisions API, Live API, Genie 4 interactive worlds, and Gemini API CLI, including text, image, video, speech, and music generation, managed agents, and real-time multimodal streaming.", "使用 Gemini Interactions API、Decisions API、Live API、Genie 4 交互世界和 Gemini API CLI 构建应用和命令行工作流。支持生成文本、图片、视频、语音和音乐，以及托管智能体和实时多模态流式传输。"],
+    ["Robotics skills for any robot: 3D perception, collision-free motion planning, visual servoing, robot bring-up, sim2real, agent iteration, MuJoCo simulation, SimReady 3D asset authoring and physics auditing, and a live MuJoCo Studio 3D web sidecar.", "面向机器人的技能，涵盖三维感知、避障运动规划、视觉伺服、机器人启动调试、仿真到现实迁移、智能体迭代、MuJoCo 仿真、SimReady 三维资产制作和物理检查，并提供实时 MuJoCo Studio 三维网页侧栏。"],
     ["Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers.", "Google Antigravity 自定义系统的全面指南与参考。用于解释自定义项的工作原理、加载优先级、发现机制，并指导技能、规则、插件、钩子及 MCP 服务器的创建。"],
     ["Give your AI agent 600,000+ real app screens, and the skills to use them. Includes the Mobbin MCP and a skill that redesigns your screen from patterns real apps ship, in your own design system, with the references behind every change.", "为人工智能智能体提供超过 60 万个真实应用界面及使用这些界面的技能。包含 Mobbin MCP 和一项技能，可根据真实应用采用的模式，使用您自己的设计系统重新设计界面，并提供每项更改的参考依据。"],
     ["Show a floating notification card when background conversations need your input. Answer questions, approve commands, and grant permissions without leaving your current conversation. Share feedback at go/inline-actions-feedback.", "当后台对话需要您输入时显示浮动通知卡片。无需离开当前对话即可回答问题、批准命令和授予权限。可在 go/inline-actions-feedback 分享反馈。"],
@@ -1316,6 +1327,7 @@
     ["Accept payments and grow your business. Stripe's official MCP server enables AI agents to manage customers, products, prices, payment links, invoices, subscriptions, and refunds, as well as search Stripe documentation.", "接受付款并拓展业务。Stripe 官方 MCP 服务器支持人工智能智能体管理客户、产品、价格、付款链接、发票、订阅和退款，并搜索 Stripe 文档。"],
     ["Controls whether terminal commands require your approval before running.  Note: A change to this setting will only apply to new messages sent to the agent. In-progress responses will use the previous setting value.", "控制终端命令在执行前是否需要你的审批。注意：此设置的更改仅适用于向智能体发送的新消息，进行中的响应将继续使用先前的设置。"],
     ["Useful for tasks that require file access across your full machine. The agent has full read and write access to all local files, but all proposed terminal commands require manual review and approval before running.", "适用于需要在整机范围内访问文件的任务。智能体对所有本地文件具有完全读写权限，但在执行任何终端命令前均需手动审查与批准。"],
+    ["Collection of tools for tandem mass spectrometry (MS/MS) analysis, including spectrum preprocessing, GNPS and MoNA spectral library search, SIRIUS formula prediction, and MetFrag and MAGMa fragment annotation.", "用于串联质谱（MS/MS）分析的工具集，包括谱图预处理、GNPS 和 MoNA 谱库检索、SIRIUS 分子式预测，以及 MetFrag 和 MAGMa 碎片注释。"],
     ["The breakdown below shows token usage from customizations like rules, skills, and MCP. If a budget is exceeded, large rules are demoted to path pointers and large customizations are excluded automatically.", "下方明细显示规则、技能和 MCP 等自定义项的 Token 使用量。超出预算时，大型规则会降级为路径指针，大型自定义项会被自动排除。"],
     ["You are logged in using Application Default Credentials (ADC). To log out, undo any changes to ~/.gemini/config/config.json (or unset AGY_ADC_AUTH if launched from terminal) and restart the application.", "你使用应用默认凭据（ADC）登录。如需退出，请撤销对 ~/.gemini/config/config.json 的修改（如果从终端启动，也可取消设置 AGY_ADC_AUTH），然后重启应用。"],
     ["Automatically migrate legacy workflows to modern skills across global and workspace configurations. Scans for existing workflows, creates target SKILL.md files, and safely archives old workflow files.", "自动将全局及工作区配置中的旧工作流迁移为新版技能。会扫描已有工作流、创建目标 SKILL.md 文件，并安全归档旧工作流文件。"],
@@ -1360,14 +1372,21 @@
     ["Free users and Google AI Plus users receive the minimum base limits on Antigravity. You can upgrade to Google AI Pro or above to receive higher rate limits.", "免费用户和 Google AI Plus 用户可获得 Antigravity 的最低基础额度。升级到 Google AI Pro 或更高版本可获得更高的速率限制。"],
     ["Investigate production issues with real Dynatrace data: problems and root causes, logs, metrics, traces, and vulnerabilities, via skills and the MCP server.", "通过技能和 MCP 服务器，使用真实 Dynatrace 数据调查生产问题，包括问题及根因、日志、指标、链路追踪和漏洞。"],
     ["Build, publish, and manage WordPress.com and Jetpack-connected sites. Draft posts, edit blocks, check traffic stats, moderate comments, and manage plugins.", "构建、发布和管理 WordPress.com 及连接 Jetpack 的网站，起草文章、编辑区块、查看流量统计、审核评论并管理插件。"],
+    ["Add authentication and user management with Clerk. Skills for setup, frameworks, organizations, billing, webhooks, and testing, plus the Clerk MCP server.", "用 Clerk 添加身份验证和用户管理。提供配置、框架集成、组织、计费、Webhook 和测试技能，以及 Clerk MCP 服务器。"],
     ["Build and deploy on Netlify: functions, edge functions, blobs, database, identity, forms, image CDN, caching, and AI Gateway, plus the Netlify MCP server.", "在 Netlify 上构建和部署，使用函数、边缘函数、对象存储、数据库、身份、表单、图像 CDN、缓存、AI 网关及 Netlify MCP 服务器。"],
+    ["Research U.S. case law, statutes, regulations, and court rules. Find authorities, check quotations against opinions, and see how later courts cite a case.", "检索美国判例、法律、法规和法院规则。查找法律依据、核对判决原文中的引述，并查看后续法院的引用方式。"],
     ["Up-to-date documentation lookup. Pull version-specific documentation and code examples directly from source repositories into your coding agent's context.", "查询最新文档。直接从源码仓库拉取对应版本的文档与代码示例到编程智能体的上下文中。"],
     ["Uploaded project files and in-chat attachments are stored on Google servers and mounted into your cloud sandbox so your agent can read and work with them.", "上传的项目文件和聊天附件存储在 Google 服务器上，并挂载到你的云端沙盒中，以便智能体读取与处理。"],
+    ["Investigate incidents, check who's on call, and query logs, metrics, traces, errors and RUM in Better Stack. Build dashboards and manage uptime monitors.", "在 Better Stack 中排查事件、查看值班人员，查询日志、指标、追踪记录、错误和真实用户监控数据。支持创建仪表板和管理可用性监控。"],
     ["Please describe the issue in detail. The more actionable your feedback, the quicker our team can address your request. Some helpful information includes:", "请详细描述问题。您的反馈越具体，我们的团队就能越快处理您的请求。一些有用的信息包括："],
     ["Automatically prompt you to restart the app when a new update is available. When disabled, you can check for updates manually from the application menu.", "有新版本可用时自动提示重启应用。禁用后，你可以通过应用程序菜单手动检查更新。"],
+    ["Turn an idea into a website, dashboard, report, or small web tool you can share. Build it in chat or bring your own work, and publish it with Spacefast.", "将想法做成可分享的网站、仪表板、报告或小型网页工具。可在对话中创建或导入已有作品，再用 Spacefast 发布。"],
     ["When enabled, the agent will be able to access its knowledge base to inform its responses and automatically generate knowledge items in the background.", "启用后，智能体将能够访问其知识库以辅助生成回复，并在后台自动生成知识项。"],
     ["SEO workflows on live Semrush data: keyword research, site audits, backlinks, competitor, traffic and market analytics, PPC, and AI brand visibility.", "基于实时 Semrush 数据执行搜索引擎优化工作流，包括关键词研究、网站审计、反向链接、竞争对手、流量和市场分析、按点击付费广告及人工智能品牌可见度。"],
     ["Use the official CrowdStrike-hosted MCP server to work across Falcon: detections, cases, threat intel, SIEM, hosts, vulnerabilities, cloud, and more.", "使用 CrowdStrike 官方托管的 MCP 服务器处理 Falcon 中的检测、案件、威胁情报、安全信息与事件管理、主机、漏洞和云资源等。"],
+    ["Build, test, and debug Docusign integrations with developer skills for authentication, template-based signing, envelope status, and troubleshooting.", "构建、测试和调试 Docusign 集成。提供身份验证、基于模板的签署、信封状态查询和故障排查技能。"],
+    ["Read-only marketing analytics: report spend, conversions, CPA and ROAS across ad platforms, GA4 and Search Console. It never changes your accounts.", "只读营销分析。汇总广告平台、GA4 和 Search Console 的支出、转化、单次获客成本和广告支出回报，不会改动账号。"],
+    ["Build, test, and manage n8n workflows and Agents through your instance MCP server. Use official skills for node setup, credentials, and debugging.", "通过你自己的 n8n 实例 MCP 服务器构建、测试和管理工作流与智能体。支持使用官方技能配置节点、凭据和排查问题。"],
     ["Please describe your auth or billing issue. More details will help our support team resolve your issue quicker. Some helpful information includes:", "请描述你的身份验证或计费问题。更多细节有助于支持团队更快解决问题。以下信息可能有帮助："],
     ["Search Intercom conversations, contacts, and companies, spot support trends, and install the Intercom Messenger with secure identity verification.", "搜索 Intercom 对话、联系人和公司，发现支持趋势，并安装具有安全身份验证的 Intercom Messenger。"],
     ["Automatically prompt you to restart the app when a new update is available. When disabled, you can check for updates manually from the app menu.", "当有新版本可用时，自动提示您重启应用。禁用后，您可以从应用菜单中手动检查更新。"],
@@ -1381,6 +1400,7 @@
     ["Guidelines for interacting with GitHub and request permissions from the user when commands fail due to restrictions in the agent environment.", "与 GitHub 交互的指南；当命令因智能体运行环境的限制而失败时，向用户请求权限。"],
     ["Give your agent a real browser: navigate, click, type, screenshot, and extract data from any site, locally or on Browserbase cloud browsers.", "为智能体提供真实浏览器，在本地或 Browserbase 云浏览器中导航、点击、输入、截图并提取网站数据。"],
     ["Note: A change to this setting will only apply to new messages sent to the agent. In-progress responses will use the previous setting value.", "注意：对此设置的更改仅适用于发送给智能体的新消息。正在进行的回复仍使用之前的设置值。"],
+    ["RDKit cheminformatics, reaction and property tools, plus ChEMBL and PubChem, to work with molecules, their properties, and bioactivity data.", "使用 RDKit 化学信息学、反应和性质分析工具，以及 ChEMBL 和 PubChem，研究分子、分子性质和生物活性数据。"],
     ["Remove individual uploaded files or connected resources in Project Settings, or delete a project or conversation to remove its stored files.", "你可以在项目设置中移除单独上传的文件或关联的资源，也可直接删除项目或会话以清理其存储的文件。"],
     ["Rules and customization token budgets exceeded. Large rules are demoted to path pointers and large customizations are excluded from context.", "规则和自定义项的 Token 预算均已超出。较大的规则会降级为路径引用，较大的自定义项将从上下文中排除。"],
     ["Build and deploy web apps and AI agents on Vercel with skills for Next.js, AI SDK, and cloud services, plus the official Vercel MCP server.", "使用 Next.js、AI SDK 和云服务技能以及官方 Vercel MCP 服务器，在 Vercel 上构建和部署网页应用与人工智能智能体。"],
@@ -1389,18 +1409,24 @@
     ["The product development system for teams and agents. Manage issues, projects, and documents across your Linear workspace from Antigravity.", "面向团队和智能体的产品开发系统。在 Antigravity 中管理 Linear 工作区的问题、项目和文档。"],
     ["Files, folders, and repositories you connect are accessible to your agent in this project, including during background or scheduled runs.", "你关联的文件、文件夹与代码仓库在当前项目中均可供智能体访问，包括后台任务或定时运行期间。"],
     ["Artifacts like Google Docs, PDFs, Office documents (Word, Excel, PowerPoint), etc. Everything else the agent creates is under Artifacts.", "产物包括 Google 文档、PDF 和 Office 文档（Word、Excel、PowerPoint）等。智能体创建的其他内容也位于产物中。"],
+    ["Build, deploy and manage apps on Cloudflare Workers, storage and AI, with platform skills and the Cloudflare API through one MCP server.", "通过一个 MCP 服务器使用 Cloudflare 平台技能和 API，在 Workers、存储和人工智能服务上构建、部署和管理应用。"],
     ["Connect your agent to invideo's AI-native video editor. It trims, grades and mixes on a real timeline while you watch every change land.", "将智能体连接到 invideo 的人工智能视频编辑器，在真实时间线上剪辑、调色和混音，并实时查看每项更改。"],
     ["Note: A change to this setting will only apply to new messages sent to Agent. In-progress responses will use the previous setting value.", "注意：对此设置的更改将仅适用于发送给智能体的新消息。正在进行的回复将使用之前的设置值。"],
     ["Search and read your Wispr Flow meeting notes, transcripts, scratchpad notes, and calendar events. Read-only access to your own account.", "搜索和阅读 Wispr Flow 会议笔记、转录、草稿笔记和日历活动；仅对您自己的账户提供只读访问。"],
     ["Changes the base URL for marketplace search results. You must restart Antigravity to use the new marketplace after changing this value.", "更改插件市场搜索结果的基准 URL。更改此值后，您必须重启 Antigravity 才能使用新的插件市场。"],
     ["Build Wix apps and headless sites, and manage Wix stores, bookings, CMS and more, with Wix CLI skills and the official Wix MCP server.", "使用 Wix CLI 技能和官方 Wix MCP 服务器构建 Wix 应用与无头网站，管理商店、预约和内容管理系统等。"],
     ["Configure allowed and denied URLs for the browser subagent. It runs in the built-in browser, so no separate browser install is needed.", "配置浏览器子智能体允许和拒绝访问的网址。它在内置浏览器中运行，因此无需单独安装浏览器。"],
+    ["Query Arize AX projects, traces, datasets, and experiments from Antigravity, with skills for tracing, evals, and prompt optimization.", "在 Antigravity 中查询 Arize AX 的项目、追踪记录、数据集和实验，并使用追踪、评估和提示词优化技能。"],
     ["Create and send proposals, quotes, and contracts for e-signature. Track signing progress and identify documents that need follow-up.", "创建并发送提案、报价和合同以供电子签署，跟踪签署进度并找出需要跟进的文档。"],
+    ["AlphaFold, 3D visualization tools, and protein databases to explore protein structures, sequences, pathways, and drug interactions.", "使用 AlphaFold、三维可视化工具和蛋白质数据库探索蛋白质结构、序列、通路以及药物相互作用。"],
     ["Changes the base URL on each extension page. You must restart Antigravity IDE to use the new marketplace after changing this value.", "更改每个插件页面的基准 URL。更改此值后，您必须重启 Antigravity IDE 才能使用新的插件市场。"],
+    ["Connect Antigravity to your ClickUp workspace — manage tasks, track time, and collaborate with your team without switching context.", "将 Antigravity 连接到你的 ClickUp 工作区，无需切换界面即可管理任务、记录工时并协作。"],
     ["Manage your Bigin CRM from Antigravity: review pipelines, find contacts and deals, log calls, plan follow-ups, and email customers.", "在 Antigravity 中管理 Bigin 客户关系系统：查看销售流程，查找联系人和交易，记录通话，安排跟进并给客户发送邮件。"],
+    ["Manage Any.do personal tasks, workspace boards and sections, subtasks, reminders, and connected calendar events from your agent.", "从智能体管理 Any.do 的个人任务、工作区看板与分区、子任务、提醒及已连接的日历活动。"],
     ["Changes the base URL on each extension page. You must restart Antigravity to use the new marketplace after changing this value.", "更改每个插件页面的基准 URL。更改此值后，您必须重启 Antigravity 才能使用新的插件市场。"],
     ["Enable fine-grained GitHub permissions and define the org, repository, and resource-level access the agent is allowed to use.", "启用细粒度 GitHub 权限，并定义允许智能体使用的组织、仓库和资源级访问权限。"],
     ["A chunk is a section of the page. Long pages are chunked so that only the sections that are relevant to your query are read.", "分块是页面的一个部分。较长页面会被分成多个部分，只读取与你的查询相关的部分。"],
+    ["Salaries, jobs & career advice. Levels.fyi is your career companion to ensure you get paid fairly and find jobs you'll love.", "查看薪酬、职位和职业建议，了解自己的薪资是否合理，并寻找感兴趣的工作。"],
     ["When enabled, Agent is given awareness of lint errors created by its edits and may fix them without explicit user prompting.", "启用后，智能体将获悉其编辑产生的 Lint 错误，并可在用户未明确要求的情况下修复这些错误。"],
     ["Sign in to an app once and your agent can use it on any device. Open an app to see the account it uses or to disconnect it.", "登录一次应用后，智能体即可在任何设备上使用它。打开应用可以查看所用账号或断开连接。"],
     ["Services this plugin connects to on your behalf. Credentials stay on this machine and are only sent to the domains listed.", "此插件代表你连接的服务。凭据保留在本机，只会发送到所列域名。"],
@@ -1410,6 +1436,7 @@
     ["Choose a predefined security preset for the agent. This controls terminal auto-execution policy, and file access policy.", "为智能体选择预设安全策略。它会控制终端自动执行策略和文件访问策略。"],
     ["Default uses server-managed routing and Orchestrator quota. Custom pins specific models for orchestration and execution.", "默认使用服务端托管路由和编排器额度；自定义可为编排和执行固定指定模型。"],
     ["This shortcut is reserved by browser tabs and may not trigger in Web mode. It works in the Desktop Hub or installed PWA.", "此快捷键已被浏览器标签页占用，在网页模式下可能无法触发。在桌面客户端或已安装的 PWA 中可正常使用。"],
+    ["AlphaGenome and major genetics databases to analyze DNA variants, gene regulation, and links between genes and disease.", "使用 AlphaGenome 和主流遗传数据库分析 DNA 变异、基因调控以及基因与疾病的关联。"],
     ["Request Review - Agent always asks for confirmation before executing terminal commands (except those in the Allow List)", "请求审核——智能体在执行终端命令前始终请求确认（允许列表中的命令除外）"],
     ["Always Proceed - Agent never asks for confirmation before executing terminal commands (except those in the Deny List)", "始终继续——智能体在执行终端命令前从不请求确认（拒绝列表中的命令除外）"],
     ["Custom path for the browser user profile directory. Leave empty for default (~/.gemini/antigravity-browser-profile).", "浏览器用户资料目录的自定义路径。留空则使用默认路径（~/.gemini/antigravity-browser-profile）。"],
@@ -1421,6 +1448,7 @@
     ["Connect to your managed Looker MCP server to explore data, run saved Looks, build dashboards, and validate LookML.", "连接到托管的 Looker MCP 服务器，以探索数据、运行已保存的 Look、构建仪表盘并验证 LookML。"],
     ["Recommended: 64,000–256,000 tokens. Actual compaction threshold may differ since max output tokens are subtracted.", "建议范围：64,000–256,000 个 Token。由于会减去最大输出 Token 数，实际压缩阈值可能有所不同。"],
     ["Show how full the context window is next to the send button. Click it for a breakdown and to see your model quota.", "在发送按钮旁显示上下文窗口的使用进度。点击可查看明细及模型配额。"],
+    ["The AI notepad for meetings. Connect to your meeting history and use your conversation context to get things done.", "用于会议记录的人工智能笔记工具。连接会议历史，利用对话上下文跟进工作。"],
     ["The app will be accessible from the menu bar and will keep running in the background when all windows are closed.", "应用可从菜单栏访问，并会在所有窗口关闭后继续在后台运行。"],
     ["A nickname for identifying this application in the companion website. Changing this will restart the connection.", "用于在配套网站中标识此应用的昵称。更改此项将重新建立连接。"],
     ["By default, agents work in folders you choose and ask before sensitive changes. Adjust this anytime in Settings.", "默认情况下，智能体仅在你选定的文件夹中工作，并在执行敏感更改前请求确认。你可随时在设置中调整此项。"],
@@ -1522,6 +1550,7 @@
     ["Connect to Google Workspace, including Docs, Sheets, Slides, Drive, and Calendar.", "连接 Google Workspace，包括文档、表格、演示文稿、云端硬盘和日历。"],
     ["To modify notification settings, open your operating system's system preferences.", "要修改通知设置，请打开操作系统的系统设置。"],
     ["What functionality you expect your account tier to have available that is missing", "你期望当前账号套餐提供但尚未提供的功能"],
+    ["Antigravity for science highlights, and an overview of the main science plugins.", "介绍 Antigravity 的科研功能和主要科研插件。"],
     ["Are you sure you want to delete this conversation? This action cannot be undone.", "确定要删除此对话吗？此操作无法撤销。"],
     ["Cannot revert messages before or at the point where Best of N mode was triggered", "无法回退到触发 Best of N 模式时或之前的消息"],
     ["Receive product updates, tips, and promotions from Google Antigravity via email.", "通过电子邮件接收 Google Antigravity 的产品更新、技巧和促销信息。"],
@@ -1534,6 +1563,7 @@
     ["No model specified for Battle Mode, falling back to use current selected model", "对战模式未指定模型，已回退为使用当前选中的模型"],
     ["Background tasks and terminals agents left running, across all conversations.", "所有会话中由智能体启动并保持运行的后台任务与终端。"],
     ["Offloads routine steps to a faster executor. Same quality, fewer tokens used.", "将常规步骤交给更快的执行器。质量相同，消耗的 Token 更少。"],
+    ["Search scientific papers, clinical trials, FDA records, and historical texts.", "检索科研论文、临床试验、FDA 记录和历史文献。"],
     ["Uploaded files and connected resources are mounted in your cloud environment.", "上传的文件和连接的资源会挂载到你的云端环境中。"],
     ["You can upgrade to a Google AI Ultra plan to receive the highest rate limits.", "你可以升级到 Google AI Ultra 套餐以获得最高速率限制。"],
     ["Allow reading workflow runs (list, view, watch) across the whole repository.", "允许读取整个仓库的工作流运行记录（列表、查看、监听）。"],
@@ -1618,6 +1648,7 @@
     ["A shell setup script run before every command the agent executes.", "在智能体执行每条命令前所运行的 Shell 初始化脚本。"],
     ["Commands the agent can run outside the sandbox in this workspace.", "智能体在此工作区中可在沙盒外运行的命令。"],
     ["Create a new project using normal folders and/or citc workspaces.", "创建使用普通文件夹和／或 CitC 工作区的新项目。"],
+    ["Search European procurement data and manage your tender pipeline.", "检索欧洲采购数据并管理投标进度。"],
     ["Show \"Edit\" and \"Chat\" buttons when selecting text in the editor.", "在编辑器中选择文本时显示“编辑”和“聊天”按钮。"],
     ["Voice recording is unavailable while the Chief of Staff mic is on", "统筹助手的麦克风开启时无法录音"],
     ["Ask a quick question without interrupting the main conversation.", "提出简短问题，无需中断主会话。"],
@@ -4763,6 +4794,7 @@ function automationManagedParts(element) {
 const protectedCustomizationNameSelector = [
   '[data-testid="workspace-customizations-view"] span[data-tooltip-id].text-sm.font-medium.truncate',
   '[data-testid="workspace-customizations-view"] .group.flex.items-start.justify-between span.font-medium.truncate',
+  '[data-testid="customization-card"] .font-medium.text-foreground.truncate',
 ].join(', ');
 
 function restoreProtectedCustomizationNames() {
@@ -5628,48 +5660,90 @@ function translateTextValue(node) {
     delete window.__antigravityZhPatchFingerprint;
   }
 
+  const hansThemeCSS = `
+    [data-agy-hans-ui] {
+      color-scheme: light dark;
+      --hans-surface: var(--vscode-menu-background, var(--color-background, light-dark(#fff, #202124)));
+      --hans-text: var(--vscode-menu-foreground, var(--color-foreground, light-dark(#17171a, #e8eaed)));
+      --hans-muted: var(--vscode-descriptionForeground, var(--color-secondary-foreground, light-dark(#4b4b55, #bdc1c6)));
+      --hans-border: var(--vscode-menu-border, var(--color-border, light-dark(#d6d6db, #5f6368)));
+      --hans-hover: var(--vscode-list-hoverBackground, light-dark(#eeeef1, #35363a));
+      --hans-focus: var(--vscode-focusBorder, light-dark(#1555ad, #a8c7fa));
+      --hans-selected: var(--vscode-textLink-foreground, light-dark(#174f9e, #a8c7fa));
+      --hans-danger: var(--vscode-errorForeground, light-dark(#a32118, #ffb4ab));
+      --hans-success: light-dark(#176237, #a1d8b2);
+      --hans-warning: light-dark(#794900, #fde293);
+    }
+    .theme-light [data-agy-hans-ui], .vs [data-agy-hans-ui], .hc-light [data-agy-hans-ui] { color-scheme: light; }
+    .theme-dark [data-agy-hans-ui], .vs-dark [data-agy-hans-ui], .hc-black [data-agy-hans-ui] { color-scheme: dark; }
+    [data-hans-titlebar] { background: transparent; }
+    [data-agy-hans-ui] [data-hans-menu-row]:hover, [data-hans-titlebar]:hover { background: var(--hans-hover); }
+    [data-agy-hans-ui] [data-hans-menu-row][aria-checked="true"] {
+      background-image: linear-gradient(var(--hans-selected), var(--hans-selected));
+      background-size: 2px 62%; background-position: 2px center; background-repeat: no-repeat;
+    }
+    [data-agy-hans-titlebar]:hover { background-color: var(--agy-hans-hover-bg, var(--hans-hover)) !important; }
+    [data-agy-hans-ui] [data-hans-menu-row]:focus-visible, button[data-agy-hans-ui]:focus-visible {
+      outline: 2px solid var(--hans-focus);
+      outline-offset: -2px;
+    }
+    [data-agy-hans-ui] [role="menuitemradio"][aria-checked="true"] { font-weight: 600; }
+  `;
+
+  function ensureHansTheme() {
+    if (hansThemeStyle?.isConnected || !document.head) return;
+    hansThemeStyle = document.createElement('style');
+    hansThemeStyle.setAttribute('data-agy-hans-ui', '');
+    hansThemeStyle.textContent = hansThemeCSS;
+    document.head.appendChild(hansThemeStyle);
+  }
+
+  // IDE 的主题变量只定义在 .monaco-workbench 作用域内，挂在 body 上的浮层取不到，这里显式复制到浮层节点。
+  const hansThemeTokens = [
+    '--vscode-menu-background', '--vscode-menu-foreground', '--vscode-descriptionForeground',
+    '--vscode-menu-border', '--vscode-list-hoverBackground', '--vscode-focusBorder',
+    '--vscode-textLink-foreground', '--vscode-errorForeground',
+  ];
+  function applyHansThemeTokens(el) {
+    if (!el?.style || typeof getComputedStyle !== 'function' || typeof document.querySelector !== 'function') return;
+    const root = document.querySelector('.monaco-workbench');
+    if (!root) return;
+    const computed = getComputedStyle(root);
+    if (typeof computed.getPropertyValue !== 'function') return;
+    for (const name of hansThemeTokens) {
+      const value = computed.getPropertyValue(name).trim();
+      if (value) el.style.setProperty(name, value);
+    }
+  }
+
   function showTransientToast(message) {
     if (!document.body) return;
+    ensureHansTheme();
     const toast = document.createElement('div');
     toast.setAttribute('data-agy-hans-ui', '');
     toast.setAttribute('role', 'status');
+    applyHansThemeTokens(toast);
     toast.textContent = message;
     Object.assign(toast.style, {
       position: 'fixed', right: '16px', bottom: '16px', zIndex: '2147483647',
       maxWidth: '340px', padding: '10px 14px', borderRadius: '8px',
-      background: 'rgba(32,33,36,0.96)', color: '#e8eaed',
-      border: '1px solid rgba(255,255,255,0.16)', boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+      background: 'var(--hans-surface)', color: 'var(--hans-text)',
+      border: '1px solid var(--hans-border)', boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
       font: '12px/1.5 system-ui, -apple-system, sans-serif',
     });
     toast.style.setProperty('-webkit-app-region', 'no-drag');
     document.body.appendChild(toast);
-    setTimeout(() => { try { toast.remove(); } catch (_e) { /* ignore */ } }, 4500);
+    setTimeout(() => {
+      toast.remove();
+      if (cancelled && !document.querySelector('[data-agy-hans-ui][role="status"]')) hansThemeStyle?.remove();
+    }, 4500);
   }
 
   // ===== 双入口（标题栏「汉化 ▾」 / 由 nokiy 在 PR #17 贡献的可拖动「中 / EN」悬浮圆钮）与共用菜单 =====
-  const UI_STYLE_ID = 'antigravity-hans-ui-style';
-
-  // 悬停与键盘焦点使用不同层级：悬停为次级底色且不改文字色，焦点才用选中底色。
-  function ensureUiStyles() {
-    if (!document.body) return null;
-    const existing = typeof document.getElementById === 'function' ? document.getElementById(UI_STYLE_ID) : null;
-    if (existing) return existing;
-    const style = document.createElement('style');
-    style.id = UI_STYLE_ID;
-    style.textContent = [
-      '[data-agy-hans-row]:hover{background-color:var(--agy-hans-hover-bg,rgba(255,255,255,0.06)) !important;}',
-      '[data-agy-hans-row][data-agy-hans-checked]{background-image:linear-gradient(var(--agy-hans-accent,#8ab4f8),var(--agy-hans-accent,#8ab4f8));background-size:2px 62%;background-position:2px center;background-repeat:no-repeat;}',
-      '[data-agy-hans-row][data-agy-hans-checked] [data-agy-hans-primary]{font-weight:600;}',
-      '[data-agy-hans-kbd] [data-agy-hans-row]:focus{background-color:var(--agy-hans-focus-bg,rgba(255,255,255,0.12)) !important;color:var(--agy-hans-focus-fg,inherit) !important;}',
-      '[data-agy-hans-kbd] [data-agy-hans-row]:focus [data-agy-hans-focus-fg]{color:var(--agy-hans-focus-fg,inherit) !important;}',
-      '[data-agy-hans-titlebar]:hover{background-color:var(--agy-hans-hover-bg) !important;}',
-    ].join('\n');
-    document.body.appendChild(style);
-    return style;
-  }
-
   let toggleButton = null;
   let titlebarButton = null;
+  let mountedTitlebar = null;
+  let titlebarResizeObserver = null;
   let entrySyncTimer = null;
   let activeEntryMode = null; // 'titlebar' | 'floating' | null
   let fallbackActive = false;
@@ -5692,6 +5766,7 @@ function translateTextValue(node) {
         if (result.ok) window.__antigravityHansEntryPos = choice;
         if (pendingEntryChoice !== choice) continue;
         if (result.ok) pendingEntryChoice = null;
+        else if (!cancelled) showTransientToast('本次已切换，入口位置未保存。可重新选择以重试。');
         break;
       }
     } finally {
@@ -5721,11 +5796,10 @@ function translateTextValue(node) {
       pendingEntryChoice = entryPos;
       void saveEntryChoice();
     }
-    const wasMenuOpen = !!optionsMenu;
-    if (wasMenuOpen) closeOptionsMenu();
+    const restoreFocus = optionsMenu?.contains(document.activeElement);
+    if (optionsMenu) closeOptionsMenu();
     syncEntryUI();
-    updateToggleUI();
-    if (wasMenuOpen) openOptionsMenu();
+    if (restoreFocus) currentTriggerButton()?.focus?.({ preventScroll: true });
   }
 
   function currentTriggerButton() {
@@ -5735,10 +5809,10 @@ function translateTextValue(node) {
   function updateToggleUI() {
     refreshMenu?.();
     if (toggleButton) {
-      // 按钮显示“点击后将切换到的语言”
-      const label = lang === 'zh' ? 'EN' : '中';
+      // 按钮与菜单都显示当前语言，提示说明下一次单击的操作。
+      const label = lang === 'zh' ? '中' : 'EN';
       if (toggleButton.textContent !== label) toggleButton.textContent = label;
-      const tip = (lang === 'zh' ? '单击切换为英文' : '单击切换为中文') + '；双击或右键打开选项（Antigravity-Hans）';
+      const tip = (lang === 'zh' ? '当前语言：中文，单击切换为 English' : '当前语言：English，单击切换为中文') + '；双击或右键打开选项（Antigravity-Hans）';
       if (toggleButton.title !== tip) toggleButton.title = tip;
       if (toggleButton.getAttribute('aria-label') !== tip) toggleButton.setAttribute('aria-label', tip);
     }
@@ -5756,7 +5830,7 @@ function translateTextValue(node) {
     optionsMenu = null;
     refreshMenu = null;
     activeTriggerEl = null;
-    if (titlebarButton) titlebarButton.setAttribute('aria-expanded', 'false');
+    trigger?.setAttribute('aria-expanded', 'false');
     if (restoreFocus) trigger?.focus?.({ preventScroll: true });
   }
 
@@ -5774,12 +5848,13 @@ function translateTextValue(node) {
 
     const dialog = document.createElement('div');
     dialog.setAttribute('role', 'dialog');
+    applyHansThemeTokens(dialog);
     dialog.setAttribute('aria-modal', 'true');
     dialog.setAttribute('aria-label', titleText);
     Object.assign(dialog.style, {
       width: 'min(420px, calc(100vw - 32px))', maxHeight: 'calc(100vh - 48px)', overflowY: 'auto',
-      borderRadius: '12px', background: '#202124', color: '#e8eaed',
-      border: '1px solid rgba(255,255,255,0.16)', boxShadow: '0 16px 40px rgba(0,0,0,0.55)',
+      borderRadius: '12px', background: 'var(--hans-surface)', color: 'var(--hans-text)',
+      border: '1px solid var(--hans-border)', boxShadow: '0 16px 40px rgba(0,0,0,0.55)',
       padding: '16px 18px', userSelect: 'text',
     });
 
@@ -5793,13 +5868,13 @@ function translateTextValue(node) {
     closeBtn.textContent = '✕';
     closeBtn.setAttribute('aria-label', '关闭');
     Object.assign(closeBtn.style, {
-      background: 'transparent', border: 'none', color: '#9aa0a6', cursor: 'pointer',
+      background: 'transparent', border: 'none', color: 'var(--hans-muted)', cursor: 'pointer',
       fontSize: '14px', padding: '2px 6px', borderRadius: '6px',
     });
     header.append(hTitle, closeBtn);
 
     const body = document.createElement('div');
-    Object.assign(body.style, { fontSize: '13px', color: '#d2d5da' });
+    Object.assign(body.style, { fontSize: '13px', color: 'var(--hans-text)' });
     const footer = document.createElement('div');
     Object.assign(footer.style, { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px', flexWrap: 'wrap' });
 
@@ -5809,9 +5884,9 @@ function translateTextValue(node) {
       b.textContent = label;
       Object.assign(b.style, {
         padding: '6px 12px', borderRadius: '6px', fontSize: '12px', fontWeight: '500', cursor: 'pointer',
-        border: danger ? '1px solid rgba(242,139,130,0.5)' : '1px solid rgba(255,255,255,0.18)',
-        background: danger ? 'rgba(217,48,37,0.22)' : (primary ? '#8ab4f8' : 'rgba(255,255,255,0.08)'),
-        color: danger ? '#f6aea9' : (primary ? '#171717' : '#e8eaed'),
+        border: '1px solid ' + (danger ? 'var(--hans-danger)' : primary ? 'var(--hans-focus)' : 'var(--hans-border)'),
+        background: 'var(--hans-hover)',
+        color: danger ? 'var(--hans-danger)' : 'var(--hans-text)',
       });
       return b;
     };
@@ -5819,12 +5894,22 @@ function translateTextValue(node) {
     const close = (restoreFocus = true) => {
       document.removeEventListener('keydown', onModalKey, true);
       backdrop.remove();
-      if (modalOverlay === backdrop) modalOverlay = null;
-      closeHansModal = null;
+      if (modalOverlay === backdrop) {
+        modalOverlay = null;
+        closeHansModal = null;
+      }
       if (restoreFocus) trigger?.focus?.({ preventScroll: true });
     };
     const onModalKey = (e) => {
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+      if (e.key !== 'Tab') return;
+      const controls = [...dialog.querySelectorAll('button:not([disabled]), a[href]')];
+      const first = controls[0];
+      const last = controls.at(-1);
+      if (e.shiftKey ? document.activeElement === first : document.activeElement === last) {
+        e.preventDefault();
+        (e.shiftKey ? last : first)?.focus();
+      }
     };
     closeBtn.addEventListener('click', () => close(true));
     backdrop.addEventListener('click', (e) => { if (e.target === backdrop) close(true); });
@@ -5860,7 +5945,7 @@ function translateTextValue(node) {
         } else if (!res.ok) {
           const errDiv = document.createElement('div');
           errDiv.style.marginTop = '8px';
-          errDiv.style.color = '#f6aea9';
+          errDiv.style.color = 'var(--hans-danger)';
           errDiv.textContent = '查询失败：' + (res.error || '未知错误');
           body.appendChild(errDiv);
         } else {
@@ -5869,7 +5954,7 @@ function translateTextValue(node) {
           line2.textContent = '最新稳定版：' + (res.latestVersion || '未知');
           const status = document.createElement('div');
           status.style.marginTop = '8px';
-          status.style.color = res.hasUpdate ? '#8ab4f8' : '#81c995';
+          status.style.color = res.hasUpdate ? 'var(--hans-selected)' : 'var(--hans-success)';
           status.textContent = res.hasUpdate ? '发现新版本，可前往发布页下载更新。' : '当前已是最新稳定版。';
           body.append(line2, status);
         }
@@ -5882,7 +5967,7 @@ function translateTextValue(node) {
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         link.textContent = url;
-        link.style.color = '#8ab4f8';
+        link.style.color = 'var(--hans-selected)';
         link.style.wordBreak = 'break-all';
         linkWrap.append('发布页：', link);
         body.appendChild(linkWrap);
@@ -5957,7 +6042,7 @@ function translateTextValue(node) {
 
       const tip = document.createElement('div');
       tip.style.marginTop = '10px';
-      tip.style.color = '#fde293';
+      tip.style.color = 'var(--hans-warning)';
       tip.textContent = '提示：如果将来官方推出中文支持，建议先试用官方中文，再决定是否卸载 Antigravity-Hans。';
 
       body.append(ver, pros, cons, tip);
@@ -5984,7 +6069,7 @@ function translateTextValue(node) {
       p1.textContent = '本操作不会自动删除任何文件，仅会在系统文件管理器中定位 Antigravity-Hans 程序位置，由您自行移除。';
       const p2 = document.createElement('div');
       p2.style.marginTop = '8px';
-      p2.style.color = '#fde293';
+      p2.style.color = 'var(--hans-warning)';
       p2.textContent = '若您曾经使用过 IDE 静态补丁，请务必先运行 antigravity-hans --patch 并执行「还原官方状态」，再删除程序。';
       body.append(p1, p2);
     }, (footer, { makeBtn, close }) => {
@@ -6021,12 +6106,13 @@ function translateTextValue(node) {
         revealBtn.disabled = true;
         revealBtn.textContent = '正在定位…';
         const res = await callBridge('revealUninstall', 6000);
-        const statusEl = modalOverlay?.querySelector('[data-hans-uninstall-status]');
+        if (!revealBtn.isConnected) return;
+        const statusEl = revealBtn.closest('[role=dialog]')?.querySelector('[data-hans-uninstall-status]');
         if (!res.ok) {
           revealBtn.disabled = false;
           revealBtn.textContent = '在文件管理器中显示';
           if (statusEl) {
-            statusEl.style.color = '#f6aea9';
+            statusEl.style.color = 'var(--hans-danger)';
             statusEl.textContent = '定位失败：' + (res.error || '未知错误');
           }
           return;
@@ -6038,68 +6124,40 @@ function translateTextValue(node) {
     });
   }
 
-  function openOptionsMenu(triggerEl, viaKeyboard = false) {
+  function openOptionsMenu(triggerEl, focusCurrent = false) {
     const trigger = triggerEl || currentTriggerButton();
     if (!trigger) return;
     if (optionsMenu) { closeOptionsMenu(); return; }
     activeTriggerEl = trigger;
-    // 主题变量只定义在 .monaco-workbench 作用域内，菜单挂在 body 上取不到，这里先解析成具体色值再写入。
-    const themeRoot = document.querySelector ? document.querySelector('.monaco-workbench') : null;
-    const themeRootStyle = themeRoot ? getComputedStyle(themeRoot) : null;
-    const themeColor = (name, fallback) => {
-      if (!themeRootStyle || typeof themeRootStyle.getPropertyValue !== 'function') return fallback;
-      return themeRootStyle.getPropertyValue(name).trim() || fallback;
-    };
-    const theme = {
-      background: themeColor('--vscode-menu-background', 'rgba(32,33,36,0.96)'),
-      foreground: themeColor('--vscode-menu-foreground', '#e8eaed'),
-      border: themeColor('--vscode-menu-border', 'rgba(255,255,255,0.14)'),
-      separator: themeColor('--vscode-menu-separatorBackground', 'rgba(255,255,255,0.12)'),
-      highlight: themeColor('--vscode-menu-selectionBackground', 'rgba(255,255,255,0.08)'),
-      highlightForeground: themeColor('--vscode-menu-selectionForeground', '#e8eaed'),
-      hover: themeColor('--vscode-list-hoverBackground', 'rgba(255,255,255,0.06)'),
-      accent: themeColor('--vscode-focusBorder', '#8ab4f8'),
-      muted: themeColor('--vscode-descriptionForeground', 'rgba(232,234,237,0.65)'),
-      danger: themeColor('--vscode-errorForeground', '#f6aea9'),
-    };
     const menu = document.createElement('div');
     menu.setAttribute('data-agy-hans-ui', '');
     menu.setAttribute('role', 'menu');
+    applyHansThemeTokens(menu);
+    menu.setAttribute('aria-label', '汉化选项');
+    menu.tabIndex = -1;
     Object.assign(menu.style, {
-      position: 'fixed', zIndex: '2147483647', minWidth: '236px', maxWidth: '296px', padding: '6px',
-      boxSizing: 'border-box',
-      borderRadius: '10px', background: theme.background, color: theme.foreground,
-      border: '1px solid ' + theme.border, boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+      position: 'fixed', zIndex: '2147483647', maxWidth: 'min(296px, calc(100vw - 8px))', padding: '6px',
+      borderRadius: '10px', background: 'var(--hans-surface)', color: 'var(--hans-text)',
+      border: '1px solid var(--hans-border)', boxSizing: 'border-box',
+      minWidth: 'min(236px, calc(100vw - 8px))', maxHeight: 'calc(100vh - 8px)', overflowY: 'auto', boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
       font: '13px/1.4 system-ui, -apple-system, sans-serif', userSelect: 'none',
     });
     menu.style.setProperty('-webkit-app-region', 'no-drag');
-    menu.style.setProperty('--agy-hans-hover-bg', theme.hover);
-    menu.style.setProperty('--agy-hans-focus-bg', theme.highlight);
-    menu.style.setProperty('--agy-hans-focus-fg', theme.highlightForeground);
-    menu.style.setProperty('--agy-hans-accent', theme.accent);
-
-    // 键盘导航进入焦点态；指针一旦移动就退出，避免焦点行与悬停行同时高亮。
-    menu.addEventListener('keydown', () => {
-      menu.setAttribute('data-agy-hans-kbd', '');
-      if (!rows.includes(document.activeElement)) rows[0]?.focus?.({ preventScroll: true });
-    }, true);
-    menu.addEventListener('pointermove', () => menu.removeAttribute('data-agy-hans-kbd'), true);
-    menu.addEventListener('pointerdown', () => menu.removeAttribute('data-agy-hans-kbd'), true);
-    // 点击菜单自身空白区域（非条目）同样关闭。
+    // 点击菜单空白（非条目）区域同样关闭菜单。
     menu.addEventListener('pointerdown', (e) => {
-      if (!e.target?.closest?.('[data-agy-hans-row]')) closeOptionsMenu();
+      if (!e.target?.closest?.('[data-hans-menu-row]')) closeOptionsMenu();
     }, true);
 
     const rows = [];
     const makeRow = (role, onSelect) => {
       const row = document.createElement('div');
       row.setAttribute('role', role);
-      row.setAttribute('data-agy-hans-row', '');
-      row.tabIndex = 0;
+      row.setAttribute('data-hans-menu-row', '');
+      row.tabIndex = -1;
       Object.assign(row.style, { display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '7px 8px', borderRadius: '6px', cursor: 'pointer', outline: 'none' });
       const mark = document.createElement('span');
-      mark.setAttribute('data-agy-hans-focus-fg', '');
-      Object.assign(mark.style, { width: '16px', flex: '0 0 16px', textAlign: 'center', fontSize: '12px', lineHeight: '18px', color: theme.muted });
+      mark.setAttribute('aria-hidden', 'true');
+      Object.assign(mark.style, { width: '16px', flex: '0 0 16px', textAlign: 'center', color: 'var(--hans-selected)' });
       const body = document.createElement('span');
       row.append(mark, body);
       row.addEventListener('click', (e) => { e.stopPropagation(); onSelect(); });
@@ -6115,101 +6173,104 @@ function translateTextValue(node) {
     };
     const makeDivider = () => {
       const divider = document.createElement('div');
-      Object.assign(divider.style, { height: '1px', margin: '4px 6px', background: theme.separator });
+      Object.assign(divider.style, { height: '1px', margin: '4px 6px', background: 'var(--hans-border)' });
       return divider;
     };
     const makeHint = (text) => {
       const el = document.createElement('div');
       el.textContent = text;
-      el.setAttribute('data-agy-hans-focus-fg', '');
-      Object.assign(el.style, { fontSize: '11px', color: theme.muted, marginTop: '2px' });
+      Object.assign(el.style, { fontSize: '11px', color: 'var(--hans-muted)', marginTop: '2px' });
       return el;
     };
 
-    const zh = makeRow('menuitemradio', () => setLang('zh'));
+    const makeGroup = (label, ...items) => {
+      const group = document.createElement('div');
+      group.setAttribute('role', 'group');
+      group.setAttribute('aria-label', label);
+      const heading = document.createElement('div');
+      heading.setAttribute('aria-hidden', 'true');
+      heading.textContent = label;
+      Object.assign(heading.style, { padding: '4px 8px', color: 'var(--hans-muted)', fontSize: '11px' });
+      group.append(heading, ...items);
+      return group;
+    };
+    const selectLanguage = (next) => {
+      closeOptionsMenu(true);
+      setLang(next);
+    };
+    const zh = makeRow('menuitemradio', () => selectLanguage('zh'));
     zh.body.textContent = '中文';
-    zh.body.setAttribute('data-agy-hans-primary', '');
-    const en = makeRow('menuitemradio', () => setLang('en'));
+    const en = makeRow('menuitemradio', () => selectLanguage('en'));
     en.body.textContent = 'English';
-    en.body.setAttribute('data-agy-hans-primary', '');
 
     const labels = makeRow('menuitemcheckbox', () => setEnglishLabels(!englishLabels));
     const labelsTitle = document.createElement('div');
     labelsTitle.textContent = '选项名保留英文';
-    labelsTitle.setAttribute('data-agy-hans-primary', '');
     labels.body.append(labelsTitle, makeHint('权限模式与模型档位保留英文（仅中文界面生效）'));
 
     const posTitlebar = makeRow('menuitemradio', () => setEntryPos('titlebar'));
-    posTitlebar.body.textContent = '标题栏（汉化 ▾）';
-    posTitlebar.body.setAttribute('data-agy-hans-primary', '');
+    const posTitlebarLabel = document.createElement('div');
+    posTitlebarLabel.textContent = '标题栏（汉化 ▾）';
+    const posTitlebarHint = document.createElement('div');
+    Object.assign(posTitlebarHint.style, { fontSize: '11px', color: 'var(--hans-muted)', marginTop: '2px' });
+    posTitlebar.body.append(posTitlebarLabel, posTitlebarHint);
+
     const posFloating = makeRow('menuitemradio', () => setEntryPos('floating'));
     posFloating.body.textContent = '悬浮圆钮（中 / EN）';
-    posFloating.body.setAttribute('data-agy-hans-primary', '');
-    // 入口说明默认隐藏，仅在自动回退圆钮时出现，避免与悬停项混淆。
-    const entryHint = document.createElement('div');
-    entryHint.setAttribute('data-agy-hans-focus-fg', '');
-    Object.assign(entryHint.style, { padding: '0 8px 4px 32px', fontSize: '11px', color: theme.muted });
 
     const checkUpdateRow = makeRow('menuitem', () => { closeOptionsMenu(); showCheckUpdateDialog(); });
     const updateLabel = document.createElement('span');
     updateLabel.textContent = '检查汉化更新';
-    updateLabel.setAttribute('data-agy-hans-primary', '');
     const updateVersion = document.createElement('span');
-    updateVersion.setAttribute('data-agy-hans-focus-fg', '');
-    Object.assign(updateVersion.style, { marginLeft: 'auto', paddingLeft: '12px', fontSize: '11px', color: theme.muted, whiteSpace: 'nowrap' });
+    Object.assign(updateVersion.style, { marginLeft: 'auto', paddingLeft: '12px', fontSize: '11px', color: 'var(--hans-muted)', whiteSpace: 'nowrap' });
     Object.assign(checkUpdateRow.body.style, { display: 'flex', alignItems: 'center', flex: '1 1 auto', minWidth: '0' });
     checkUpdateRow.body.append(updateLabel, updateVersion);
 
     const exitRow = makeRow('menuitem', () => { closeOptionsMenu(); showExitInjectionDialog(); });
     exitRow.body.textContent = '退出汉化注入';
-    exitRow.body.setAttribute('data-agy-hans-focus-fg', '');
-    exitRow.body.style.color = theme.danger;
+    exitRow.body.style.color = 'var(--hans-danger)';
     const aboutRow = makeRow('menuitem', () => { closeOptionsMenu(); showAboutDialog(); });
     aboutRow.body.textContent = '关于 Antigravity-Hans';
 
     menu.append(
-      zh.row, en.row,
+      makeGroup('界面语言', zh.row, en.row),
       makeDivider(),
       labels.row,
       makeDivider(),
-      posTitlebar.row, posFloating.row, entryHint,
+      makeGroup('入口位置', posTitlebar.row, posFloating.row),
       makeDivider(),
       checkUpdateRow.row, exitRow.row, aboutRow.row,
     );
 
-    // 选中项用强调色标记与左侧强调条；单选 ●/○、复选 ✓ 保持同一字族与字重。
-    const setMark = (item, on, onGlyph, offGlyph) => {
-      item.mark.textContent = on ? onGlyph : offGlyph;
-      item.mark.style.color = on ? theme.accent : theme.muted;
-      if (on) item.row.setAttribute('data-agy-hans-checked', '');
-      else item.row.removeAttribute('data-agy-hans-checked');
-    };
     refreshMenu = () => {
-      setMark(zh, lang === 'zh', '●', '○');
-      setMark(en, lang === 'en', '●', '○');
-      setMark(labels, englishLabels, '✓', '');
-      setMark(posTitlebar, entryPos === 'titlebar', '●', '○');
-      setMark(posFloating, entryPos === 'floating', '●', '○');
+      zh.mark.textContent = lang === 'zh' ? '✓' : '';
+      en.mark.textContent = lang === 'en' ? '✓' : '';
       zh.row.setAttribute('aria-checked', String(lang === 'zh'));
       en.row.setAttribute('aria-checked', String(lang === 'en'));
+      labels.mark.textContent = englishLabels ? '☑' : '☐';
       labels.row.setAttribute('aria-checked', String(englishLabels));
+      posTitlebar.mark.textContent = entryPos === 'titlebar' ? '✓' : '';
+      posFloating.mark.textContent = entryPos === 'floating' ? '✓' : '';
       posTitlebar.row.setAttribute('aria-checked', String(entryPos === 'titlebar'));
       posFloating.row.setAttribute('aria-checked', String(entryPos === 'floating'));
-      const showFallbackHint = entryPos === 'titlebar' && fallbackActive;
-      entryHint.textContent = '当前窗口较窄或无可用工具栏，已自动改用圆钮';
-      entryHint.style.display = showFallbackHint ? '' : 'none';
+      posTitlebarHint.textContent = (entryPos === 'titlebar' && fallbackActive) ? '当前窗口较窄或无可用工具栏，已自动改用圆钮' : '';
+      posTitlebarHint.hidden = !posTitlebarHint.textContent;
       updateVersion.textContent = window.__antigravityHansVersion || '';
     };
     refreshMenu();
 
     document.body.appendChild(menu);
     optionsMenu = menu;
-    if (titlebarButton) titlebarButton.setAttribute('aria-expanded', 'true');
+    trigger.setAttribute('aria-expanded', 'true');
     positionOptionsMenu();
-    if (viaKeyboard) {
-      menu.setAttribute('data-agy-hans-kbd', '');
-      zh.row.focus?.({ preventScroll: true });
-    }
+    const selectedLanguage = lang === 'zh' ? zh.row : en.row;
+    menu.addEventListener('keydown', (e) => {
+      if (e.target !== menu || !['ArrowDown', 'ArrowUp'].includes(e.key)) return;
+      e.preventDefault();
+      selectedLanguage.focus?.({ preventScroll: true });
+    });
+    if (focusCurrent) selectedLanguage.focus?.({ preventScroll: true });
+    else menu.focus?.({ preventScroll: true });
   }
 
   // 根据当前入口位置自动定位菜单，并限制在可见区域内
@@ -6278,7 +6339,7 @@ function translateTextValue(node) {
         }
         if (!hasClearance(ideRight, leftPart)) continue;
         const winControls = ideRight.querySelector?.('.window-controls-container');
-        return { container: ideRight, insertBefore: winControls || ideRight.firstElementChild || null, titlebarEl: tb, leftEl: leftPart, winControlsEl: winControls, mode: 'ide' };
+        return { container: ideRight, insertBefore: (winControls?.parentElement === ideRight ? winControls : ideRight.firstElementChild) || null, titlebarEl: tb, leftEl: leftPart, winControlsEl: winControls, mode: 'ide' };
       }
 
       // Antigravity 桌面版标题栏（@container/titlebar）
@@ -6297,7 +6358,8 @@ function translateTextValue(node) {
   function verifyTitlebarButtonGeometry(btn, anchor) {
     if (!btn || !btn.isConnected) return false;
     const r = btn.getBoundingClientRect?.();
-    if (!r || r.width < 36 || r.height < 18 || r.top < 0 || r.bottom > 64) return false;
+    const visibility = window.getComputedStyle?.(btn)?.visibility;
+    if (visibility === 'hidden' || !r || r.width < 36 || r.height < 18 || r.top < 0 || r.bottom > 64) return false;
     if (r.left < 70 || r.right > (window.innerWidth || 0) - 4) return false;
     if (anchor?.leftEl && isElementVisible(anchor.leftEl) && rectsOverlap(r, anchor.leftEl.getBoundingClientRect())) return false;
     if (anchor?.winControlsEl && isElementVisible(anchor.winControlsEl) && rectsOverlap(r, anchor.winControlsEl.getBoundingClientRect())) return false;
@@ -6307,6 +6369,9 @@ function translateTextValue(node) {
   function unmountTitlebarButton() {
     removeTitlebarEntry?.();
     removeTitlebarEntry = null;
+    mountedTitlebar = null;
+    titlebarResizeObserver?.disconnect();
+    titlebarResizeObserver = null;
   }
 
   function unmountFloatingButton() {
@@ -6325,6 +6390,8 @@ function translateTextValue(node) {
 
     const btn = document.createElement('button');
     btn.type = 'button';
+    btn.setAttribute('data-hans-titlebar', '');
+    applyHansThemeTokens(btn);
     btn.setAttribute('data-agy-hans-ui', '');
     btn.setAttribute('aria-haspopup', 'menu');
     btn.setAttribute('aria-expanded', 'false');
@@ -6341,7 +6408,7 @@ function translateTextValue(node) {
       margin: isToolbarEntry ? '0 2px 0 0' : '0 2px',
       borderRadius: isToolbarEntry ? '5px' : '6px',
       border: skin.border, background: skin.background, alignSelf: isToolbarEntry ? 'center' : 'auto',
-      color: 'inherit',
+      color: isToolbarEntry ? 'inherit' : 'var(--hans-text)',
       font: isToolbarEntry ? '500 11px/1 system-ui, -apple-system, sans-serif' : '500 12px/1 system-ui, -apple-system, sans-serif',
       cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap', flexShrink: '0',
     });
@@ -6357,7 +6424,7 @@ function translateTextValue(node) {
     Object.assign(caret.style, { fontSize: isToolbarEntry ? '8px' : '10px', lineHeight: '1', marginLeft: '2px' });
     btn.append(label, caret);
 
-    const onClick = (e) => { e.stopPropagation(); openOptionsMenu(btn); };
+    const onClick = (e) => { e.stopPropagation(); openOptionsMenu(btn, e.detail === 0); };
     const onKeyDown = (e) => {
       if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -6369,12 +6436,21 @@ function translateTextValue(node) {
     btn.addEventListener('click', onClick);
     btn.addEventListener('keydown', onKeyDown);
 
-    anchor.container.insertBefore(btn, anchor.insertBefore || null);
+    const ref = anchor.insertBefore;
+    anchor.container.insertBefore(btn, ref?.parentElement === anchor.container ? ref : null);
     titlebarButton = btn;
     if (!verifyTitlebarButtonGeometry(btn, anchor)) {
       btn.remove();
       titlebarButton = null;
       return false;
+    }
+    mountedTitlebar = anchor.titlebarEl;
+    if (typeof ResizeObserver === 'function') {
+      titlebarResizeObserver = new ResizeObserver(() => {
+        if (!cancelled && mountedTitlebar === anchor.titlebarEl) syncEntryUI();
+      });
+      titlebarResizeObserver.observe(mountedTitlebar);
+      titlebarResizeObserver.observe(btn);
     }
     removeTitlebarEntry = () => {
       if (activeTriggerEl === btn) closeOptionsMenu();
@@ -6397,11 +6473,12 @@ function translateTextValue(node) {
     btn.type = 'button';
     btn.setAttribute('data-agy-hans-ui', '');
     btn.setAttribute('aria-haspopup', 'menu');
+    btn.setAttribute('aria-expanded', 'false');
     Object.assign(btn.style, {
       position: 'fixed', zIndex: '2147483647', width: SIZE + 'px', height: SIZE + 'px',
-      padding: '0', margin: '0', borderRadius: '50%', border: '1px solid rgba(255,255,255,0.28)',
-      background: 'rgba(32,33,36,0.72)', color: '#fff', font: '600 12px/1 system-ui, -apple-system, sans-serif',
-      cursor: 'pointer', opacity: '0.45', userSelect: 'none', touchAction: 'none',
+      padding: '0', margin: '0', borderRadius: '50%', border: '1px solid var(--hans-border)',
+      background: 'var(--hans-surface)', color: 'var(--hans-text)', font: '600 12px/1 system-ui, -apple-system, sans-serif',
+      cursor: 'pointer', opacity: '0.92', userSelect: 'none', touchAction: 'none',
       boxShadow: '0 2px 8px rgba(0,0,0,0.3)', transition: 'opacity .15s', webkitAppRegion: 'no-drag',
     });
     btn.style.setProperty('-webkit-app-region', 'no-drag');
@@ -6431,7 +6508,7 @@ function translateTextValue(node) {
     };
 
     const onEnter = () => { btn.style.opacity = '1'; };
-    const onLeave = () => { if (!drag) btn.style.opacity = '0.45'; };
+    const onLeave = () => { if (!drag) btn.style.opacity = '0.92'; };
     let drag = null;
     const onDown = (e) => {
       if (e.button !== 0) return;
@@ -6463,13 +6540,24 @@ function translateTextValue(node) {
     const onClick = (e) => { e.stopPropagation(); if (e.detail === 0) toggleLang(); };
     // 右键或键盘菜单键：直接打开选项菜单
     const onContextMenu = (e) => { e.preventDefault(); e.stopPropagation(); openOptionsMenu(btn); };
-    const onResize = () => { placeAt(parseFloat(btn.style.left), parseFloat(btn.style.top)); };
+    const onResize = () => {
+      placeAt(parseFloat(btn.style.left), parseFloat(btn.style.top));
+      if (activeTriggerEl === btn) positionOptionsMenu();
+    };
+    const onKeyDown = (e) => {
+      if (e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (!optionsMenu) openOptionsMenu(btn, true);
+    };
 
     btn.addEventListener('pointerenter', onEnter);
     btn.addEventListener('pointerleave', onLeave);
     btn.addEventListener('pointerdown', onDown);
     btn.addEventListener('pointermove', onMove);
     btn.addEventListener('pointerup', onUp);
+    btn.addEventListener('lostpointercapture', () => { drag = null; });
+    btn.addEventListener('keydown', onKeyDown);
     btn.addEventListener('click', onClick);
     btn.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('resize', onResize);
@@ -6518,14 +6606,17 @@ function translateTextValue(node) {
     const entryDetached = (titlebarButton && !titlebarButton.isConnected) ||
       (toggleButton && !toggleButton.isConnected);
     if (!entryDetached) {
-      if (entryPos !== 'titlebar' || titlebarButton) return;
+      if (entryPos !== 'titlebar') return;
       // 只有宿主结构变化才重试；失败的插入和圆钮自身更新会产生自己的变更通知。
       const hostChanged = mutations.some((mutation) => {
         if (mutation.target.closest?.('[data-agy-hans-ui]')) return false;
         if (mutation.type === 'attributes') {
-          return mutation.attributeName === 'class' || mutation.attributeName === 'id';
+          if (!['class', 'id', 'hidden'].includes(mutation.attributeName)) return false;
+          return !mountedTitlebar || mountedTitlebar.contains(mutation.target) ||
+            mutation.target.contains?.(mountedTitlebar);
         }
         if (mutation.type !== 'childList') return false;
+        if (mountedTitlebar && !mountedTitlebar.contains(mutation.target)) return false;
         const isHostElement = (node) => node.nodeType === Node.ELEMENT_NODE &&
           node.getAttribute?.('data-agy-hans-ui') == null;
         return Array.prototype.some.call(mutation.addedNodes, isHostElement) ||
@@ -6544,6 +6635,7 @@ function translateTextValue(node) {
     if (/^data:/i.test(window.location?.href || '')) return;
     try { if (window.top !== window) return; } catch (_e) { return; }
 
+    ensureHansTheme();
     const onDocPointerDown = (e) => {
       const trigger = activeTriggerEl || currentTriggerButton();
       if (optionsMenu && !optionsMenu.contains(e.target) && e.target !== trigger) closeOptionsMenu();
@@ -6551,6 +6643,7 @@ function translateTextValue(node) {
     // 点击智能体侧栏等跨域子帧不会触发本页 pointerdown，窗口失焦时同样收起菜单。
     const onWindowBlur = () => closeOptionsMenu();
     const onKeyDown = (e) => {
+      if (e.key === 'Tab' && optionsMenu) closeOptionsMenu(true);
       if (e.key === 'Escape' && optionsMenu) {
         e.preventDefault();
         e.stopPropagation();
@@ -6566,7 +6659,6 @@ function translateTextValue(node) {
       updateToggleUI();
     };
 
-    ensureUiStyles();
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('blur', onWindowBlur);
     document.addEventListener('fullscreenchange', onViewportChange);
@@ -6588,9 +6680,8 @@ function translateTextValue(node) {
       closeOptionsMenu();
       unmountTitlebarButton();
       unmountFloatingButton();
-      if (typeof document.getElementById === 'function') {
-        document.getElementById(UI_STYLE_ID)?.remove();
-      }
+      hansThemeStyle?.remove();
+      hansThemeStyle = null;
       activeEntryMode = null;
       removeToggleUI = null;
     };
@@ -6690,7 +6781,7 @@ function translateTextValue(node) {
       characterData: true,
       attributes: true,
       // 监听容器身份变化。Settings 页面经常先挂载空节点，再异步补 class/id。
-      attributeFilter: ['aria-label', 'title', 'placeholder', 'alt', 'class', 'id', 'role', 'data-testid', 'data-markdown-root', 'data-bubble-side'],
+      attributeFilter: ['aria-label', 'title', 'placeholder', 'alt', 'class', 'id', 'role', 'data-testid', 'data-markdown-root', 'data-bubble-side', 'hidden'],
     });
     mountToggleUI();
   }
