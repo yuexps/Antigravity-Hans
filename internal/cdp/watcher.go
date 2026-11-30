@@ -451,11 +451,11 @@ func (w *sessionWatcher) isExiting() bool {
 	return w.exiting
 }
 
-func (w *sessionWatcher) beginExit(callerTargetID string) (int, int) {
+func (w *sessionWatcher) beginExit(callerTargetID string) (otherCount, restoredCount int, started bool) {
 	w.mu.Lock()
 	if w.exiting {
 		w.mu.Unlock()
-		return 0, 0
+		return 0, 0, false
 	}
 	w.exiting = true
 	var others []Target
@@ -481,7 +481,7 @@ func (w *sessionWatcher) beginExit(callerTargetID string) (int, int) {
 		}(t)
 	}
 	wg.Wait()
-	return len(others), restored
+	return len(others), restored, true
 }
 
 func (w *sessionWatcher) finishExit() {

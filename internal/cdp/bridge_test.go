@@ -26,9 +26,9 @@ func TestHandleBridgeActionRejectsArbitraryInput(t *testing.T) {
 			calledReveal = true
 			return nil
 		},
-		onExit: func(string) (int, int) {
+		onExit: func(string) (int, int, bool) {
 			calledExit = true
-			return 0, 0
+			return 0, 0, true
 		},
 	}
 
@@ -132,9 +132,13 @@ func TestWatcherBeginExitStopsFutureInjections(t *testing.T) {
 	w.knownTopTargets["t1"] = Target{ID: "t1", URL: "https://127.0.0.1:5000/"}
 	w.knownTopTargets["t2"] = Target{ID: "t2", URL: "https://127.0.0.1:5001/"} // unreachable
 
-	otherCount, restoredCount := w.beginExit("t1")
-	if otherCount != 1 || restoredCount != 0 {
+	otherCount, restoredCount, started := w.beginExit("t1")
+	if !started || otherCount != 1 || restoredCount != 0 {
 		t.Fatalf("unexpected counts: other=%d restored=%d", otherCount, restoredCount)
+	}
+	_, duplicate := handleBridgeAction(context.Background(), `{"id":"exit","action":"exitInjection"}`, "t2", defaultBridgeDeps(w.cfg, w.version, w.beginExit))
+	if duplicate.OK {
+		t.Fatal("a duplicate exit must not finish the running exit operation")
 	}
 	if !w.isExiting() {
 		t.Fatal("expected watcher to enter exiting state")
