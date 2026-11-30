@@ -25,32 +25,40 @@ type ProcSnapshot struct {
 	BundleModTime  time.Time
 }
 
+// processEntry 是进程枚举的轻量结果，只含主进程粗筛所需字段。
+type processEntry struct {
+	PID  int32
+	Name string
+}
+
 // Inspect 查看当前目标状态，只有确认主进程运行时才查询 TCP 监听端口。
 func Inspect(cfg app.Config) ProcSnapshot {
 	return inspect(context.Background(), cfg, "")
 }
 
 func inspect(ctx context.Context, cfg app.Config, lastExe string) ProcSnapshot {
-	procs, err := goprocess.ProcessesWithContext(ctx)
+	entries, err := listProcessEntries(ctx)
 	if err != nil {
 		return ProcSnapshot{}
 	}
 	var main process.MainProcess
 	var updaters []*goprocess.Process
-	for _, p := range procs {
+	for _, entry := range entries {
 		if ctx.Err() != nil {
 			return ProcSnapshot{}
 		}
-		rawName, err := p.Name()
-		if err != nil {
-			continue
-		}
-		name := strings.ToLower(rawName)
+		name := strings.ToLower(entry.Name)
 		switch {
 		case isUpdaterName(name):
-			updaters = append(updaters, p)
+			if p, err := goprocess.NewProcessWithContext(ctx, entry.PID); err == nil {
+				updaters = append(updaters, p)
+			}
 		case isMainProcessName(name, cfg):
-			if found, ok := process.ReadMainProcess(p, rawName, cfg); ok &&
+			p, err := goprocess.NewProcessWithContext(ctx, entry.PID)
+			if err != nil {
+				continue
+			}
+			if found, ok := process.ReadMainProcess(p, entry.Name, cfg); ok &&
 				(main.PID == 0 || found.StartedAt.Before(main.StartedAt) ||
 					(found.StartedAt.Equal(main.StartedAt) && found.PID < main.PID)) {
 				main = found

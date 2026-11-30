@@ -203,6 +203,20 @@ func TestAutoTerminateBackgroundProcesses(t *testing.T) {
 	}
 }
 
+// 关闭请求应锁定经校验的进程，而不是按映像名批量结束同名进程
+func TestGracefulQuitPIDsScopedToVerifiedProcess(t *testing.T) {
+	cfg, cmd, _ := startBackgroundFixture(t)
+	pids := gracefulQuitPIDs(cfg)
+	if len(pids) != 1 || pids[0] != int32(cmd.Process.Pid) {
+		t.Fatalf("unexpected graceful quit targets: %v", pids)
+	}
+	unmatched := cfg
+	unmatched.Exe = "no-such-app.exe"
+	if pids := gracefulQuitPIDs(unmatched); len(pids) != 0 {
+		t.Fatalf("unmatched config must not select processes: %v", pids)
+	}
+}
+
 func TestBackgroundCleanupInteractive(t *testing.T) {
 	expected := os.Getenv("AGY_HANS_TEST_BACKGROUND_PROMPT")
 	if expected != "accept" && expected != "decline" {

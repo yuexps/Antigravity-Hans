@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"sync"
+	"time"
 
 	"antigravity-hans/internal/app"
 )
@@ -13,8 +14,8 @@ type Phase string
 const (
 	PhaseIdle               Phase = "等待启动"
 	PhaseWatching           Phase = "已汉化"
-	PhaseUpdating           Phase = "等待更新完成..."
-	PhaseTakeover           Phase = "正在启用汉化..."
+	PhaseUpdating           Phase = "等待更新完成"
+	PhaseTakeover           Phase = "正在启用汉化"
 	PhaseSkippedLongRunning Phase = "已运行（未自动重启）"
 	PhaseSkippedUserExited  Phase = "已临时退出汉化"
 	PhaseSkippedAttachOnly  Phase = "等待汉化连接"
@@ -22,6 +23,9 @@ const (
 	PhaseCircuitOpen        Phase = "启用失败，稍后重试"
 	PhaseTakeoverFailed     Phase = "启用失败，等待下次启动"
 )
+
+// manualRequestTTL 是手动接管请求的有效期，避免过期请求在后续轮次误触发接管。
+const manualRequestTTL = 30 * time.Second
 
 // TargetStatus 是一个守护目标的最近观测。
 type TargetStatus struct {
@@ -39,9 +43,10 @@ type StatusSnapshot struct {
 }
 
 type targetControl struct {
-	status TargetStatus
-	wake   chan struct{}
-	manual bool
+	status       TargetStatus
+	wake         chan struct{}
+	manual       bool
+	manualExpire time.Time
 }
 
 // Controller 管理守护状态和外部接管请求。
@@ -118,7 +123,20 @@ func (c *Controller) TriggerTakeover(targetName string) {
 	defer c.mu.Unlock()
 	if target := c.target(targetName); target != nil {
 		target.manual = true
+		target.manualExpire = time.Now().Add(manualRequestTTL)
 		target.signal()
+	}
+}
+
+// dropManual 清除已消费或已失效的手动接管请求。
+func (c *Controller) dropManual(name string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if target := c.target(name); target != nil {
+		target.manual = false
 	}
 }
 
@@ -153,8 +171,10 @@ func (c *Controller) controls(name string) (auto, manual bool, wake <-chan struc
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if target := c.target(name); target != nil {
-		manual = target.manual
-		target.manual = false
+		manual = target.manual && time.Now().Before(target.manualExpire)
+		if !manual {
+			target.manual = false
+		}
 		wake = target.wake
 	}
 	return c.autoTakeover, manual, wake

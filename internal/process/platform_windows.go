@@ -4,6 +4,7 @@ package process
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
@@ -73,11 +74,54 @@ func gracefulQuitTimeout() time.Duration {
 	return 5 * time.Second
 }
 
-// requestGracefulQuit 通过不带 /F 的 taskkill 向应用主窗口发送关闭请求。
+// requestGracefulQuit 仅向经身份校验的主进程发送关闭请求，避免按映像名误杀同名进程。
 func requestGracefulQuit(cfg app.Config) error {
 	ctx, cancel := context.WithTimeout(context.Background(), gracefulQuitTimeout())
 	defer cancel()
-	return taskkill(ctx, "/IM", cfg.Exe)
+	pids := gracefulQuitPIDs(cfg)
+	if len(pids) == 0 {
+		return fmt.Errorf("未找到可关闭的 %s 主进程", cfg.Name)
+	}
+	for _, pid := range pids {
+		if err := taskkill(ctx, "/PID", strconv.Itoa(int(pid))); err != nil && isProcessAlive(pid) {
+			return err
+		}
+	}
+	return nil
+}
+
+// gracefulQuitPIDs 优先返回身份校验通过的主进程；无法校验时回退到同用户同名进程。
+func gracefulQuitPIDs(cfg app.Config) []int32 {
+	procs, err := goprocess.Processes()
+	if err != nil {
+		return nil
+	}
+	var verified, candidates []int32
+	for _, p := range procs {
+		name, err := p.Name()
+		if err != nil || !app.IsProcessMatch(name, "", cfg) {
+			continue
+		}
+		if found, ok := ReadMainProcess(p, name, cfg); ok {
+			verified = append(verified, found.PID)
+			continue
+		}
+		if IsCurrentUserProcess(p) {
+			if exe, err := p.Exe(); err == nil && app.IsProcessMatch(name, exe, cfg) {
+				candidates = append(candidates, p.Pid)
+			}
+		}
+	}
+	if len(verified) > 0 {
+		return verified
+	}
+	return candidates
+}
+
+// isProcessAlive 判断 PID 是否仍在运行，用于容忍关闭请求与进程退出之间的竞态。
+func isProcessAlive(pid int32) bool {
+	alive, err := goprocess.PidExists(pid)
+	return err == nil && alive
 }
 
 func taskkill(ctx context.Context, selector, target string) error {

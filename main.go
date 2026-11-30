@@ -120,7 +120,12 @@ func runDaemonTray(ctx context.Context, targets []app.Config, overlaySource stri
 		OpenLog:            daemonLogAction(),
 		Quit:               daemonCancel,
 	}, notify); err != nil {
+		// 托盘不可用时保持无界面守护，直到收到退出信号或守护结束。
 		fmt.Printf("[提示] 无法初始化或运行托盘: %v\n", err)
+		select {
+		case <-daemonCtx.Done():
+		case <-done:
+		}
 	}
 	daemonCancel()
 	<-done
