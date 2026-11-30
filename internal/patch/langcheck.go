@@ -157,15 +157,9 @@ func setIDELocale(locale string) error {
 		data, err := os.ReadFile(argvPath)
 		if err != nil {
 			if os.IsNotExist(err) {
-				// 自动创建父级目录
-				dir := filepath.Dir(argvPath)
-				if err := os.MkdirAll(dir, 0755); err != nil {
-					lastErr = fmt.Errorf("创建目录 %s 失败: %v", dir, err)
-					continue
-				}
-				// 写入初始的 json 配置
+				// 写入初始的 json 配置，父级目录缺失时自动创建
 				initialContent := fmt.Sprintf("{\n\t%s\n}\n", initialField)
-				if err := os.WriteFile(argvPath, []byte(initialContent), 0644); err != nil {
+				if err := writeFileAtomicCreate(filepath.Dir(argvPath), filepath.Base(argvPath), []byte(initialContent)); err != nil {
 					lastErr = fmt.Errorf("创建并写入 %s 失败: %v", argvPath, err)
 					continue
 				}
@@ -194,7 +188,7 @@ func setIDELocale(locale string) error {
 			content = before + "\n\t" + initialField + "\n" + content[lastBrace:]
 		}
 
-		if err := os.WriteFile(argvPath, []byte(content), 0644); err != nil {
+		if err := writeFileAtomic(filepath.Dir(argvPath), filepath.Base(argvPath), []byte(content)); err != nil {
 			lastErr = fmt.Errorf("写入 %s 失败: %v", argvPath, err)
 			continue
 		}

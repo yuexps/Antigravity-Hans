@@ -3186,3 +3186,40 @@ test('2.36.0 official marketplace and installed skill descriptions are localized
   assert.equal(translate('Antigravity for science highlights, and an overview of the main science plugins.'), '介绍 Antigravity 的科研功能和主要科研插件。');
   assert.equal(translate('Connect Antigravity to your ClickUp workspace — manage tasks, track time, and collaborate with your team without switching context.'), '将 Antigravity 连接到你的 ClickUp 工作区，无需切换界面即可管理任务、记录工时并协作。');
 });
+
+// 浮层配色应跟随宿主主题，而不是被系统偏好带偏
+function loadHansThemeApi() {
+  const api = { window: { addEventListener() {}, removeEventListener() {}, location: { pathname: '/', href: 'http://127.0.0.1/' } }, document: { readyState: 'loading' } };
+  vm.createContext(api);
+  vm.runInContext(source.replace('  function run() {', '  globalThis.applyHansThemeTokensForTest = applyHansThemeTokens; globalThis.detectHansColorSchemeForTest = detectHansColorScheme;\n  function run() {'), api);
+  return api;
+}
+
+function styleProbe() {
+  const style = { recorded: {}, setProperty(name, value) { style.recorded[name] = value; } };
+  return { style };
+}
+
+test('hans overlay colors follow the host theme instead of the system preference', () => {
+  const desktop = loadHansThemeApi();
+  desktop.document.documentElement = { dataset: { vscodeThemeKind: 'vscode-light' } };
+  desktop.document.body = { classList: { contains: (name) => name === 'vscode-light' } };
+  desktop.document.querySelector = () => null;
+  desktop.window.matchMedia = () => ({ matches: true });
+  const menu = styleProbe();
+  desktop.applyHansThemeTokensForTest(menu);
+  assert.equal(desktop.detectHansColorSchemeForTest(), 'light');
+  assert.equal(menu.style.colorScheme, 'light', '系统深色偏好不应覆盖应用浅色主题');
+  assert.equal(menu.style.recorded['--hans-surface'], '#ffffff');
+  assert.equal(menu.style.recorded['--hans-text'], '#17171a');
+
+  const ide = loadHansThemeApi();
+  ide.document.documentElement = { dataset: { vscodeThemeKind: 'vscode-dark' } };
+  ide.document.querySelector = (selector) => (selector === '.monaco-workbench' ? { kind: 'workbench' } : null);
+  ide.getComputedStyle = () => ({ getPropertyValue: (name) => (name === '--vscode-menu-background' ? ' #1f1f1f ' : '') });
+  const ideMenu = styleProbe();
+  ide.applyHansThemeTokensForTest(ideMenu);
+  assert.equal(ideMenu.style.colorScheme, 'dark');
+  assert.equal(ideMenu.style.recorded['--vscode-menu-background'], '#1f1f1f');
+  assert.equal(ideMenu.style.recorded['--hans-surface'], undefined, 'IDE 已提供主题变量时不应写入内置调色板');
+});

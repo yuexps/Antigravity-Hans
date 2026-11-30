@@ -381,6 +381,7 @@ func TestControllerManualTakeover(t *testing.T) {
 		{name: "越过已尝试标记和熔断", snaps: []ProcSnapshot{first, first, first, first}, phase: PhaseCircuitOpen, quitCount: 2,
 			opts: Options{CircuitFailureLimit: 1, ColdSettleDelay: time.Millisecond}, manualBypass: true},
 		{name: "更新器运行时拒绝", snaps: []ProcSnapshot{updating}, phase: PhaseUpdating, pretrigger: true},
+		{name: "更新器结束后消费保留请求", snaps: []ProcSnapshot{updating, updating, first, first, first}, phase: PhaseTakeover, quitCount: 1, pretrigger: true},
 		{name: "变化的实例拒绝", snaps: []ProcSnapshot{first, older}, phase: PhaseIdle, pretrigger: true},
 		{name: "已有 CDP 优先监视", snaps: []ProcSnapshot{ready}, phase: PhaseWatching, pretrigger: true},
 		{name: "仅连接模式拒绝", snaps: []ProcSnapshot{older}, phase: PhaseSkippedAttachOnly, pretrigger: true, opts: Options{AttachOnly: true}},
@@ -433,6 +434,42 @@ func TestControllerManualTakeover(t *testing.T) {
 				t.Fatalf("接管次数错误，得到 %d，期望 %d，调用 %v", quits, tc.quitCount, ops.calls)
 			}
 		})
+	}
+}
+
+// 手动接管请求在未被消费前应持续有效，清除后不再生效
+func TestControllerManualRequestLifecycle(t *testing.T) {
+	cfg, _ := controllerTestTarget(t)
+	ctrl := NewController([]app.Config{cfg}, "v-test")
+	ctrl.TriggerTakeover(cfg.Name)
+	for i := 0; i < 2; i++ {
+		if _, manual, _ := ctrl.controls(cfg.Name); !manual {
+			t.Fatalf("第 %d 次读取丢失手动请求", i+1)
+		}
+	}
+	ctrl.dropManual(cfg.Name)
+	if _, manual, _ := ctrl.controls(cfg.Name); manual {
+		t.Fatal("清除后手动请求仍然生效")
+	}
+}
+
+// 记录映射超过上限时只保留当前实例，避免长期运行无限增长
+func TestPrunePIDRecordsBoundsMaps(t *testing.T) {
+	skipped := map[int32]skippedInstance{}
+	attempted := map[int32]time.Time{}
+	started := time.Unix(10000, 0)
+	for pid := int32(1); pid <= pidRecordLimit+8; pid++ {
+		skipped[pid] = skippedInstance{started, PhaseSkippedLongRunning}
+		attempted[pid] = started
+	}
+	prunePIDRecords(skipped, attempted, 7)
+	if len(skipped) != 1 || len(attempted) != 1 || skipped[7].phase != PhaseSkippedLongRunning {
+		t.Fatalf("修剪结果不符: skipped=%d attempted=%d", len(skipped), len(attempted))
+	}
+	small := map[int32]skippedInstance{3: {started, PhasePaused}}
+	prunePIDRecords(small, map[int32]time.Time{3: started}, 7)
+	if len(small) != 1 {
+		t.Fatal("未超上限时不应清理记录")
 	}
 }
 

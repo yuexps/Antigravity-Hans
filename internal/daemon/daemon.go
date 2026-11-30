@@ -106,6 +106,9 @@ type skippedInstance struct {
 	phase     Phase
 }
 
+// pidRecordLimit 是 PID 记录映射的上限，超出后仅保留当前实例。
+const pidRecordLimit = 32
+
 type takeoverInterrupted struct{}
 
 func (takeoverInterrupted) Error() string { return "自动接管状态已变更" }
@@ -148,6 +151,7 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 		if ctx.Err() != nil {
 			return
 		}
+		prunePIDRecords(skippedPIDs, attemptedPIDs, snap.MainPID)
 		if snap.UpdaterRunning {
 			recoverUntil = now.Add(opts.RecoverWindow)
 		}
@@ -185,6 +189,7 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 			continue
 		}
 		if snap.CDPPort > 0 {
+			s.Controller.dropManual(cfg.Name)
 			lastBundleModTime = snap.BundleModTime
 			recoverUntil = time.Time{}
 			circuit = takeoverCircuit{}
@@ -210,6 +215,7 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 			continue
 		}
 		if opts.AttachOnly {
+			s.Controller.dropManual(cfg.Name)
 			skippedPIDs[snap.MainPID] = skippedInstance{snap.StartedAt, PhaseSkippedAttachOnly}
 			report(PhaseSkippedAttachOnly, snap)
 			fmt.Printf("[提示] %s 未开启调试端口，仅连接模式会等待下次启动。\n", cfg.Name)
@@ -257,6 +263,7 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 		}
 		if !confirmed.Running || confirmed.MainPID != snap.MainPID || !confirmed.StartedAt.Equal(snap.StartedAt) ||
 			confirmed.MainExe != snap.MainExe || confirmed.CDPPort > 0 || confirmed.UpdaterRunning {
+			s.Controller.dropManual(cfg.Name)
 			continue
 		}
 		report(PhaseTakeover, confirmed)
@@ -265,6 +272,7 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 			continue
 		}
 		attemptedPIDs[confirmed.MainPID] = confirmed.StartedAt
+		s.Controller.dropManual(cfg.Name)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -280,6 +288,23 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 		}
 		lastBundleModTime = confirmed.BundleModTime
 		circuit = takeoverCircuit{}
+	}
+}
+
+// prunePIDRecords 在记录过多时清理当前实例之外的条目，避免 PID 复用让映射无限增长。
+func prunePIDRecords(skippedPIDs map[int32]skippedInstance, attemptedPIDs map[int32]time.Time, current int32) {
+	if len(skippedPIDs) <= pidRecordLimit && len(attemptedPIDs) <= pidRecordLimit {
+		return
+	}
+	for pid := range skippedPIDs {
+		if pid != current {
+			delete(skippedPIDs, pid)
+		}
+	}
+	for pid := range attemptedPIDs {
+		if pid != current {
+			delete(attemptedPIDs, pid)
+		}
 	}
 }
 

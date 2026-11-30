@@ -495,16 +495,51 @@
     '--vscode-menu-border', '--vscode-list-hoverBackground', '--vscode-focusBorder',
     '--vscode-textLink-foreground', '--vscode-errorForeground',
   ];
+  const hansThemePalette = {
+    light: {
+      surface: '#ffffff', text: '#17171a', muted: '#4b4b55', border: '#d6d6db', hover: '#eeeef1',
+      focus: '#1555ad', selected: '#174f9e', danger: '#a32118', success: '#176237', warning: '#794900',
+    },
+    dark: {
+      surface: '#202124', text: '#e8eaed', muted: '#bdc1c6', border: '#5f6368', hover: '#35363a',
+      focus: '#a8c7fa', selected: '#a8c7fa', danger: '#ffb4ab', success: '#a1d8b2', warning: '#fde293',
+    },
+  };
   function applyHansThemeTokens(el) {
-    if (!el?.style || typeof getComputedStyle !== 'function' || typeof document.querySelector !== 'function') return;
-    const root = document.querySelector('.monaco-workbench');
-    if (!root) return;
-    const computed = getComputedStyle(root);
-    if (typeof computed.getPropertyValue !== 'function') return;
-    for (const name of hansThemeTokens) {
-      const value = computed.getPropertyValue(name).trim();
-      if (value) el.style.setProperty(name, value);
+    if (!el?.style) return;
+    const scheme = detectHansColorScheme();
+    if (scheme) el.style.colorScheme = scheme;
+    const root = typeof document.querySelector === 'function' ? document.querySelector('.monaco-workbench') : null;
+    if (root && typeof getComputedStyle === 'function' && typeof getComputedStyle(root).getPropertyValue === 'function') {
+      const computed = getComputedStyle(root);
+      let hasSurface = false;
+      for (const name of hansThemeTokens) {
+        const value = computed.getPropertyValue(name).trim();
+        if (!value) continue;
+        el.style.setProperty(name, value);
+        if (name === '--vscode-menu-background') hasSurface = true;
+      }
+      if (hasSurface) return;
     }
+    const palette = hansThemePalette[scheme] || hansThemePalette.light;
+    for (const [key, value] of Object.entries(palette)) el.style.setProperty(`--hans-${key}`, value);
+  }
+
+  // 宿主未暴露 VS Code 主题变量时用内置调色板，避免 light-dark() 按系统偏好猜错亮暗。
+  function detectHansColorScheme() {
+    const kind = String(document.documentElement?.dataset?.vscodeThemeKind || '');
+    if (kind.includes('dark')) return 'dark';
+    if (kind.includes('light')) return 'light';
+    const probe = (typeof document.querySelector === 'function' && document.querySelector('.monaco-workbench')) || document.body;
+    const classes = probe?.classList;
+    if (classes && typeof classes.contains === 'function') {
+      if (['vscode-dark', 'vs-dark', 'theme-dark', 'hc-black'].some((name) => classes.contains(name))) return 'dark';
+      if (['vscode-light', 'vs', 'theme-light', 'hc-light'].some((name) => classes.contains(name))) return 'light';
+    }
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light';
+    }
+    return null;
   }
 
   function showTransientToast(message) {

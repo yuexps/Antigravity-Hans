@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -224,36 +223,20 @@ func Install(cfg app.Config, inst AppInstance, overlaySource string) bool {
 		if _, err := os.Stat(productBak); os.IsNotExist(err) {
 			if err := copyFile(productJSONPath, productBak); err != nil {
 				fmt.Printf("[错误] 备份 product.json 失败: %v\n", err)
-			} else {
-				fmt.Printf("[成功] 已创建备份: %s\n", productBak)
+				return false
 			}
+			fmt.Printf("[成功] 已创建备份: %s\n", productBak)
 		}
 
-		rawJSON, err := os.ReadFile(productJSONPath)
+		updated, err := updateProductChecksums(productJSONPath, workbenchDir, htmlFiles)
 		if err != nil {
-			fmt.Printf("[错误] 读取 product.json 失败: %v\n", err)
+			fmt.Printf("[错误] 更新 product.json 校验和失败: %v\n", err)
+			return false
+		}
+		if updated {
+			fmt.Println("[成功] 已更新 product.json 校验和")
 		} else {
-			var productData map[string]interface{}
-			if err := json.Unmarshal(rawJSON, &productData); err == nil {
-				if checksums, ok := productData["checksums"].(map[string]interface{}); ok {
-					for _, htmlName := range htmlFiles {
-						htmlPath := filepath.Join(workbenchDir, htmlName)
-						if data, err := os.ReadFile(htmlPath); err == nil {
-							sum := sha256.Sum256(data)
-							b64 := base64.StdEncoding.EncodeToString(sum[:])
-							b64 = strings.TrimRight(b64, "=")
-							key := "vs/code/electron-browser/workbench/" + htmlName
-							checksums[key] = b64
-						}
-					}
-					productData["checksums"] = checksums
-				}
-				if out, err := json.MarshalIndent(productData, "", "\t"); err == nil {
-					if err := os.WriteFile(productJSONPath, out, 0644); err == nil {
-						fmt.Println("[成功] 已更新 product.json 校验和")
-					}
-				}
-			}
+			fmt.Println("[提示] product.json 无 checksums 字段，跳过校验和更新")
 		}
 	}
 
@@ -382,12 +365,64 @@ func writePatchOverlay(workbenchDir, overlaySource string) error {
 }
 
 func writePatchFile(workbenchDir, name string, data []byte) error {
-	root, err := os.OpenRoot(workbenchDir)
+	return writeFileAtomic(workbenchDir, name, data)
+}
+
+// writeFileAtomic 在已存在目录的受限根内原子写入普通文件。
+func writeFileAtomic(dir, name string, data []byte) error {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 	return safeio.WriteRootFileAtomic(root, name, data, 0644)
+}
+
+// writeFileAtomicCreate 自动创建缺失目录后原子写入普通文件。
+func writeFileAtomicCreate(dir, name string, data []byte) error {
+	root, err := safeio.OpenOrCreateDirectory(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return safeio.WriteRootFileAtomic(root, name, data, 0644)
+}
+
+// updateProductChecksums 重算 HTML 校验和并原子写回 product.json；无 checksums 字段时返回 false。
+func updateProductChecksums(productJSONPath, workbenchDir string, htmlFiles []string) (bool, error) {
+	rawJSON, err := os.ReadFile(productJSONPath)
+	if err != nil {
+		return false, err
+	}
+	var productData map[string]interface{}
+	if err := json.Unmarshal(rawJSON, &productData); err != nil {
+		return false, err
+	}
+	checksums, ok := productData["checksums"].(map[string]interface{})
+	if !ok {
+		return false, nil
+	}
+	for _, htmlName := range htmlFiles {
+		data, err := os.ReadFile(filepath.Join(workbenchDir, htmlName))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		sum := sha256.Sum256(data)
+		b64 := strings.TrimRight(base64.StdEncoding.EncodeToString(sum[:]), "=")
+		checksums["vs/code/electron-browser/workbench/"+htmlName] = b64
+	}
+	productData["checksums"] = checksums
+	out, err := json.MarshalIndent(productData, "", "\t")
+	if err != nil {
+		return false, err
+	}
+	if err := writeFileAtomic(filepath.Dir(productJSONPath), filepath.Base(productJSONPath), out); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Uninstall 还原静态汉化补丁。
@@ -430,7 +465,7 @@ func Uninstall(cfg app.Config, inst AppInstance) bool {
 				if err == nil && strings.Contains(string(content), scriptTag) {
 					html := strings.Replace(string(content), scriptTag+"\n", "", 1)
 					html = strings.Replace(html, scriptTag, "", 1)
-					if err := os.WriteFile(htmlPath, []byte(html), 0644); err == nil {
+					if err := writePatchFile(workbenchDir, htmlName, []byte(html)); err == nil {
 						fmt.Printf("[成功] 清除了 %s 中的注入标签\n", htmlName)
 						restored = true
 					} else {
@@ -513,22 +548,11 @@ func patchPermissionHintForOS(goos string) string {
 	}
 }
 
-// copyFile 拷贝文件
+// copyFile 通过受限根原子写入复制普通文件。
 func copyFile(src, dst string) error {
-	in, err := os.Open(src)
+	data, err := os.ReadFile(src)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
-
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-
-	if _, err := io.Copy(out, in); err != nil {
-		return err
-	}
-	return out.Sync()
+	return writeFileAtomic(filepath.Dir(dst), filepath.Base(dst), data)
 }

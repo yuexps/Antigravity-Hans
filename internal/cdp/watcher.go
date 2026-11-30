@@ -91,11 +91,6 @@ func getBrowserWSURLContext(ctx context.Context, port int) (string, error) {
 	return validated, nil
 }
 
-// Watch 基于 CDP 监听应用页面事件并自动维持汉化注入，同时向页面提供受控管理桥接。
-func Watch(cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex) {
-	WatchContext(context.Background(), cfg, overlaySource, version, injectedSet, mu)
-}
-
 // WatchResult 记录汉化监视是否由页面上的退出操作结束。
 type WatchResult struct {
 	UserExited bool

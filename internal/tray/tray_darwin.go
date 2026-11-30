@@ -71,8 +71,7 @@ func Run(ctx context.Context, handlers Handlers, notify <-chan struct{}) error {
 	}
 	// 已注册的 Objective-C 类在进程内继续有效，Cocoa 也随进程保持加载。
 	if _, err := purego.Dlopen(cocoaPath, purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
-		<-ctx.Done()
-		return nil
+		return fmt.Errorf("加载 Cocoa 框架失败: %w", err)
 	}
 	registration := darwinDelegateClass{}
 	class, err := registration.register()
