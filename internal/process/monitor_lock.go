@@ -79,7 +79,19 @@ func readLockPID(path string) (int32, bool) {
 }
 
 func readMonitorIdentity(path string) (monitorIdentity, bool) {
-	data, info, err := safeio.ReadRegularFile(path, 4096)
+	root, err := safeio.OpenDirectory(filepath.Dir(path))
+	if err != nil {
+		return monitorIdentity{}, false
+	}
+	defer root.Close()
+	if dir, err := root.Stat("."); err != nil || safeio.VerifyMonitorStorage(dir) != nil {
+		return monitorIdentity{}, false
+	}
+	return readMonitorIdentityAt(root, filepath.Base(path))
+}
+
+func readMonitorIdentityAt(root *os.Root, name string) (monitorIdentity, bool) {
+	data, info, err := safeio.ReadRootRegularFile(root, name, 4096)
 	if err != nil {
 		return monitorIdentity{}, false
 	}
@@ -124,11 +136,7 @@ func isMonitorExecutable(exe, self string) bool {
 // OS 文件锁持有到监视器退出；状态文件不可写时拒绝启动。
 func AcquireMonitorLock(cfg app.Config) (func(), bool) {
 	path := monitorLockPath(cfg)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		fmt.Printf("[错误] 无法创建监视器状态目录: %v\n", err)
-		return nil, false
-	}
-	root, err := os.OpenRoot(filepath.Dir(path))
+	root, err := safeio.OpenOrCreateDirectory(filepath.Dir(path))
 	if err != nil {
 		fmt.Printf("[错误] 无法打开状态目录: %v\n", err)
 		return nil, false
@@ -175,7 +183,7 @@ func AcquireMonitorLock(cfg app.Config) (func(), bool) {
 	}
 	closeLock := func() { _ = safeio.UnlockFile(f); _ = f.Close() }
 
-	if identity, ok := readMonitorIdentity(path); ok {
+	if identity, ok := readMonitorIdentityAt(root, name); ok {
 		pid := identity.PID
 		if alive, _ := goprocess.PidExists(pid); alive && isOwnMonitor(pid) && matchesMonitorIdentity(identity) {
 			fmt.Printf("[提示] 检测到 %s 的汉化监视器已在运行 (PID: %d)，本次不再重复启动。\n", cfg.Name, pid)
@@ -218,9 +226,19 @@ func AcquireMonitorLock(cfg app.Config) (func(), bool) {
 	return func() { once.Do(func() { _ = f.Truncate(0); closeLock() }) }, true
 }
 
+// ReadActiveMonitor 只读检查监视器记录及对应的进程身份。
+func ReadActiveMonitor(cfg app.Config) (pid int32, running bool) {
+	identity, ok := readMonitorIdentity(monitorLockPath(cfg))
+	if !ok || !isActiveMonitor(identity) {
+		return 0, false
+	}
+	return identity.PID, true
+}
+
 // StopMonitors 结束由本工具启动的汉化监视器进程；不会结束被汉化的应用本身。
 func StopMonitors(cfgs []app.Config) {
 	stopped := 0
+	seen := make(map[int32]bool)
 	for _, cfg := range cfgs {
 		path := monitorLockPath(cfg)
 		identity, ok := readMonitorIdentity(path)
@@ -228,11 +246,10 @@ func StopMonitors(cfgs []app.Config) {
 			continue
 		}
 		pid := identity.PID
-		if alive, _ := goprocess.PidExists(pid); !alive {
+		if seen[pid] || pid == int32(os.Getpid()) {
 			continue
 		}
-		if !isOwnMonitor(pid) || !matchesMonitorIdentity(identity) {
-			fmt.Printf("[警告] PID %d 已不是本工具的监视器（PID 可能被复用），已跳过。\n", pid)
+		if !isActiveMonitor(identity) {
 			continue
 		}
 		p, err := os.FindProcess(int(pid))
@@ -240,7 +257,10 @@ func StopMonitors(cfgs []app.Config) {
 			fmt.Printf("[错误] 无法定位 %s 的监视器 (PID: %d): %v\n", cfg.Name, pid, err)
 			continue
 		}
-		if err := p.Kill(); err != nil {
+		seen[pid] = true
+		err = stopMonitor(p, func() bool { return isActiveMonitor(identity) })
+		_ = p.Release()
+		if err != nil {
 			fmt.Printf("[错误] 结束 %s 的监视器 (PID: %d) 失败: %v\n", cfg.Name, pid, err)
 			continue
 		}
@@ -252,6 +272,12 @@ func StopMonitors(cfgs []app.Config) {
 		fmt.Println("[提示] 未发现正在运行的汉化监视器。")
 	}
 	fmt.Println("[提示] 被汉化应用的调试端口会保留到该应用退出为止。")
+}
+
+func isActiveMonitor(identity monitorIdentity) bool {
+	p, err := goprocess.NewProcess(identity.PID)
+	return err == nil && IsCurrentUserProcess(p) && !app.IsLinuxZombie(p) &&
+		isOwnMonitor(identity.PID) && matchesMonitorIdentity(identity)
 }
 
 func matchesMonitorIdentity(identity monitorIdentity) bool {

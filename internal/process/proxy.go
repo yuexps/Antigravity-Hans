@@ -1,6 +1,7 @@
 package process
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -21,11 +22,16 @@ type LaunchProxy struct {
 
 // DetectLaunchProxy 重新读取当前代理设置，并检查各代理端口能否连接。
 func DetectLaunchProxy() (LaunchProxy, error) {
+	return DetectLaunchProxyContext(context.Background())
+}
+
+// DetectLaunchProxyContext 读取代理设置，并允许调用方取消连通性检查。
+func DetectLaunchProxyContext(ctx context.Context) (LaunchProxy, error) {
 	proxy, err := readLaunchProxy()
 	if err != nil {
 		return LaunchProxy{}, err
 	}
-	if err := proxy.checkReachable(); err != nil {
+	if err := proxy.checkReachableContext(ctx); err != nil {
 		return LaunchProxy{}, err
 	}
 	return proxy, nil
@@ -161,7 +167,12 @@ func (p LaunchProxy) chromiumRules() string {
 }
 
 func (p LaunchProxy) checkReachable() error {
+	return p.checkReachableContext(context.Background())
+}
+
+func (p LaunchProxy) checkReachableContext(ctx context.Context) error {
 	checked := make(map[string]bool)
+	dialer := net.Dialer{Timeout: 2 * time.Second}
 	for _, endpoint := range []string{p.http, p.https, p.all} {
 		if endpoint == "" {
 			continue
@@ -170,7 +181,7 @@ func (p LaunchProxy) checkReachable() error {
 		if checked[addr] {
 			continue
 		}
-		conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+		conn, err := dialer.DialContext(ctx, "tcp", addr)
 		if err != nil {
 			return fmt.Errorf("%s %s 无法连接，请检查代理程序是否运行：%w", p.source, endpoint, err)
 		}

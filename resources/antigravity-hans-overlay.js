@@ -5485,6 +5485,17 @@ function translateTextValue(node) {
     broadcastPreferenceState();
   }
 
+  // IDE 智能体面板的注入路由（与主进程、桥接注入白名单一致），用于识别需要跟随工作台语言偏好的子帧。
+  const ideAgentStaticRoutes = new Set([
+    '/', '/settings-standalone', '/terminal-standalone', '/history', '/multi', '/new-project', '/artifact',
+  ]);
+  const ideAgentDynamicRouteRe = /^(?:\/c\/[A-Za-z0-9_-]+|\/forked\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+|\/view\/[A-Za-z0-9_-]+|\/battle\/[A-Za-z0-9_-]+|\/sidecars\/(?:triggers\/)?[A-Za-z0-9._-]+|\/customizations(?:\/browse|\/(?:plugins|sidecars)\/[A-Za-z0-9._-]+|\/marketplaces\/[A-Za-z0-9._-]+\/(?:plugins|skills|bundles)\/[A-Za-z0-9._-]+)?)$/;
+
+  function isIdeAgentRoute(pathname) {
+    if (ideAgentStaticRoutes.has(pathname)) return true;
+    return !pathname.includes('..') && ideAgentDynamicRouteRe.test(pathname);
+  }
+
   // IDE 的智能体 iframe 与工作台属于不同来源，不能依赖跨来源 storage 事件。
   // 父窗口只响应本机 iframe 的状态请求；子页面只接受来自顶层窗口的状态。
   const preferencePeers = new Map();
@@ -5506,8 +5517,7 @@ function translateTextValue(node) {
     const isFrame = !!topWindow && topWindow !== window;
     const isWorkbench = !isFrame && /\/(?:workbench|workbench-jetski-agent)\.html$/.test(window.location?.pathname || '');
     const isAgentFrame = isFrame && window.location?.protocol === 'http:' &&
-      window.location?.hostname === '127.0.0.1' &&
-      (window.location.pathname === '/' || window.location.pathname === '/settings-standalone');
+      window.location?.hostname === '127.0.0.1' && isIdeAgentRoute(window.location?.pathname || '');
     const onStorage = (e) => {
       if (e.key === LANG_KEY) setLang(e.newValue, false);
       else if (e.key === ENGLISH_LABELS_KEY) setEnglishLabels(e.newValue === '1', false);
@@ -5637,6 +5647,27 @@ function translateTextValue(node) {
   }
 
   // ===== 双入口（标题栏「汉化 ▾」 / 由 nokiy 在 PR #17 贡献的可拖动「中 / EN」悬浮圆钮）与共用菜单 =====
+  const UI_STYLE_ID = 'antigravity-hans-ui-style';
+
+  // 悬停与键盘焦点使用不同层级：悬停为次级底色且不改文字色，焦点才用选中底色。
+  function ensureUiStyles() {
+    if (!document.body) return null;
+    const existing = typeof document.getElementById === 'function' ? document.getElementById(UI_STYLE_ID) : null;
+    if (existing) return existing;
+    const style = document.createElement('style');
+    style.id = UI_STYLE_ID;
+    style.textContent = [
+      '[data-agy-hans-row]:hover{background-color:var(--agy-hans-hover-bg,rgba(255,255,255,0.06)) !important;}',
+      '[data-agy-hans-row][data-agy-hans-checked]{background-image:linear-gradient(var(--agy-hans-accent,#8ab4f8),var(--agy-hans-accent,#8ab4f8));background-size:2px 62%;background-position:2px center;background-repeat:no-repeat;}',
+      '[data-agy-hans-row][data-agy-hans-checked] [data-agy-hans-primary]{font-weight:600;}',
+      '[data-agy-hans-kbd] [data-agy-hans-row]:focus{background-color:var(--agy-hans-focus-bg,rgba(255,255,255,0.12)) !important;color:var(--agy-hans-focus-fg,inherit) !important;}',
+      '[data-agy-hans-kbd] [data-agy-hans-row]:focus [data-agy-hans-focus-fg]{color:var(--agy-hans-focus-fg,inherit) !important;}',
+      '[data-agy-hans-titlebar]:hover{background-color:var(--agy-hans-hover-bg) !important;}',
+    ].join('\n');
+    document.body.appendChild(style);
+    return style;
+  }
+
   let toggleButton = null;
   let titlebarButton = null;
   let entrySyncTimer = null;
@@ -6007,37 +6038,70 @@ function translateTextValue(node) {
     });
   }
 
-  function openOptionsMenu(triggerEl) {
+  function openOptionsMenu(triggerEl, viaKeyboard = false) {
     const trigger = triggerEl || currentTriggerButton();
     if (!trigger) return;
     if (optionsMenu) { closeOptionsMenu(); return; }
     activeTriggerEl = trigger;
+    // 主题变量只定义在 .monaco-workbench 作用域内，菜单挂在 body 上取不到，这里先解析成具体色值再写入。
+    const themeRoot = document.querySelector ? document.querySelector('.monaco-workbench') : null;
+    const themeRootStyle = themeRoot ? getComputedStyle(themeRoot) : null;
+    const themeColor = (name, fallback) => {
+      if (!themeRootStyle || typeof themeRootStyle.getPropertyValue !== 'function') return fallback;
+      return themeRootStyle.getPropertyValue(name).trim() || fallback;
+    };
+    const theme = {
+      background: themeColor('--vscode-menu-background', 'rgba(32,33,36,0.96)'),
+      foreground: themeColor('--vscode-menu-foreground', '#e8eaed'),
+      border: themeColor('--vscode-menu-border', 'rgba(255,255,255,0.14)'),
+      separator: themeColor('--vscode-menu-separatorBackground', 'rgba(255,255,255,0.12)'),
+      highlight: themeColor('--vscode-menu-selectionBackground', 'rgba(255,255,255,0.08)'),
+      highlightForeground: themeColor('--vscode-menu-selectionForeground', '#e8eaed'),
+      hover: themeColor('--vscode-list-hoverBackground', 'rgba(255,255,255,0.06)'),
+      accent: themeColor('--vscode-focusBorder', '#8ab4f8'),
+      muted: themeColor('--vscode-descriptionForeground', 'rgba(232,234,237,0.65)'),
+      danger: themeColor('--vscode-errorForeground', '#f6aea9'),
+    };
     const menu = document.createElement('div');
     menu.setAttribute('data-agy-hans-ui', '');
     menu.setAttribute('role', 'menu');
     Object.assign(menu.style, {
       position: 'fixed', zIndex: '2147483647', minWidth: '236px', maxWidth: '296px', padding: '6px',
-      borderRadius: '10px', background: 'rgba(32,33,36,0.96)', color: '#e8eaed',
-      border: '1px solid rgba(255,255,255,0.14)', boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+      boxSizing: 'border-box',
+      borderRadius: '10px', background: theme.background, color: theme.foreground,
+      border: '1px solid ' + theme.border, boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
       font: '13px/1.4 system-ui, -apple-system, sans-serif', userSelect: 'none',
     });
     menu.style.setProperty('-webkit-app-region', 'no-drag');
+    menu.style.setProperty('--agy-hans-hover-bg', theme.hover);
+    menu.style.setProperty('--agy-hans-focus-bg', theme.highlight);
+    menu.style.setProperty('--agy-hans-focus-fg', theme.highlightForeground);
+    menu.style.setProperty('--agy-hans-accent', theme.accent);
+
+    // 键盘导航进入焦点态；指针一旦移动就退出，避免焦点行与悬停行同时高亮。
+    menu.addEventListener('keydown', () => {
+      menu.setAttribute('data-agy-hans-kbd', '');
+      if (!rows.includes(document.activeElement)) rows[0]?.focus?.({ preventScroll: true });
+    }, true);
+    menu.addEventListener('pointermove', () => menu.removeAttribute('data-agy-hans-kbd'), true);
+    menu.addEventListener('pointerdown', () => menu.removeAttribute('data-agy-hans-kbd'), true);
+    // 点击菜单自身空白区域（非条目）同样关闭。
+    menu.addEventListener('pointerdown', (e) => {
+      if (!e.target?.closest?.('[data-agy-hans-row]')) closeOptionsMenu();
+    }, true);
 
     const rows = [];
     const makeRow = (role, onSelect) => {
       const row = document.createElement('div');
       row.setAttribute('role', role);
+      row.setAttribute('data-agy-hans-row', '');
       row.tabIndex = 0;
       Object.assign(row.style, { display: 'flex', alignItems: 'flex-start', gap: '8px', padding: '7px 8px', borderRadius: '6px', cursor: 'pointer', outline: 'none' });
       const mark = document.createElement('span');
-      Object.assign(mark.style, { width: '16px', flex: '0 0 16px', textAlign: 'center' });
+      mark.setAttribute('data-agy-hans-focus-fg', '');
+      Object.assign(mark.style, { width: '16px', flex: '0 0 16px', textAlign: 'center', fontSize: '12px', lineHeight: '18px', color: theme.muted });
       const body = document.createElement('span');
       row.append(mark, body);
-      const highlight = (on) => { row.style.background = on ? 'rgba(255,255,255,0.08)' : 'transparent'; };
-      row.addEventListener('pointerenter', () => highlight(true));
-      row.addEventListener('pointerleave', () => highlight(document.activeElement === row));
-      row.addEventListener('focus', () => highlight(true));
-      row.addEventListener('blur', () => highlight(false));
       row.addEventListener('click', (e) => { e.stopPropagation(); onSelect(); });
       row.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onSelect(); }
@@ -6051,37 +6115,55 @@ function translateTextValue(node) {
     };
     const makeDivider = () => {
       const divider = document.createElement('div');
-      Object.assign(divider.style, { height: '1px', margin: '4px 6px', background: 'rgba(255,255,255,0.12)' });
+      Object.assign(divider.style, { height: '1px', margin: '4px 6px', background: theme.separator });
       return divider;
+    };
+    const makeHint = (text) => {
+      const el = document.createElement('div');
+      el.textContent = text;
+      el.setAttribute('data-agy-hans-focus-fg', '');
+      Object.assign(el.style, { fontSize: '11px', color: theme.muted, marginTop: '2px' });
+      return el;
     };
 
     const zh = makeRow('menuitemradio', () => setLang('zh'));
     zh.body.textContent = '中文';
+    zh.body.setAttribute('data-agy-hans-primary', '');
     const en = makeRow('menuitemradio', () => setLang('en'));
     en.body.textContent = 'English';
+    en.body.setAttribute('data-agy-hans-primary', '');
 
     const labels = makeRow('menuitemcheckbox', () => setEnglishLabels(!englishLabels));
-    const title = document.createElement('div');
-    title.textContent = '选项名保留英文';
-    const hint = document.createElement('div');
-    hint.textContent = '权限模式、模型等级等保留英文，说明仍为中文（中文状态下生效）';
-    Object.assign(hint.style, { fontSize: '11px', opacity: '0.65', marginTop: '2px' });
-    labels.body.append(title, hint);
+    const labelsTitle = document.createElement('div');
+    labelsTitle.textContent = '选项名保留英文';
+    labelsTitle.setAttribute('data-agy-hans-primary', '');
+    labels.body.append(labelsTitle, makeHint('权限模式与模型档位保留英文（仅中文界面生效）'));
 
     const posTitlebar = makeRow('menuitemradio', () => setEntryPos('titlebar'));
-    const posTitlebarLabel = document.createElement('div');
-    posTitlebarLabel.textContent = '标题栏（汉化 ▾）';
-    const posTitlebarHint = document.createElement('div');
-    Object.assign(posTitlebarHint.style, { fontSize: '11px', opacity: '0.65', marginTop: '2px' });
-    posTitlebar.body.append(posTitlebarLabel, posTitlebarHint);
-
+    posTitlebar.body.textContent = '标题栏（汉化 ▾）';
+    posTitlebar.body.setAttribute('data-agy-hans-primary', '');
     const posFloating = makeRow('menuitemradio', () => setEntryPos('floating'));
     posFloating.body.textContent = '悬浮圆钮（中 / EN）';
+    posFloating.body.setAttribute('data-agy-hans-primary', '');
+    // 入口说明默认隐藏，仅在自动回退圆钮时出现，避免与悬停项混淆。
+    const entryHint = document.createElement('div');
+    entryHint.setAttribute('data-agy-hans-focus-fg', '');
+    Object.assign(entryHint.style, { padding: '0 8px 4px 32px', fontSize: '11px', color: theme.muted });
 
     const checkUpdateRow = makeRow('menuitem', () => { closeOptionsMenu(); showCheckUpdateDialog(); });
-    checkUpdateRow.body.textContent = '检查汉化更新';
+    const updateLabel = document.createElement('span');
+    updateLabel.textContent = '检查汉化更新';
+    updateLabel.setAttribute('data-agy-hans-primary', '');
+    const updateVersion = document.createElement('span');
+    updateVersion.setAttribute('data-agy-hans-focus-fg', '');
+    Object.assign(updateVersion.style, { marginLeft: 'auto', paddingLeft: '12px', fontSize: '11px', color: theme.muted, whiteSpace: 'nowrap' });
+    Object.assign(checkUpdateRow.body.style, { display: 'flex', alignItems: 'center', flex: '1 1 auto', minWidth: '0' });
+    checkUpdateRow.body.append(updateLabel, updateVersion);
+
     const exitRow = makeRow('menuitem', () => { closeOptionsMenu(); showExitInjectionDialog(); });
     exitRow.body.textContent = '退出汉化注入';
+    exitRow.body.setAttribute('data-agy-hans-focus-fg', '');
+    exitRow.body.style.color = theme.danger;
     const aboutRow = makeRow('menuitem', () => { closeOptionsMenu(); showAboutDialog(); });
     aboutRow.body.textContent = '关于 Antigravity-Hans';
 
@@ -6090,25 +6172,33 @@ function translateTextValue(node) {
       makeDivider(),
       labels.row,
       makeDivider(),
-      posTitlebar.row, posFloating.row,
+      posTitlebar.row, posFloating.row, entryHint,
       makeDivider(),
       checkUpdateRow.row, exitRow.row, aboutRow.row,
     );
 
+    // 选中项用强调色标记与左侧强调条；单选 ●/○、复选 ✓ 保持同一字族与字重。
+    const setMark = (item, on, onGlyph, offGlyph) => {
+      item.mark.textContent = on ? onGlyph : offGlyph;
+      item.mark.style.color = on ? theme.accent : theme.muted;
+      if (on) item.row.setAttribute('data-agy-hans-checked', '');
+      else item.row.removeAttribute('data-agy-hans-checked');
+    };
     refreshMenu = () => {
-      zh.mark.textContent = lang === 'zh' ? '●' : '○';
-      en.mark.textContent = lang === 'en' ? '●' : '○';
+      setMark(zh, lang === 'zh', '●', '○');
+      setMark(en, lang === 'en', '●', '○');
+      setMark(labels, englishLabels, '✓', '');
+      setMark(posTitlebar, entryPos === 'titlebar', '●', '○');
+      setMark(posFloating, entryPos === 'floating', '●', '○');
       zh.row.setAttribute('aria-checked', String(lang === 'zh'));
       en.row.setAttribute('aria-checked', String(lang === 'en'));
-      labels.mark.textContent = englishLabels ? '☑' : '☐';
       labels.row.setAttribute('aria-checked', String(englishLabels));
-      posTitlebar.mark.textContent = entryPos === 'titlebar' ? '●' : '○';
-      posFloating.mark.textContent = entryPos === 'floating' ? '●' : '○';
       posTitlebar.row.setAttribute('aria-checked', String(entryPos === 'titlebar'));
       posFloating.row.setAttribute('aria-checked', String(entryPos === 'floating'));
-      posTitlebarHint.textContent = (entryPos === 'titlebar' && fallbackActive)
-        ? '当前窗口较窄或无可用工具栏，已自动回退圆钮'
-        : '窄窗口或无可用工具栏时自动退回圆钮';
+      const showFallbackHint = entryPos === 'titlebar' && fallbackActive;
+      entryHint.textContent = '当前窗口较窄或无可用工具栏，已自动改用圆钮';
+      entryHint.style.display = showFallbackHint ? '' : 'none';
+      updateVersion.textContent = window.__antigravityHansVersion || '';
     };
     refreshMenu();
 
@@ -6116,7 +6206,10 @@ function translateTextValue(node) {
     optionsMenu = menu;
     if (titlebarButton) titlebarButton.setAttribute('aria-expanded', 'true');
     positionOptionsMenu();
-    zh.row.focus?.({ preventScroll: true });
+    if (viaKeyboard) {
+      menu.setAttribute('data-agy-hans-kbd', '');
+      zh.row.focus?.({ preventScroll: true });
+    }
   }
 
   // 根据当前入口位置自动定位菜单，并限制在可见区域内
@@ -6157,6 +6250,11 @@ function translateTextValue(node) {
     if (vw < 640) return null;
 
     const minClearance = 84;
+    // 空隙按实际插入容器的左缘计算：IDE 右侧工具区本身很宽，按整块区域左缘衡量会误判为空间不足。
+    const hasClearance = (container, leftPart) => {
+      if (!container || !leftPart || !isElementVisible(leftPart)) return true;
+      return container.getBoundingClientRect().left - leftPart.getBoundingClientRect().right >= minClearance;
+    };
     const candidates = typeof document.querySelectorAll === 'function'
       ? [...document.querySelectorAll('[class*="@container/titlebar"], [class*="titlebar"], .part.titlebar')]
       : [];
@@ -6173,13 +6271,12 @@ function translateTextValue(node) {
         const rightRect = ideRight.getBoundingClientRect();
         if (rightRect.top < 0 || rightRect.bottom > 64 || rightRect.right > vw + 2) continue;
         const leftPart = tb.querySelector?.('.titlebar-center') || tb.querySelector?.('.titlebar-left');
-        if (leftPart && isElementVisible(leftPart) && (rightRect.left - leftPart.getBoundingClientRect().right) < minClearance) {
-          continue;
-        }
         const actionContainer = ideRight.querySelector?.('.action-toolbar-container');
         if (actionContainer && isElementVisible(actionContainer)) {
+          if (!hasClearance(actionContainer, leftPart)) continue;
           return { container: actionContainer, insertBefore: actionContainer.firstElementChild || null, titlebarEl: tb, leftEl: leftPart, mode: 'ide' };
         }
+        if (!hasClearance(ideRight, leftPart)) continue;
         const winControls = ideRight.querySelector?.('.window-controls-container');
         return { container: ideRight, insertBefore: winControls || ideRight.firstElementChild || null, titlebarEl: tb, leftEl: leftPart, winControlsEl: winControls, mode: 'ide' };
       }
@@ -6190,10 +6287,8 @@ function translateTextValue(node) {
       const rightRect = rightEl.getBoundingClientRect();
       if (rightRect.top < 0 || rightRect.bottom > 64 || rightRect.right > vw + 2) continue;
       const leftEl = tb.firstElementChild && tb.firstElementChild !== rightEl ? tb.firstElementChild : null;
-      if (leftEl && isElementVisible(leftEl) && (rightRect.left - leftEl.getBoundingClientRect().right) < minClearance) {
-        continue;
-      }
       const actionGroup = rightEl.querySelector?.('.flex.items-center') || rightEl;
+      if (!hasClearance(actionGroup, leftEl)) continue;
       return { container: actionGroup, insertBefore: actionGroup.firstElementChild || null, titlebarEl: tb, leftEl, mode: 'desktop' };
     }
     return null;
@@ -6202,7 +6297,7 @@ function translateTextValue(node) {
   function verifyTitlebarButtonGeometry(btn, anchor) {
     if (!btn || !btn.isConnected) return false;
     const r = btn.getBoundingClientRect?.();
-    if (!r || r.width < 48 || r.height < 18 || r.top < 0 || r.bottom > 64) return false;
+    if (!r || r.width < 36 || r.height < 18 || r.top < 0 || r.bottom > 64) return false;
     if (r.left < 70 || r.right > (window.innerWidth || 0) - 4) return false;
     if (anchor?.leftEl && isElementVisible(anchor.leftEl) && rectsOverlap(r, anchor.leftEl.getBoundingClientRect())) return false;
     if (anchor?.winControlsEl && isElementVisible(anchor.winControlsEl) && rectsOverlap(r, anchor.winControlsEl.getBoundingClientRect())) return false;
@@ -6230,32 +6325,47 @@ function translateTextValue(node) {
 
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.textContent = '汉化 ▾';
     btn.setAttribute('data-agy-hans-ui', '');
     btn.setAttribute('aria-haspopup', 'menu');
     btn.setAttribute('aria-expanded', 'false');
+
+    // IDE 标题栏沿用原生工具栏尺寸（22px 图标位、垂直居中、透明底），桌面版保留独立胶囊外观。
+    const isToolbarEntry = anchor.mode === 'ide';
+    const skin = isToolbarEntry
+      ? { background: 'transparent', hover: 'rgba(90,93,94,0.31)', border: '1px solid transparent' }
+      : { background: 'rgba(255,255,255,0.08)', hover: 'rgba(255,255,255,0.16)', border: '1px solid rgba(255,255,255,0.16)' };
     Object.assign(btn.style, {
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-      height: '24px', padding: '0 8px', margin: '0 2px', borderRadius: '6px',
-      border: '1px solid rgba(255,255,255,0.16)', background: 'rgba(255,255,255,0.08)',
-      color: 'inherit', font: '500 12px/1 system-ui, -apple-system, sans-serif',
+      height: isToolbarEntry ? '22px' : '24px',
+      padding: isToolbarEntry ? '0 6px' : '0 8px',
+      margin: isToolbarEntry ? '0 2px 0 0' : '0 2px',
+      borderRadius: isToolbarEntry ? '5px' : '6px',
+      border: skin.border, background: skin.background, alignSelf: isToolbarEntry ? 'center' : 'auto',
+      color: 'inherit',
+      font: isToolbarEntry ? '500 11px/1 system-ui, -apple-system, sans-serif' : '500 12px/1 system-ui, -apple-system, sans-serif',
       cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap', flexShrink: '0',
     });
     btn.style.setProperty('-webkit-app-region', 'no-drag');
+    btn.setAttribute('data-agy-hans-titlebar', '');
+    btn.style.setProperty('--agy-hans-hover-bg', skin.hover);
 
-    const onEnter = () => { btn.style.background = 'rgba(255,255,255,0.16)'; };
-    const onLeave = () => { btn.style.background = 'rgba(255,255,255,0.08)'; };
+    // 箭头单独控制字号，避免在 11px 文字旁显得过大。
+    const label = document.createElement('span');
+    label.textContent = '汉化 ';
+    const caret = document.createElement('span');
+    caret.textContent = '▾';
+    Object.assign(caret.style, { fontSize: isToolbarEntry ? '8px' : '10px', lineHeight: '1', marginLeft: '2px' });
+    btn.append(label, caret);
+
     const onClick = (e) => { e.stopPropagation(); openOptionsMenu(btn); };
     const onKeyDown = (e) => {
       if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         e.stopPropagation();
-        if (!optionsMenu) openOptionsMenu(btn);
+        if (!optionsMenu) openOptionsMenu(btn, true);
       }
     };
 
-    btn.addEventListener('pointerenter', onEnter);
-    btn.addEventListener('pointerleave', onLeave);
     btn.addEventListener('click', onClick);
     btn.addEventListener('keydown', onKeyDown);
 
@@ -6438,6 +6548,8 @@ function translateTextValue(node) {
       const trigger = activeTriggerEl || currentTriggerButton();
       if (optionsMenu && !optionsMenu.contains(e.target) && e.target !== trigger) closeOptionsMenu();
     };
+    // 点击智能体侧栏等跨域子帧不会触发本页 pointerdown，窗口失焦时同样收起菜单。
+    const onWindowBlur = () => closeOptionsMenu();
     const onKeyDown = (e) => {
       if (e.key === 'Escape' && optionsMenu) {
         e.preventDefault();
@@ -6454,7 +6566,9 @@ function translateTextValue(node) {
       updateToggleUI();
     };
 
+    ensureUiStyles();
     window.addEventListener('resize', onViewportChange);
+    window.addEventListener('blur', onWindowBlur);
     document.addEventListener('fullscreenchange', onViewportChange);
     document.addEventListener('pointerdown', onDocPointerDown, true);
     document.addEventListener('keydown', onKeyDown, true);
@@ -6466,6 +6580,7 @@ function translateTextValue(node) {
       if (entrySyncTimer !== null) clearTimeout(entrySyncTimer);
       entrySyncTimer = null;
       window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('blur', onWindowBlur);
       document.removeEventListener('fullscreenchange', onViewportChange);
       document.removeEventListener('pointerdown', onDocPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);
@@ -6473,6 +6588,9 @@ function translateTextValue(node) {
       closeOptionsMenu();
       unmountTitlebarButton();
       unmountFloatingButton();
+      if (typeof document.getElementById === 'function') {
+        document.getElementById(UI_STYLE_ID)?.remove();
+      }
       activeEntryMode = null;
       removeToggleUI = null;
     };

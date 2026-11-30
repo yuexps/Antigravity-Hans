@@ -128,7 +128,7 @@ func TestHandleBridgeRevealUninstallUsesOwnExecutableOnly(t *testing.T) {
 func TestWatcherBeginExitStopsFutureInjections(t *testing.T) {
 	var mu sync.Mutex
 	injected := make(map[string]bool)
-	w := newSessionWatcher(app.DefaultNormal(), "/* overlay */", "v0.5.3", injected, &mu)
+	w := newSessionWatcher(context.Background(), app.DefaultNormal(), "/* overlay */", "v0.5.3", injected, &mu)
 	w.knownTopTargets["t1"] = Target{ID: "t1", URL: "https://127.0.0.1:5000/"}
 	w.knownTopTargets["t2"] = Target{ID: "t2", URL: "https://127.0.0.1:5001/"} // unreachable
 

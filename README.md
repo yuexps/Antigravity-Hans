@@ -34,6 +34,25 @@
 
 > 首次使用 IDE 时，工具会自动检测并提示安装[官方简体中文语言包](https://marketplace.visualstudio.com/items?itemName=MS-CEINTL.vscode-language-pack-zh-hans)，以保证菜单栏与编辑器完整汉化。
 
+## 后台守护模式（推荐）
+
+安装后，守护服务会随当前用户登录启动。在 macOS 上可直接点开官方 `Antigravity.app`，并停用或删除旧的「Antigravity 中文.app」包装壳。Linux 使用 systemd 用户服务，Windows 使用当前用户的登录自启项。请从固定位置的正式二进制安装服务。
+
+```bash
+antigravity-hans --service install --app  # 安装普通版守护服务
+antigravity-hans --service status         # 查看服务配置和监视器状态
+antigravity-hans --service uninstall      # 卸载服务并停止汉化监视
+antigravity-hans --daemon --app           # 本次会话运行普通版守护，Ctrl+C 退出
+```
+
+服务默认只托管普通版。IDE 推荐使用静态 `--patch`，需要动态守护时可用 `--service install --app --ide`。不带目标参数的 `--daemon` 同时监视普通版和 IDE。
+
+macOS 右上角显示专属矢量模板菜单栏图标，Windows 可在系统托盘找到对应图标。点击图标可查看各目标的状态、暂停或恢复自动接管、立即重启并汉化符合条件的目标，或退出守护。已运行的汉化会话在暂停期间继续监视。macOS 已生成守护日志时，可从菜单在 Finder 中定位 `~/Library/Logs/antigravity-hans.log`。
+
+守护会直接连接已开启的调试端口。普通启动时，它只尝试接管刚启动的实例，先请求应用正常退出，再带原有工作区参数重新打开。应用退出后守护保持待命，自动更新期间会等待更新器完成。通过标题栏退出汉化监视后，守护会等待下次启动或更新。如果目标仍运行且调试端口已关闭，也可从托盘手动接管。
+
+在 `--daemon` 或 `--service install` 后加 `--no-tray` 可关闭图标并在无头模式运行。添加 `--attach-only` 可只连接已有调试端口。Linux 守护通过 systemd 用户服务或终端运行。
+
 ## 社区汉化方案对比
 
 社区中有多个优秀的 Antigravity 开源汉化项目，技术路线与适用范围各有侧重，可按实际需求选择：
@@ -112,7 +131,7 @@ Windows 主菜单和快捷方式菜单均提供「自动代理」选项。每次
 
 - **官方更新后汉化会失效吗？**：动态模式不改原包，升级后一般仍可用（仅新文案待词库补齐）；IDE 静态补丁升级后重跑一次 `--patch` 即可。
 - **如何更新汉化工具？**：执行 `antigravity-hans --stop`，下载新版覆盖原程序后重启（IDE 静态补丁需重跑 `--patch`）。
-- **如何彻底卸载、恢复原版？**：动态模式未改原应用，执行 `--stop` 后直接删除本程序和快捷方式即可；静态补丁先在 `--patch` 菜单选「还原官方状态」。
+- **如何彻底卸载、恢复原版？** 已安装守护服务时先执行 `--service uninstall`。单次动态监视可用 `--stop` 结束。静态补丁先在 `--patch` 菜单选择「还原官方状态」，然后删除本程序和快捷方式。
 - **能让 AI 助手帮我安装吗？**：可以，将下方指令发给 Antigravity 或其他支持终端的 AI 助手即可：
 
   ```text

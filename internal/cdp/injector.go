@@ -1,6 +1,7 @@
 package cdp
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"path"
@@ -16,8 +17,12 @@ import (
 
 // CheckPort 获取可注入的调试目标列表。
 func CheckPort(port int) []Target {
+	return checkPortContext(context.Background(), port)
+}
+
+func checkPortContext(ctx context.Context, port int) []Target {
 	var targets []Target
-	if err := readCDPJSON(port, "/json/list", &targets); err != nil {
+	if err := readCDPJSONContext(ctx, port, "/json/list", &targets); err != nil {
 		return nil
 	}
 
@@ -187,13 +192,29 @@ func InjectTarget(target Target, overlaySource string, injectedSet map[string]bo
 
 // WaitForPort 等待调试端口就绪。
 func WaitForPort(port int, maxWaitMs int) bool {
-	start := time.Now()
-	limit := time.Duration(maxWaitMs) * time.Millisecond
-	for time.Since(start) < limit {
-		if len(CheckPort(port)) > 0 {
+	return waitForPortContext(context.Background(), port, maxWaitMs, hasCDPTargets)
+}
+
+func hasCDPTargets(ctx context.Context, port int) bool { return len(checkPortContext(ctx, port)) > 0 }
+
+// WaitForPortContext 等待浏览器级调试接口，允许调用方取消。
+func WaitForPortContext(ctx context.Context, port int, maxWaitMs int) bool {
+	return waitForPortContext(ctx, port, maxWaitMs, func(ctx context.Context, port int) bool {
+		_, err := getBrowserWSURLContext(ctx, port)
+		return err == nil
+	})
+}
+
+func waitForPortContext(parent context.Context, port int, maxWaitMs int, ready func(context.Context, int) bool) bool {
+	ctx, cancel := context.WithTimeout(parent, time.Duration(maxWaitMs)*time.Millisecond)
+	defer cancel()
+	for ctx.Err() == nil {
+		if ready(ctx, port) {
 			return true
 		}
-		time.Sleep(100 * time.Millisecond)
+		if !waitContext(ctx, 100*time.Millisecond) {
+			break
+		}
 	}
 	return false
 }

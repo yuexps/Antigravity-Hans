@@ -53,6 +53,15 @@ func ReadRootRegularFile(root *os.Root, name string, limit int64) ([]byte, os.Fi
 
 // EnsureRootDirectory 确保受限根目录内的相对路径均为普通目录且不含符号链接。
 func EnsureRootDirectory(root *os.Root, name string) error {
+	return checkRootDirectory(root, name, true)
+}
+
+// CheckRootDirectory 以只读方式检查受限根目录内的普通目录。
+func CheckRootDirectory(root *os.Root, name string) error {
+	return checkRootDirectory(root, name, false)
+}
+
+func checkRootDirectory(root *os.Root, name string, create bool) error {
 	if !filepath.IsLocal(name) {
 		return fmt.Errorf("无效的相对目录: %s", name)
 	}
@@ -60,7 +69,7 @@ func EnsureRootDirectory(root *os.Root, name string) error {
 	for _, part := range strings.Split(filepath.Clean(name), string(filepath.Separator)) {
 		current = filepath.Join(current, part)
 		info, err := root.Lstat(current)
-		if os.IsNotExist(err) {
+		if os.IsNotExist(err) && create {
 			if err = root.Mkdir(current, 0755); err != nil && !os.IsExist(err) {
 				return err
 			}
@@ -74,6 +83,77 @@ func EnsureRootDirectory(root *os.Root, name string) error {
 		}
 	}
 	return nil
+}
+
+// OpenOrCreateDirectory 从存在的父目录安全创建目录，并打开其受限根。
+func OpenOrCreateDirectory(path string) (*os.Root, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	for base := path; ; base = filepath.Dir(base) {
+		root, err := OpenDirectory(base)
+		if err != nil {
+			if os.IsNotExist(err) && base != filepath.Dir(base) {
+				continue
+			}
+			return nil, err
+		}
+		if base == path {
+			return root, nil
+		}
+		relative, err := filepath.Rel(base, path)
+		if err == nil {
+			err = EnsureRootDirectory(root, relative)
+		}
+		if err != nil {
+			_ = root.Close()
+			return nil, err
+		}
+		dir, err := OpenRootDirectory(root, relative)
+		_ = root.Close()
+		return dir, err
+	}
+}
+
+// OpenDirectory 打开普通目录并校验打开前后的目录身份。
+func OpenDirectory(path string) (*os.Root, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	return openCheckedDirectory(info, path, func() (*os.Root, error) { return os.OpenRoot(path) })
+}
+
+// OpenRootDirectory 检查相对目录并在已有受限根下打开。
+func OpenRootDirectory(root *os.Root, name string) (*os.Root, error) {
+	if err := CheckRootDirectory(root, name); err != nil {
+		return nil, err
+	}
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	return openCheckedDirectory(info, name, func() (*os.Root, error) { return root.OpenRoot(name) })
+}
+
+func openCheckedDirectory(info os.FileInfo, name string, open func() (*os.Root, error)) (*os.Root, error) {
+	if !info.IsDir() {
+		return nil, fmt.Errorf("目录不是安全的普通目录: %s", name)
+	}
+	root, err := open()
+	if err != nil {
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		_ = root.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("打开期间目录身份发生变化: %s", name)
+	}
+	return root, nil
 }
 
 // WriteRootFileAtomic 在受限根目录内通过临时文件与原子重命名安全写入普通文件。
