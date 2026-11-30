@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"sort"
-	"strings"
 	"syscall"
 	"time"
 
@@ -163,25 +162,6 @@ func selectLinuxMainProcessPIDs(procs []linuxProcInfo, cfg app.Config, currentUI
 
 func isLinuxSignalingTargetExe(rawExe string, cfg app.Config) bool {
 	return app.IsLinuxSignalingTargetExe(rawExe, cfg)
-}
-
-func hasChromiumTypeArg(cmdline []string) bool {
-	for _, arg := range cmdline {
-		if arg == "--type" || strings.HasPrefix(arg, "--type=") {
-			return true
-		}
-	}
-	return false
-}
-
-func hasElectronRunAsNode(envs []string) bool {
-	for _, kv := range envs {
-		if val, ok := strings.CutPrefix(kv, "ELECTRON_RUN_AS_NODE="); ok {
-			val = strings.TrimSpace(val)
-			return val != "" && val != "0"
-		}
-	}
-	return false
 }
 
 func hasMatchedAncestor(ppid int32, parentByPID map[int32]int32, matched map[int32]linuxProcInfo) bool {
