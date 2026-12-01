@@ -561,7 +561,7 @@ const dynamicAriaLabels = [
   [/^More actions for ([\s\S]+)$/, (_m, name) => `更多操作：${name}`, '更多操作：'],
   [/^Account this MCP server uses: ([\s\S]+)$/, (_m, name) => `此 MCP 服务器使用的账号：${name}`, '此 MCP 服务器使用的账号：'],
   [/^(Enable|Disable) ([\s\S]+) tool for ([\s\S]+)$/, (_m, action, tool, owner) => `${action === 'Enable' ? '启用' : '停用'}工具：${tool}（${owner}）`, '启用工具：'],
-  [/^Where the agent runs, current: ([\s\S]+)$/, (_m, name) => `智能体运行位置：${name}`, '智能体运行位置：'],
+  [/^Where the agent runs, current: ([\s\S]+)$/, (_m, name) => `智能体运行位置：${name === 'This Computer' ? '此电脑' : name === 'Remote' ? '远程' : name}`, '智能体运行位置：'],
   [/^Select project, current: ([\s\S]+)$/, (_m, name) => `选择项目，当前：${matchExactPhrase(name) ?? name}`, '选择项目，当前：'],
   [/^Remove context from ([\s\S]+)$/, (_m, name) => `移除上下文：${name}`, '移除上下文：'],
   [/^Question (\d+) of (\d+)$/, (_m, n, total) => `问题 ${n} / ${total}`, '问题 '],
