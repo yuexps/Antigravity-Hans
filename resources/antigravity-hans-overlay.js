@@ -7210,7 +7210,8 @@ function translateTextValue(node) {
         const isHostElement = (node) => node.nodeType === Node.ELEMENT_NODE &&
           node.getAttribute?.('data-agy-hans-ui') == null;
         if (mountedTitlebar && !mountedTitlebar.contains(mutation.target)) {
-          if (activeAnchorMode !== 'desktop') return false;
+          if (activeAnchorMode !== 'desktop' && activeAnchorMode !== 'desktop-nav') return false;
+          if (mutation.target.closest?.('[data-markdown-root], [data-testid="conversation-view"]')) return false;
           return Array.prototype.some.call(mutation.addedNodes, (node) =>
             isHostElement(node) && (
               node.matches?.('[data-testid="sidebar-search-button"], [data-testid="sidebar-toggle"]') ||

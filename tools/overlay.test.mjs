@@ -4044,3 +4044,204 @@ test('IDE titlebar entry mounts a 22px native toolbar icon button with right-ali
   // Right-aligned under button right edge: 1412 - 236 = 1176
   assert.equal(afterClick.optionsMenu.style.left, '1176px');
 });
+
+test('desktop-nav re-evaluates anchor when a new nav cluster mounts outside mountedTitlebar while skipping chat stream mutations', () => {
+  const box = (left, right, top, bottom) => ({ left, top, right, bottom, width: right - left, height: bottom - top });
+  let observerCallback = null;
+  let scheduledSync = null;
+  let scheduledCount = 0;
+
+  function makeNode(tag, { attrs: initAttrs = {}, className = '', rect = box(0, 0, 0, 0), children = [] } = {}) {
+    const attrs = new Map(Object.entries(initAttrs));
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      className,
+      style: { setProperty(k, v) { this[k] = v; } },
+      children: [],
+      childNodes: [],
+      parentElement: null,
+      isConnected: true,
+      _rect: rect,
+      _text: '',
+      _querySelectorCalls: 0,
+      get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); },
+      set textContent(v) { this._text = String(v); },
+      get firstElementChild() { return this.children[0] ?? null; },
+      get lastElementChild() { return this.children[this.children.length - 1] ?? null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      append(...items) {
+        const setConn = (n, v) => { n.isConnected = v; for (const c of n.children || []) setConn(c, v); };
+        for (const item of items) {
+          if (typeof item === 'string') continue;
+          item.parentElement = this;
+          setConn(item, this.isConnected);
+          this.children.push(item);
+          this.childNodes.push(item);
+        }
+      },
+      appendChild(item) { this.append(item); return item; },
+      insertBefore(item, ref) {
+        const setConn = (n, v) => { n.isConnected = v; for (const c of n.children || []) setConn(c, v); };
+        item.parentElement = this;
+        setConn(item, this.isConnected);
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, item);
+        else this.children.push(item);
+        return item;
+      },
+      remove() {
+        if (this.parentElement) {
+          this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
+          this.parentElement = null;
+        }
+        const disconnect = (node) => {
+          node.isConnected = false;
+          for (const child of node.children) disconnect(child);
+        };
+        disconnect(this);
+      },
+      contains(target) { return target === this || this.children.some((c) => c.contains?.(target)); },
+      matches(selector) {
+        return selector.split(',').map((s) => s.trim()).some((part) => {
+          const eq = part.match(/^\[([^=\]]+)="([^"]*)"\]$/);
+          if (eq) return attrs.get(eq[1]) === eq[2];
+          const bare = part.match(/^\[([^\]]+)\]$/);
+          if (bare) return attrs.has(bare[1]);
+          return false;
+        });
+      },
+      closest(selector) { return this.matches(selector) ? this : (this.parentElement?.closest?.(selector) ?? null); },
+      querySelector(selector) {
+        this._querySelectorCalls++;
+        for (const c of this.children) {
+          if (c.matches(selector)) return c;
+          const found = c.querySelector?.(selector);
+          if (found) return found;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const res = [];
+        for (const c of this.children) {
+          if (c.matches(selector)) res.push(c);
+          res.push(...(c.querySelectorAll?.(selector) ?? []));
+        }
+        return res;
+      },
+      getBoundingClientRect() {
+        if (this.tagName === 'BUTTON' && this.hasAttribute('data-hans-titlebar')) {
+          return this.parentElement === newGroup ? box(142, 170, 36, 64) : box(42, 70, 36, 64);
+        }
+        return this._rect;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      focus() {},
+    };
+    for (const c of children) el.appendChild(c);
+    return el;
+  }
+
+  const oldToggle = makeNode('button', { attrs: { 'data-testid': 'sidebar-toggle' }, rect: box(10, 38, 36, 64) });
+  const oldGroup = makeNode('div', { rect: box(10, 38, 36, 64), children: [oldToggle] });
+  const oldCluster = makeNode('div', { rect: box(0, 48, 30, 70), children: [oldGroup] });
+
+  const markdownRoot = makeNode('div', { attrs: { 'data-markdown-root': '' }, rect: box(260, 1200, 120, 800) });
+  const conversationView = makeNode('div', { attrs: { 'data-testid': 'conversation-view' }, rect: box(260, 1200, 80, 900), children: [markdownRoot] });
+  const body = makeNode('body', { rect: box(0, 1707, 0, 960), children: [oldCluster, conversationView] });
+
+  const newSearch = makeNode('button', { attrs: { 'data-testid': 'sidebar-search-button' }, rect: box(110, 138, 36, 64) });
+  const newGroup = makeNode('div', { rect: box(10, 138, 36, 64), children: [newSearch] });
+  const newCluster = makeNode('div', { rect: box(0, 150, 30, 70), children: [newGroup] });
+
+  const doc = {
+    nodeType: 9,
+    readyState: 'complete',
+    body,
+    head: makeNode('head'),
+    documentElement: { lang: 'en', dataset: {} },
+    createElement: (tag) => makeNode(tag),
+    createElementNS: (_ns, tag) => makeNode(tag),
+    querySelector: (sel) => body.querySelector(sel),
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
+    createTreeWalker: () => ({ nextNode: () => null }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const win = {
+    innerWidth: 1707,
+    innerHeight: 960,
+    location: { pathname: '/app.html', href: 'vscode-file://vscode-app/app.html' },
+    localStorage: { getItem: () => null, setItem() {} },
+    getComputedStyle: () => ({ display: 'flex', visibility: 'visible', opacity: '1', borderRadius: '9999px', getPropertyValue: () => '' }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  win.top = win;
+  const ctx = {
+    window: win,
+    document: doc,
+    getComputedStyle: win.getComputedStyle,
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_NODE: 9 },
+    NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 },
+    MutationObserver: class {
+      constructor(cb) { this._cb = cb; }
+      observe(_target, opts) { if (opts?.attributes) observerCallback = this._cb; }
+      disconnect() {}
+    },
+    setTimeout(fn, delay) {
+      if (delay === 50) {
+        scheduledSync = fn;
+        scheduledCount++;
+      }
+      return scheduledCount + 1;
+    },
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+  };
+  vm.createContext(ctx);
+  vm.runInContext(
+    source.replace(
+      '  function run() {',
+      '  globalThis.testHooks = { getState: () => ({ activeEntryMode, activeAnchorMode, titlebarButton }) };\n  function run() {',
+    ),
+    ctx,
+  );
+
+  const initial = ctx.testHooks.getState();
+  assert.equal(initial.activeEntryMode, 'titlebar');
+  assert.equal(initial.activeAnchorMode, 'desktop-nav');
+  assert.equal(initial.titlebarButton.parentElement, oldGroup);
+  assert.equal(typeof observerCallback, 'function');
+
+  // 流式对话区新增节点应直接短路，不触发入口同步，也不在新增子树上调用 querySelector。
+  const streamedChunk = makeNode('div', { rect: box(260, 800, 200, 240) });
+  markdownRoot.appendChild(streamedChunk);
+  observerCallback([{ type: 'childList', target: markdownRoot, addedNodes: [streamedChunk], removedNodes: [] }]);
+  assert.equal(scheduledCount, 0);
+  assert.equal(streamedChunk._querySelectorCalls, 0);
+
+  const convChunk = makeNode('div', { rect: box(260, 800, 240, 280) });
+  conversationView.appendChild(convChunk);
+  observerCallback([{ type: 'childList', target: conversationView, addedNodes: [convChunk], removedNodes: [] }]);
+  assert.equal(scheduledCount, 0);
+  assert.equal(convChunk._querySelectorCalls, 0);
+
+  // 旧导航簇仍留在 DOM 中时，宿主外部插入包含 sidebar-search-button 的新导航簇应触发重新锚定。
+  body.appendChild(newCluster);
+  observerCallback([{ type: 'childList', target: body, addedNodes: [newCluster], removedNodes: [] }]);
+  assert.equal(scheduledCount, 1);
+  assert.equal(typeof scheduledSync, 'function');
+  scheduledSync();
+
+  const migrated = ctx.testHooks.getState();
+  assert.equal(migrated.activeEntryMode, 'titlebar');
+  assert.equal(migrated.activeAnchorMode, 'desktop-nav');
+  assert.equal(migrated.titlebarButton.parentElement, newGroup);
+  assert.equal(oldGroup.children.includes(migrated.titlebarButton), false);
+});
