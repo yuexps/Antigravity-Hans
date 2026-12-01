@@ -2918,9 +2918,9 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
         return res;
       },
       getBoundingClientRect() {
-        if (this.tagName === 'BUTTON' && this.textContent === '汉化 ▾') {
+        if (this.tagName === 'BUTTON' && this.hasAttribute('data-hans-titlebar')) {
           geometryChecks++;
-          if (geometryValid) return { left: 875, top: 8, width: 64, height: 24, right: 939, bottom: 32 };
+          if (geometryValid) return { left: 911, top: 6, width: 28, height: 28, right: 939, bottom: 34 };
           return { left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0 };
         }
         return typeof this._rect === 'function' ? this._rect() : this._rect;
@@ -3081,7 +3081,13 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
   assert.equal(state.entryPos, 'titlebar');
   assert.equal(state.activeEntryMode, 'titlebar');
   assert.ok(state.titlebarButton && !state.toggleButton, '默认仅显示标题栏入口');
-  assert.equal(state.titlebarButton.textContent, '汉化 ▾');
+  assert.equal(state.titlebarButton.textContent, '');
+  assert.equal(state.titlebarButton.firstElementChild?.tagName, 'SVG');
+  assert.equal(state.titlebarButton.firstElementChild?.getAttribute('viewBox'), '0 -960 960 960');
+  assert.equal(state.titlebarButton.style.width, '28px');
+  assert.equal(state.titlebarButton.style.height, '28px');
+  assert.equal(state.titlebarButton.style.border, 'none');
+  assert.equal(state.titlebarButton.style.borderRadius, '8px');
   assert.equal(store.has('antigravityHansEntryPos'), false, '默认入口不写入用户偏好');
   assert.equal(state.lang, 'en');
   assert.equal(state.englishLabels, true);
@@ -3128,7 +3134,8 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
   assert.equal(store.get('antigravityHansEntryPos'), 'titlebar');
   assert.equal(state.activeEntryMode, 'titlebar');
   assert.ok(state.titlebarButton && !state.toggleButton, '任一时刻仅显示一个入口');
-  assert.equal(state.titlebarButton.textContent, '汉化 ▾');
+  assert.equal(state.titlebarButton.textContent, '');
+  assert.equal(state.titlebarButton.firstElementChild?.tagName, 'SVG');
   assert.equal(store.get('antigravityHansTogglePos'), JSON.stringify({ left: 120, top: 200 }));
 
   // 3. 键盘激活标题栏菜单，Escape 关闭并焦点回归
@@ -3138,9 +3145,15 @@ test('dual entry switches between floating and titlebar, recovers from host DOM 
   const languageGroup = keyboardMenu.children.find((el) => el.getAttribute('aria-label') === '界面语言');
   const [chinese, english] = languageGroup.children.filter((el) => el.getAttribute('role') === 'menuitemradio');
   assert.equal(chinese.getAttribute('aria-checked'), 'false');
-  assert.equal(chinese.firstElementChild.textContent, '');
+  assert.equal(chinese.lastElementChild.getAttribute('data-checked'), 'false');
+  assert.equal(chinese.lastElementChild.style.opacity, '0');
   assert.equal(english.getAttribute('aria-checked'), 'true');
-  assert.equal(english.firstElementChild.textContent, '✓');
+  assert.equal(english.lastElementChild.getAttribute('data-checked'), 'true');
+  assert.equal(english.lastElementChild.style.opacity, '1');
+  assert.equal(english.lastElementChild.firstElementChild?.tagName, 'SVG');
+  const englishLabelsRow = keyboardMenu.children.find((el) => el.getAttribute('role') === 'menuitemcheckbox');
+  assert.equal(englishLabelsRow?.getAttribute('aria-checked'), 'true');
+  assert.equal(englishLabelsRow?.lastElementChild?.getAttribute('data-checked'), 'true');
   assert.equal(doc.activeElement, english, 'opening by keyboard focuses the active language');
   doc.dispatch('keydown', { key: 'Escape' });
   assert.equal(state.titlebarButton.getAttribute('aria-expanded'), 'false');
@@ -3606,4 +3619,629 @@ test('2.37.0 browser toolbar and conversation update timestamps are localized', 
     assert.equal(translate(raw), zh);
     assert.equal(translate(zh), zh);
   }
+});
+
+test('desktop titlebar entry prefers top-left global nav cluster across Windows, macOS, and redesigned layouts while ignoring aux-pane toggles', () => {
+  const box = (left, right, top, bottom) => ({ left, top, right, bottom, width: right - left, height: bottom - top });
+  function makeDomEl(tag, { className = '', attrs = {}, rect = box(0, 0, 0, 0), children = [] } = {}) {
+    const attrMap = new Map(Object.entries(attrs));
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      className,
+      style: {
+        setProperty(k, v) { this[k] = v; },
+      },
+      children: [],
+      childNodes: [],
+      parentElement: null,
+      isConnected: true,
+      _rect: rect,
+      _text: '',
+      get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); },
+      set textContent(v) { this._text = String(v); },
+      get firstElementChild() { return this.children[0] ?? null; },
+      get lastElementChild() { return this.children[this.children.length - 1] ?? null; },
+      setAttribute(k, v) { attrMap.set(k, String(v)); },
+      getAttribute(k) { return attrMap.get(k) ?? null; },
+      hasAttribute(k) { return attrMap.has(k); },
+      removeAttribute(k) { attrMap.delete(k); },
+      append(...items) {
+        for (const item of items) {
+          if (typeof item === 'string') continue;
+          item.parentElement = this;
+          item.isConnected = this.isConnected;
+          this.children.push(item);
+          this.childNodes.push(item);
+        }
+      },
+      appendChild(item) { this.append(item); return item; },
+      insertBefore(item, ref) {
+        item.parentElement = this;
+        item.isConnected = this.isConnected;
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, item);
+        else this.children.push(item);
+        return item;
+      },
+      remove() {
+        if (this.parentElement) {
+          this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
+          this.parentElement = null;
+        }
+        this.isConnected = false;
+      },
+      contains(target) {
+        if (target === this) return true;
+        return this.children.some((c) => c.contains?.(target));
+      },
+      matches(selector) {
+        return selector.split(',').map((s) => s.trim()).some((part) => {
+          if (part.startsWith('[data-testid="') && part.endsWith('"]')) {
+            return attrMap.get('data-testid') === part.slice(14, -2);
+          }
+          if (part === '[data-agy-hans-ui]') return attrMap.has('data-agy-hans-ui');
+          if (part === '[role="dialog"]') return attrMap.get('role') === 'dialog';
+          if (part.startsWith('[class*="') && part.endsWith('"]')) {
+            return this.className.includes(part.slice(9, -2));
+          }
+          if (part.startsWith('.')) {
+            return part.split('.').filter(Boolean).every((cls) => this.className.split(/\s+/).includes(cls));
+          }
+          return false;
+        });
+      },
+      closest(selector) {
+        if (this.matches(selector)) return this;
+        return this.parentElement?.closest?.(selector) ?? null;
+      },
+      querySelector(selector) {
+        for (const child of this.children) {
+          if (child.matches(selector)) return child;
+          const found = child.querySelector?.(selector);
+          if (found) return found;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const res = [];
+        for (const child of this.children) {
+          if (child.matches(selector)) res.push(child);
+          res.push(...(child.querySelectorAll?.(selector) ?? []));
+        }
+        return res;
+      },
+      getBoundingClientRect() {
+        if (this.tagName === 'BUTTON' && this.hasAttribute('data-hans-titlebar')) {
+          const pr = this.parentElement?.getBoundingClientRect?.() ?? box(146, 174, 36, 64);
+          return box(pr.right + 4, pr.right + 32, pr.top, pr.top + 28);
+        }
+        if (this.getAttribute('role') === 'menu') return box(0, 236, 0, 280);
+        if (this.getAttribute('role') === 'tooltip') return box(0, 100, 0, 26);
+        return typeof this._rect === 'function' ? this._rect() : this._rect;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        const arr = listeners.get(type);
+        if (arr) listeners.set(type, arr.filter((f) => f !== fn));
+      },
+      dispatch(type, event = {}) {
+        event.target ??= this;
+        event.preventDefault ??= () => {};
+        event.stopPropagation ??= () => {};
+        for (const fn of [...(listeners.get(type) ?? [])]) fn(event);
+      },
+      focus() {},
+    };
+    for (const child of children) el.appendChild(child);
+    return el;
+  }
+
+  function runDesktopScenario({ name, clusterTop, clusterHeight, btnTop, navLeft, navRight, includeSearch = true, includeAuxToggle = true, includeRightTitlebar = true }) {
+    const body = makeDomEl('body', { rect: box(0, 1440, 0, 900) });
+    const navChildren = [
+      makeDomEl('button', { attrs: { 'data-testid': 'sidebar-toggle' }, rect: box(navLeft, navLeft + 28, btnTop, btnTop + 28) }),
+    ];
+    if (includeSearch) {
+      navChildren.push(makeDomEl('button', { attrs: { 'data-testid': 'sidebar-search-button' }, rect: box(navRight - 28, navRight, btnTop, btnTop + 28) }));
+    }
+    const navGroup = makeDomEl('div', { className: 'flex items-center gap-1', rect: box(navLeft, navRight, btnTop, btnTop + 28), children: navChildren });
+    const cluster = makeDomEl('div', {
+      className: 'absolute left-0 top-0 flex items-center shrink-0 z-50',
+      rect: box(0, navRight, clusterTop, clusterTop + clusterHeight),
+      children: [navGroup],
+    });
+    if (includeAuxToggle) {
+      // Aux side panel reuses data-testid="sidebar-toggle" on the right side and must be ignored.
+      const auxHeader = makeDomEl('div', {
+        className: 'flex items-center justify-between',
+        rect: box(960, 1440, clusterTop, clusterTop + 40),
+        children: [makeDomEl('button', { attrs: { 'data-testid': 'sidebar-toggle' }, rect: box(1390, 1418, btnTop, btnTop + 28) })],
+      });
+      body.appendChild(auxHeader);
+    }
+    body.appendChild(cluster);
+    if (includeRightTitlebar) {
+      const rightActionGroup = makeDomEl('div', { className: 'flex items-center gap-1', rect: box(1280, 1420, btnTop, btnTop + 28) });
+      const rightEl = makeDomEl('div', { className: 'flex items-center justify-end shrink-0', rect: box(1280, 1432, btnTop, btnTop + 28), children: [rightActionGroup] });
+      const tb = makeDomEl('div', { className: 'flex w-full @container/titlebar', rect: box(256, 1440, clusterTop, clusterTop + clusterHeight), children: [rightEl] });
+      body.appendChild(tb);
+    }
+
+    const timers = [];
+    const doc = {
+      nodeType: 9,
+      readyState: 'complete',
+      body,
+      head: makeDomEl('head'),
+      documentElement: { lang: 'en', className: 'theme-light', classList: { contains: (n) => n === 'theme-light' } },
+      createElement: (tag) => makeDomEl(tag),
+      createElementNS: (_ns, tag) => makeDomEl(tag),
+      querySelector: (sel) => body.querySelector(sel),
+      querySelectorAll: (sel) => body.querySelectorAll(sel),
+      createTreeWalker: () => ({ nextNode: () => null }),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const win = {
+      innerWidth: 1440,
+      innerHeight: 900,
+      location: { pathname: '/c/demo', href: 'https://127.0.0.1:57832/c/demo' },
+      localStorage: { getItem: () => null, setItem() {} },
+      getComputedStyle: (el) => ({
+        display: 'flex',
+        visibility: 'visible',
+        opacity: '1',
+        borderRadius: el?.tagName === 'BUTTON' ? '9999px' : '0px',
+        getPropertyValue: (prop) => (el === doc.documentElement && prop === '--background' ? '#fafafa' : ''),
+      }),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    win.top = win;
+    const ctx = {
+      window: win,
+      document: doc,
+      getComputedStyle: win.getComputedStyle,
+      Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_NODE: 9 },
+      NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 },
+      MutationObserver: class { observe() {} disconnect() {} },
+      setTimeout(fn, ms) {
+        const entry = { fn, ms, cleared: false };
+        timers.push(entry);
+        return entry;
+      },
+      clearTimeout(entry) { if (entry) entry.cleared = true; },
+      setInterval: () => 1,
+      clearInterval() {},
+    };
+    vm.createContext(ctx);
+    vm.runInContext(
+      source.replace(
+        '  function run() {',
+        '  globalThis.testHooks = { getState: () => ({ activeEntryMode, activeAnchorMode, titlebarButton, optionsMenu, hansTooltip }) };\n  function run() {',
+      ),
+      ctx,
+    );
+    const st = ctx.testHooks.getState();
+    assert.equal(st.activeEntryMode, 'titlebar', `${name}: should mount in titlebar`);
+    assert.equal(st.activeAnchorMode, 'desktop-nav', `${name}: should prefer top-left global nav cluster`);
+    assert.equal(st.titlebarButton.parentElement, navGroup, `${name}: should append into nav action group`);
+    assert.equal(st.titlebarButton.style.borderRadius, '9999px', `${name}: should inherit sibling button border radius`);
+    assert.equal(st.titlebarButton.lastElementChild?.tagName, 'SVG', `${name}: should render SVG translate icon`);
+    assert.equal(st.titlebarButton.getAttribute('title'), null, `${name}: desktop button uses custom tooltip instead of native title`);
+
+    // Hover schedules native-styled tooltip; clicking button hides tooltip and opens left-aligned menu.
+    st.titlebarButton.dispatch('pointerenter');
+    const tipTimer = timers.find((t) => t.ms === 300 && !t.cleared);
+    assert.ok(tipTimer, `${name}: pointerenter should schedule 300ms tooltip`);
+    tipTimer.fn();
+    const tip = ctx.testHooks.getState().hansTooltip;
+    assert.ok(tip && tip.isConnected, `${name}: tooltip should mount`);
+    assert.equal(tip.textContent, '汉化选项中文');
+
+    st.titlebarButton.dispatch('click', { detail: 1 });
+    const afterClick = ctx.testHooks.getState();
+    assert.equal(afterClick.hansTooltip, null, `${name}: clicking trigger should dismiss tooltip`);
+    assert.ok(afterClick.optionsMenu && afterClick.optionsMenu.isConnected, `${name}: should open options menu`);
+    const btnRect = st.titlebarButton.getBoundingClientRect();
+    assert.equal(afterClick.optionsMenu.style.left, Math.round(btnRect.left) + 'px', `${name}: menu should left-align under left-side icon`);
+  }
+
+  // Windows / Linux current layout (30px menubar above 40px titlebar)
+  runDesktopScenario({ name: 'windows-current', clusterTop: 30, clusterHeight: 40, btnTop: 36, navLeft: 50, navRight: 174 });
+  // macOS layout (88px traffic light spacer at top: 0)
+  runDesktopScenario({ name: 'macos', clusterTop: 0, clusterHeight: 40, btnTop: 6, navLeft: 88, navRight: 212 });
+  // Windows / Linux windows-titlebar-redesign (46px header, LogoMenu, no top menubar)
+  runDesktopScenario({ name: 'windows-redesign', clusterTop: 0, clusterHeight: 46, btnTop: 11, navLeft: 58, navRight: 182 });
+  // Sidebar-toggle-only fallback (conversationSearchV2 disabled) still ignores right-side aux-pane toggle
+  runDesktopScenario({ name: 'no-search-button', clusterTop: 30, clusterHeight: 40, btnTop: 36, navLeft: 50, navRight: 142, includeSearch: false });
+});
+
+test('desktop host CSS variables are inherited directly when :root exposes --background', () => {
+  const api = loadHansThemeApi();
+  api.document.documentElement = { classList: { contains: (name) => name === 'dark' } };
+  api.document.body = { classList: { contains: () => false } };
+  api.document.querySelector = () => null;
+  api.getComputedStyle = (el) => ({
+    getPropertyValue: (name) => (el === api.document.documentElement && name === '--background' ? '#131313' : ''),
+  });
+  const menu = styleProbe();
+  menu.setAttribute = (k, v) => { menu[k] = v; };
+  api.applyHansThemeTokensForTest(menu);
+  assert.equal(menu.style.colorScheme, 'dark');
+  assert.equal(menu['data-agy-hans-scheme'], 'dark');
+  assert.equal(menu.style.recorded['--hans-surface'], undefined, '桌面宿主提供 --background 时不应写死内置表面色');
+});
+
+test('IDE titlebar entry mounts a 22px native toolbar icon button with right-aligned menu and native title tooltip', () => {
+  const box = (left, right, top, bottom) => ({ left, top, right, bottom, width: right - left, height: bottom - top });
+  function makeNode(tag, { className = '', rect = box(0, 0, 0, 0), children = [] } = {}) {
+    const attrs = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      className,
+      style: { setProperty(k, v) { this[k] = v; } },
+      children: [],
+      childNodes: [],
+      parentElement: null,
+      isConnected: true,
+      _rect: rect,
+      _text: '',
+      get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); },
+      set textContent(v) { this._text = String(v); },
+      get firstElementChild() { return this.children[0] ?? null; },
+      get lastElementChild() { return this.children[this.children.length - 1] ?? null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      append(...items) {
+        for (const item of items) {
+          if (typeof item === 'string') continue;
+          item.parentElement = this;
+          item.isConnected = this.isConnected;
+          this.children.push(item);
+          this.childNodes.push(item);
+        }
+      },
+      appendChild(item) { this.append(item); return item; },
+      insertBefore(item, ref) {
+        item.parentElement = this;
+        item.isConnected = this.isConnected;
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, item);
+        else this.children.push(item);
+        return item;
+      },
+      remove() {
+        if (this.parentElement) {
+          this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
+          this.parentElement = null;
+        }
+        this.isConnected = false;
+      },
+      contains(target) { return target === this || this.children.some((c) => c.contains?.(target)); },
+      matches(selector) {
+        return selector.split(',').map((s) => s.trim()).some((part) => {
+          if (part === '[data-agy-hans-ui]') return attrs.has('data-agy-hans-ui');
+          if (part.startsWith('[class*="') && part.endsWith('"]')) return this.className.includes(part.slice(9, -2));
+          if (part.startsWith('.')) return part.split('.').filter(Boolean).every((cls) => this.className.split(/\s+/).includes(cls));
+          return false;
+        });
+      },
+      closest(selector) { return this.matches(selector) ? this : (this.parentElement?.closest?.(selector) ?? null); },
+      querySelector(selector) {
+        for (const c of this.children) {
+          if (c.matches(selector)) return c;
+          const found = c.querySelector?.(selector);
+          if (found) return found;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const res = [];
+        for (const c of this.children) {
+          if (c.matches(selector)) res.push(c);
+          res.push(...(c.querySelectorAll?.(selector) ?? []));
+        }
+        return res;
+      },
+      getBoundingClientRect() {
+        if (this.tagName === 'BUTTON' && this.hasAttribute('data-hans-titlebar')) return box(1390, 1412, 6, 28);
+        if (this.getAttribute('role') === 'menu') return box(0, 236, 0, 280);
+        return this._rect;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatch(type, event = {}) {
+        event.target ??= this;
+        event.preventDefault ??= () => {};
+        event.stopPropagation ??= () => {};
+        for (const fn of [...(listeners.get(type) ?? [])]) fn(event);
+      },
+      focus() {},
+    };
+    for (const c of children) el.appendChild(c);
+    return el;
+  }
+
+  const toolbar = makeNode('div', { className: 'action-toolbar-container', rect: box(1414, 1569, 6, 28) });
+  const right = makeNode('div', { className: 'titlebar-right', rect: box(959, 1707, 0, 35), children: [toolbar] });
+  const titlebar = makeNode('div', {
+    className: 'part titlebar',
+    rect: box(0, 1707, 0, 35),
+    children: [makeNode('div', { className: 'titlebar-center', rect: box(757, 949, 0, 35) }), right],
+  });
+  const body = makeNode('body', { rect: box(0, 1707, 0, 960), children: [titlebar] });
+  const doc = {
+    nodeType: 9,
+    readyState: 'complete',
+    body,
+    head: makeNode('head'),
+    documentElement: { lang: 'en', dataset: { vscodeThemeKind: 'vscode-dark' } },
+    createElement: (tag) => makeNode(tag),
+    createElementNS: (_ns, tag) => makeNode(tag),
+    querySelector: (sel) => body.querySelector(sel),
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
+    createTreeWalker: () => ({ nextNode: () => null }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const win = {
+    innerWidth: 1707,
+    innerHeight: 960,
+    location: { pathname: '/workbench.html', href: 'vscode-file://vscode-app/workbench.html' },
+    localStorage: { getItem: () => null, setItem() {} },
+    getComputedStyle: () => ({ display: 'flex', visibility: 'visible', opacity: '1', getPropertyValue: () => '' }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  win.top = win;
+  const ctx = {
+    window: win,
+    document: doc,
+    getComputedStyle: win.getComputedStyle,
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_NODE: 9 },
+    NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 },
+    MutationObserver: class { observe() {} disconnect() {} },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+  };
+  vm.createContext(ctx);
+  vm.runInContext(
+    source.replace(
+      '  function run() {',
+      '  globalThis.testHooks = { getState: () => ({ activeEntryMode, activeAnchorMode, titlebarButton, optionsMenu }) };\n  function run() {',
+    ),
+    ctx,
+  );
+  const st = ctx.testHooks.getState();
+  assert.equal(st.activeEntryMode, 'titlebar');
+  assert.equal(st.activeAnchorMode, 'ide');
+  assert.equal(st.titlebarButton.parentElement, toolbar);
+  assert.equal(st.titlebarButton.style.width, '22px');
+  assert.equal(st.titlebarButton.style.height, '22px');
+  assert.equal(st.titlebarButton.style.border, 'none');
+  assert.equal(st.titlebarButton.style.borderRadius, '5px');
+  assert.equal(st.titlebarButton.firstElementChild?.getAttribute('width'), '16');
+  assert.ok(st.titlebarButton.title.includes('汉化选项'), 'IDE 按钮应保留原生 title 提示');
+
+  st.titlebarButton.dispatch('click', { detail: 1 });
+  const afterClick = ctx.testHooks.getState();
+  assert.ok(afterClick.optionsMenu);
+  // Right-aligned under button right edge: 1412 - 236 = 1176
+  assert.equal(afterClick.optionsMenu.style.left, '1176px');
+});
+
+test('desktop-nav re-evaluates anchor when a new nav cluster mounts outside mountedTitlebar while skipping chat stream mutations', () => {
+  const box = (left, right, top, bottom) => ({ left, top, right, bottom, width: right - left, height: bottom - top });
+  let observerCallback = null;
+  let scheduledSync = null;
+  let scheduledCount = 0;
+
+  function makeNode(tag, { attrs: initAttrs = {}, className = '', rect = box(0, 0, 0, 0), children = [] } = {}) {
+    const attrs = new Map(Object.entries(initAttrs));
+    const el = {
+      tagName: tag.toUpperCase(),
+      nodeType: 1,
+      className,
+      style: { setProperty(k, v) { this[k] = v; } },
+      children: [],
+      childNodes: [],
+      parentElement: null,
+      isConnected: true,
+      _rect: rect,
+      _text: '',
+      _querySelectorCalls: 0,
+      get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); },
+      set textContent(v) { this._text = String(v); },
+      get firstElementChild() { return this.children[0] ?? null; },
+      get lastElementChild() { return this.children[this.children.length - 1] ?? null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) ?? null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      append(...items) {
+        const setConn = (n, v) => { n.isConnected = v; for (const c of n.children || []) setConn(c, v); };
+        for (const item of items) {
+          if (typeof item === 'string') continue;
+          item.parentElement = this;
+          setConn(item, this.isConnected);
+          this.children.push(item);
+          this.childNodes.push(item);
+        }
+      },
+      appendChild(item) { this.append(item); return item; },
+      insertBefore(item, ref) {
+        const setConn = (n, v) => { n.isConnected = v; for (const c of n.children || []) setConn(c, v); };
+        item.parentElement = this;
+        setConn(item, this.isConnected);
+        const idx = ref ? this.children.indexOf(ref) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, item);
+        else this.children.push(item);
+        return item;
+      },
+      remove() {
+        if (this.parentElement) {
+          this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
+          this.parentElement = null;
+        }
+        const disconnect = (node) => {
+          node.isConnected = false;
+          for (const child of node.children) disconnect(child);
+        };
+        disconnect(this);
+      },
+      contains(target) { return target === this || this.children.some((c) => c.contains?.(target)); },
+      matches(selector) {
+        return selector.split(',').map((s) => s.trim()).some((part) => {
+          const eq = part.match(/^\[([^=\]]+)="([^"]*)"\]$/);
+          if (eq) return attrs.get(eq[1]) === eq[2];
+          const bare = part.match(/^\[([^\]]+)\]$/);
+          if (bare) return attrs.has(bare[1]);
+          return false;
+        });
+      },
+      closest(selector) { return this.matches(selector) ? this : (this.parentElement?.closest?.(selector) ?? null); },
+      querySelector(selector) {
+        this._querySelectorCalls++;
+        for (const c of this.children) {
+          if (c.matches(selector)) return c;
+          const found = c.querySelector?.(selector);
+          if (found) return found;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const res = [];
+        for (const c of this.children) {
+          if (c.matches(selector)) res.push(c);
+          res.push(...(c.querySelectorAll?.(selector) ?? []));
+        }
+        return res;
+      },
+      getBoundingClientRect() {
+        if (this.tagName === 'BUTTON' && this.hasAttribute('data-hans-titlebar')) {
+          return this.parentElement === newGroup ? box(142, 170, 36, 64) : box(42, 70, 36, 64);
+        }
+        return this._rect;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+      focus() {},
+    };
+    for (const c of children) el.appendChild(c);
+    return el;
+  }
+
+  const oldToggle = makeNode('button', { attrs: { 'data-testid': 'sidebar-toggle' }, rect: box(10, 38, 36, 64) });
+  const oldGroup = makeNode('div', { rect: box(10, 38, 36, 64), children: [oldToggle] });
+  const oldCluster = makeNode('div', { rect: box(0, 48, 30, 70), children: [oldGroup] });
+
+  const markdownRoot = makeNode('div', { attrs: { 'data-markdown-root': '' }, rect: box(260, 1200, 120, 800) });
+  const conversationView = makeNode('div', { attrs: { 'data-testid': 'conversation-view' }, rect: box(260, 1200, 80, 900), children: [markdownRoot] });
+  const body = makeNode('body', { rect: box(0, 1707, 0, 960), children: [oldCluster, conversationView] });
+
+  const newSearch = makeNode('button', { attrs: { 'data-testid': 'sidebar-search-button' }, rect: box(110, 138, 36, 64) });
+  const newGroup = makeNode('div', { rect: box(10, 138, 36, 64), children: [newSearch] });
+  const newCluster = makeNode('div', { rect: box(0, 150, 30, 70), children: [newGroup] });
+
+  const doc = {
+    nodeType: 9,
+    readyState: 'complete',
+    body,
+    head: makeNode('head'),
+    documentElement: { lang: 'en', dataset: {} },
+    createElement: (tag) => makeNode(tag),
+    createElementNS: (_ns, tag) => makeNode(tag),
+    querySelector: (sel) => body.querySelector(sel),
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
+    createTreeWalker: () => ({ nextNode: () => null }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const win = {
+    innerWidth: 1707,
+    innerHeight: 960,
+    location: { pathname: '/app.html', href: 'vscode-file://vscode-app/app.html' },
+    localStorage: { getItem: () => null, setItem() {} },
+    getComputedStyle: () => ({ display: 'flex', visibility: 'visible', opacity: '1', borderRadius: '9999px', getPropertyValue: () => '' }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  win.top = win;
+  const ctx = {
+    window: win,
+    document: doc,
+    getComputedStyle: win.getComputedStyle,
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_NODE: 9 },
+    NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 },
+    MutationObserver: class {
+      constructor(cb) { this._cb = cb; }
+      observe(_target, opts) { if (opts?.attributes) observerCallback = this._cb; }
+      disconnect() {}
+    },
+    setTimeout(fn, delay) {
+      if (delay === 50) {
+        scheduledSync = fn;
+        scheduledCount++;
+      }
+      return scheduledCount + 1;
+    },
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
+  };
+  vm.createContext(ctx);
+  vm.runInContext(
+    source.replace(
+      '  function run() {',
+      '  globalThis.testHooks = { getState: () => ({ activeEntryMode, activeAnchorMode, titlebarButton }) };\n  function run() {',
+    ),
+    ctx,
+  );
+
+  const initial = ctx.testHooks.getState();
+  assert.equal(initial.activeEntryMode, 'titlebar');
+  assert.equal(initial.activeAnchorMode, 'desktop-nav');
+  assert.equal(initial.titlebarButton.parentElement, oldGroup);
+  assert.equal(typeof observerCallback, 'function');
+
+  // 流式对话区新增节点应直接短路，不触发入口同步，也不在新增子树上调用 querySelector。
+  const streamedChunk = makeNode('div', { rect: box(260, 800, 200, 240) });
+  markdownRoot.appendChild(streamedChunk);
+  observerCallback([{ type: 'childList', target: markdownRoot, addedNodes: [streamedChunk], removedNodes: [] }]);
+  assert.equal(scheduledCount, 0);
+  assert.equal(streamedChunk._querySelectorCalls, 0);
+
+  const convChunk = makeNode('div', { rect: box(260, 800, 240, 280) });
+  conversationView.appendChild(convChunk);
+  observerCallback([{ type: 'childList', target: conversationView, addedNodes: [convChunk], removedNodes: [] }]);
+  assert.equal(scheduledCount, 0);
+  assert.equal(convChunk._querySelectorCalls, 0);
+
+  // 旧导航簇仍留在 DOM 中时，宿主外部插入包含 sidebar-search-button 的新导航簇应触发重新锚定。
+  body.appendChild(newCluster);
+  observerCallback([{ type: 'childList', target: body, addedNodes: [newCluster], removedNodes: [] }]);
+  assert.equal(scheduledCount, 1);
+  assert.equal(typeof scheduledSync, 'function');
+  scheduledSync();
+
+  const migrated = ctx.testHooks.getState();
+  assert.equal(migrated.activeEntryMode, 'titlebar');
+  assert.equal(migrated.activeAnchorMode, 'desktop-nav');
+  assert.equal(migrated.titlebarButton.parentElement, newGroup);
+  assert.equal(oldGroup.children.includes(migrated.titlebarButton), false);
 });
