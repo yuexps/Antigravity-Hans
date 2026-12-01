@@ -218,6 +218,8 @@ test('2.6.0 IDE settings options and placeholders preserve commands and identifi
   }
 });
 
+
+
 test('2.6.0 IDE account, quota and settings controls are localized', () => {
   const pairs = [
     ['You cannot sign out from Remote Control. Please sign out on your local application.', '无法通过远程控制退出登录。请在本地应用中退出登录。'],
@@ -3403,7 +3405,7 @@ test('2.36.0 customization breadcrumb, search-highlighted marketplace cards, and
     ['Skills for integrating the Scandit Data Capture SDK: product selection, docs and implementation guides for barcode scanning, ID capture and smart label capture.', '用于集成 Scandit Data Capture SDK 的技能'],
     ['Query your SentinelOne Singularity Console from Antigravity through a self-hosted, read-only Purple AI MCP server. Requires an active console deployment, your console URL, and an API token.', '通过自托管的只读 Purple AI MCP 服务器从 Antigravity 查询 SentinelOne Singularity 控制台'],
     ['Set up Sentry monitoring, investigate production errors, and configure alerts and releases with expert skills and live context from your Sentry projects.', '借助专业技能和 Sentry 项目的实时上下文配置 Sentry 监控'],
-    ['SonarQube is the AI code quality and security verification platform used by millions of developers to catch bugs, vulnerabilities, and leaked secrets. This plugin enforces those standards in the agent coding loop: 7,500+ distinct issue type…', 'SonarQube 是数百万开发者使用的 AI 代码质量与安全验证平台'],
+    ['SonarQube is the AI code quality and security verification platform used by millions of developers to catch bugs, vulnerabilities, and leaked secrets. This plugin enforces those standards in the agent coding loop: 7,500+ distinct issue type…', 'SonarQube 是数百万开发者用于发现缺陷、漏洞和泄露密钥的 AI 代码质量与安全验证平台'],
     ['Official Supabase plugin for Antigravity with Supabase skills and MCP access for project management, database work, auth, storage, and Postgres best practices.', 'Supabase 官方 Antigravity 插件'],
     ['Search and retrieve official documentation across Google Cloud, Gemini, Android, Firebase, Flutter, and Web. Requires Google Cloud credentials (ADC) or an API key.', '搜索并获取 Google Cloud、Gemini、Android、Firebase、Flutter 和 Web 的官方文档'],
     ['Automate workflows across 10,000+ apps. Run one-off actions or build automations for YouTube, Instagram, Gmail, Facebook Pages, LinkedIn, Slack, Pinterest.', '在超过 10,000 款应用中实现工作流自动化'],
@@ -3411,6 +3413,31 @@ test('2.36.0 customization breadcrumb, search-highlighted marketplace cards, and
     const translated = translate(sourceText);
     assert.ok(translated.startsWith(expectedPrefix), `expected "${sourceText}" -> "${translated}" to start with "${expectedPrefix}"`);
     assert.equal(translate(translated), translated, `idempotent for "${sourceText}"`);
+  }
+});
+
+test('2.36.0 marketplace full and truncated descriptions retain the available information', () => {
+  const mongoPrefix = 'Official Antigravity plugin for MongoDB Atlas (hosted MCP Server + Skills). Connect to the MongoDB-hosted Atlas MCP server, explore data, manage collections, optimize queries, generate reliable code, implement best practices, develop advanc';
+  const sonarPrefix = 'SonarQube is the AI code quality and security verification platform used by millions of developers to catch bugs, vulnerabilities, and leaked secrets. This plugin enforces those standards in the agent coding loop: 7,500+ distinct issue type';
+  const mongoZh = 'MongoDB Atlas 官方 Antigravity 插件（托管 MCP 服务器 + 技能）。连接 MongoDB 托管的 Atlas MCP 服务器，探索数据、管理集合、优化查询、生成可靠代码、落实最佳实践';
+  const sonarZh = 'SonarQube 是数百万开发者用于发现缺陷、漏洞和泄露密钥的 AI 代码质量与安全验证平台。此插件在智能体编码流程中落实这些标准：涵盖 7,500 多种不同问题类型';
+  const cases = [
+    [mongoPrefix + '…', mongoZh + '并开发高级…'],
+    [mongoPrefix + 'ed features, and more.', mongoZh + '、开发高级功能等。'],
+    [sonarPrefix + '…', sonarZh + '…'],
+    [sonarPrefix + 's, secrets scanning, agentic analysis, and quality gates across 40+ languages.', sonarZh + '、密钥扫描、智能体分析，以及覆盖 40 多种语言的质量门禁。'],
+  ];
+  for (const [english, chinese] of cases) {
+    assert.equal(translate(english), chinese);
+    assert.equal(translate(chinese), chinese);
+  }
+  // 目录文案未来更新时，不得再把未知后缀吞掉。
+  for (const prefix of [mongoPrefix, sonarPrefix]) {
+    const futureSuffix = 'ed sample ZYX-PRESERVE-DETAIL.';
+    assert.ok(translate(prefix + futureSuffix).endsWith(futureSuffix));
+  }
+  for (const [english] of cases.filter(([input]) => !input.endsWith('…'))) {
+    assert.ok(translate(english + ' Extra ZYX-PRESERVE-DETAIL.').endsWith(' Extra ZYX-PRESERVE-DETAIL.'));
   }
 });
 
