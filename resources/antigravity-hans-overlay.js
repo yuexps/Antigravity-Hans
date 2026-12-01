@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.36.0-20261201-r1';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.37.0-20261201-r1';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -2176,6 +2176,7 @@
     ["Dismiss IWA installation banner", "关闭 IWA 安装提示"],
     ["Enter file or directory path...", "输入文件或目录路径..."],
     ["Error loading Browser recording", "加载浏览器录制内容时出错"],
+    ["Exit inspect element mode (Esc)", "退出元素检查模式 (Esc)"],
     ["Failed to create remote project", "创建远程项目失败"],
     ["Folder has more than 1000 files", "文件夹包含超过 1000 个文件"],
     ["Manage Data Sharing & Telemetry", "管理数据共享与遥测"],
@@ -2368,6 +2369,7 @@
     ["Create New Global Workflow", "创建新的全局工作流"],
     ["Don't show this for 2 days", "2 天内不再显示"],
     ["Having trouble signing in?", "登录遇到问题？"],
+    ["Inspect element to comment", "检查元素并添加评论"],
     ["Join the Google Chat space", "加入 Google Chat 空间"],
     ["Model Summarization Failed", "模型摘要生成失败"],
     ["No automations configured.", "尚未配置任何自动化。"],
@@ -2534,6 +2536,7 @@
     ["Refresh all credentials", "刷新所有凭据"],
     ["Search conversations...", "搜索对话..."],
     ["Search file contents...", "搜索文件内容..."],
+    ["Settings search results", "设置搜索结果"],
     ["Show Whitespace Changes", "显示空白字符更改"],
     ["Show or Hide Extensions", "显示或隐藏扩展"],
     ["Side Question Selection", "侧边提问选择"],
@@ -3266,6 +3269,7 @@
     ["Search Projects", "搜索项目"],
     ["Search branches", "搜索分支"],
     ["Search files...", "搜索文件..."],
+    ["Search settings", "搜索设置"],
     ["Search sites...", "搜索站点..."],
     ["Search tasks...", "搜索任务..."],
     ["Section header:", "章节标题："],
@@ -4568,8 +4572,9 @@ function translate(value) {
   if (projectLabel) return value.replace(trimmed, () => `项目：${projectLabel[1]}`);
   const openConversation = trimmed.match(/^Open conversation ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
   if (openConversation) return value.replace(trimmed, () => `打开对话 ${openConversation[1]}`);
-  const updatedClock = trimmed.match(/^Updated (\d{1,2}:\d{2}(?:\s*[AP]M)?)$/);
-  if (updatedClock) return value.replace(trimmed, () => `更新于 ${updatedClock[1]}`);
+  // 会话日期由应用按当前区域格式化，只翻译 Updated，保留日期和时间原样。
+  const updatedClock = trimmed.match(/^(Updated|更新于) ((?:(?:\d{1,2}月\d{1,2}日|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}), )?\d{1,2}:\d{2}(?:\s*[AP]M)?)$/);
+  if (updatedClock) return value.replace(trimmed, () => `更新于 ${updatedClock[2]}`);
 
   // SSH 远程连接与浏览器站点 Cookie 提示含主机名、配置路径或域名，须完整匹配并保幂等。
   if (/^(?:已连接到 |正在连接到 |无法连接到 |SSH 配置：|SSH 配置 \(|已从最近使用中移除 |无法从最近使用中移除 |已删除 .+ 的 Cookie$|删除 .+ 的 Cookie$|无法删除 .+ 的 Cookie，请重试。$|没有匹配“[\s\S]+”的站点。$|.+ 中还没有主机，你可在上方输入。$)/.test(trimmed)) return value;
@@ -5416,10 +5421,51 @@ function translateElement(element) {
   }
 }
 
+// 设置搜索的空状态由 React 分为前缀、搜索词、后缀三个文本节点。
+// 在每次 characterData 更新时仍需保护搜索词，而非仅在首次扫描时标记节点。
+function translateSettingsSearchText(node, value, tracked) {
+  const parent = node.parentElement;
+  const empty = parent?.closest?.('[data-testid="settings-search-empty"]');
+  if (empty) {
+    const nodes = empty.childNodes;
+    if (nodes?.length === 3 && Array.from(nodes).every(n => n.nodeType === Node.TEXT_NODE) &&
+      ['No settings match “', '未找到与“'].includes(nodes[0].nodeValue) &&
+      ['”', '”匹配的设置'].includes(nodes[2].nodeValue)) {
+      if (node === nodes[0]) return '未找到与“';
+      if (node === nodes[2]) return '”匹配的设置';
+    }
+    if (nodes?.length === 1 && node === nodes[0]) {
+      const match = value.match(/^No settings match “([\s\S]*)”$/);
+      if (match) return `未找到与“${match[1]}”匹配的设置`;
+    }
+    // 搜索词以及未知布局均不进入通用词库；还原旧版可能已误译的文本。
+    if (tracked?.zh === value) {
+      if (nodes?.length === 1 && /^未找到与“[\s\S]*”匹配的设置$/.test(value)) return value;
+      return tracked.orig;
+    }
+    return value;
+  }
+  // 读屏公告通过共享 polite live region 发出。保留原应用交替追加的 NBSP，
+  // 以及完整搜索词，仅处理设置搜索的结果模板。
+  if (parent?.closest?.('#a11y-live-announcer-polite') &&
+    document.querySelector?.('[data-testid="settings-search-input"]')) {
+    const trailing = value.endsWith('\u00a0') ? '\u00a0' : '';
+    const message = trailing ? value.slice(0, -1) : value;
+    const noMatch = message.match(/^No settings match ([\s\S]+)$/);
+    if (noMatch) return `未找到与“${noMatch[1]}”匹配的设置${trailing}`;
+    const results = message.match(/^(\d+) results?$/);
+    if (results) return `${results[1]} 项结果${trailing}`;
+    if (/^(?:未找到与“[\s\S]*”匹配的设置|\d+ 项结果)$/.test(message)) return value;
+  }
+  return null;
+}
+
 // “Type” 在筛选/详情中表示类型，在计划提示里是“输入”。
 function translateTextValue(node) {
   const value = node.nodeValue || '';
   const tracked = originals.texts.get(node);
+  const searchText = translateSettingsSearchText(node, value, tracked);
+  if (searchText !== null) return searchText;
   if (tracked && tracked.zh === value) return value;
   const customHit = applyCustomTranslation(value);
   if (customHit !== null) return customHit;
