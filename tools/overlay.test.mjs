@@ -4245,3 +4245,136 @@ test('desktop-nav re-evaluates anchor when a new nav cluster mounts outside moun
   assert.equal(migrated.titlebarButton.parentElement, newGroup);
   assert.equal(oldGroup.children.includes(migrated.titlebarButton), false);
 });
+
+test('2.37.0 full bundle UI strings, dynamic templates, and aria-label fixes', () => {
+  for (const [input, expected] of [
+    ['Starter Quota', '起始配额'],
+    ['Higher limits on AI Pro', 'AI Pro 提供更高额度'],
+    ['Start paid Pro for Argon & Neon', '开通付费 Pro 以使用 Argon 和 Neon'],
+    ['Higher limits on AI Ultra', 'AI Ultra 提供更高额度'],
+    ['Upgrade to AI Ultra', '升级到 AI Ultra'],
+    ['Upgrade for highest rate limits', '升级获取最高速率限制'],
+    ['Upgrade for access', '升级以获取访问权限'],
+    ['From settings', '来自设置'],
+    ['Your Remote setting', '您在“远程”中的设置'],
+    ['Project setting', '项目设置'],
+    ['Workspace setting', '工作区设置'],
+    ['Add & apply', '添加并应用'],
+    ['Enable & apply', '启用并应用'],
+    ['Applied', '已应用'],
+    ['Adding...', '正在添加...'],
+    ['Enabling...', '正在启用...'],
+    ['Sign-in is currently unavailable.', '当前无法登录。'],
+    ['Copy thread link', '复制线程链接'],
+    ['Copied thread link', '已复制线程链接'],
+    ['Thread link copied', '已复制线程链接'],
+    ['Later', '稍后'],
+    ['Set up remote automation in chat', '在对话中设置远程自动化'],
+    ['Set up or change a remote automation in chat', '在对话中设置或修改远程自动化'],
+    [
+      'Describe what should run and when — the agent will ask any follow-up questions and configure the schedule for you.',
+      '描述需要运行的内容和时间，智能体会追问必要细节并为你配置计划任务。',
+    ],
+    ['Set up in chat', '在对话中设置'],
+    ['Edit in chat', '在对话中编辑'],
+    ['Quoted message', '引用的消息'],
+    ['Remove your reaction', '移除你的回应'],
+    ['People', '成员'],
+    ['1 person', '1 人'],
+    ['3 people', '3 人'],
+    ['1 other', '其他 1 人'],
+    ['2 others', '其他 2 人'],
+    ['and 2 others', '及其他 2 人'],
+    ['React with 👍', '用 👍 回应'],
+    ['Alice and 2 others reacted with thumbs up', '表情回应（thumbs up）：Alice 及其他 2 人'],
+    ['3 people reacted with rocket', '表情回应（rocket）：3 人'],
+    ["Couldn't load Google Drive link title", '无法加载 Google 云端硬盘链接标题'],
+    ["Couldn't load GitHub link title", '无法加载 GitHub 链接标题'],
+    ["Couldn't load link title", '无法加载链接标题'],
+    ["You don't have access to this Google Drive link, so its title couldn't be added.", '您没有访问此 Google 云端硬盘链接的权限，因此无法添加其标题。'],
+    ["You don't have access to this link, so its title couldn't be added.", '您没有访问此链接的权限，因此无法添加其标题。'],
+    ["Timed out fetching the GitHub link's title.", '获取 GitHub 链接标题超时。'],
+    ["Couldn't fetch the link's title.", '无法获取链接标题。'],
+  ]) {
+    const out = translate(input);
+    assert.equal(out, expected);
+    assert.equal(translate(out), out, `not idempotent for ${input}`);
+  }
+
+  // 含 $& 等替换特殊符号的来源名称和提示词不得损坏或误翻。
+  assert.equal(
+    translate("Couldn't load Foo $& Bar link title"),
+    '无法加载 Foo $& Bar 链接标题',
+  );
+  assert.equal(
+    translate(' Help me set up a remote automation to '),
+    ' Help me set up a remote automation to ',
+  );
+
+  // 通过真实元素属性路径验证 aria-label（修复 Add & apply / Enable & apply / Remove your reaction 误翻）。
+  context.Node = { ELEMENT_NODE: 1, TEXT_NODE: 3 };
+  const checkAria = (input, expected) => {
+    const attrs = new Map([['aria-label', input]]);
+    const el = {
+      nodeType: 1,
+      parentElement: { closest() { return null; } },
+      closest() { return null; },
+      getAttribute(name) { return attrs.get(name); },
+      setAttribute(name, val) { attrs.set(name, val); },
+    };
+    context.translateElementForTest(el);
+    assert.equal(attrs.get('aria-label'), expected);
+    context.translateElementForTest(el);
+    assert.equal(attrs.get('aria-label'), expected, `aria-label not idempotent for ${input}`);
+  };
+  for (const [input, expected] of [
+    ['Add & apply', '添加并应用'],
+    ['Enable & apply', '启用并应用'],
+    ['Remove your reaction', '移除你的回应'],
+    ['Add & apply GitHub', '添加并应用：GitHub'],
+    ['Enable & apply Cloudflare', '启用并应用：Cloudflare'],
+    ['Adding GitHub', '正在添加：GitHub'],
+    ['Enabling Cloudflare', '正在启用：Cloudflare'],
+    ['Applied GitHub', '已应用：GitHub'],
+    ['Apply GitHub', '应用：GitHub'],
+    ['Retry loading sign-in for Google', '重试加载登录：Google'],
+    ['Edit Weekly Audit in chat', '在对话中编辑：Weekly Audit'],
+    ['Alice and 2 others reacted with thumbs up', '表情回应（thumbs up）：Alice 及其他 2 人'],
+  ]) checkAria(input, expected);
+});
+
+test('IDE 2.9.0 agy extension commands, settings, and notifications are localized', () => {
+  for (const [input, expected] of [
+    ['Add to Antigravity Chat', '添加到 Antigravity 对话'],
+    ['Cancel / Stop Generation', '取消 / 停止生成'],
+    ['Undo Inline Diff Change', '撤销行内差异更改'],
+    ['Redo Inline Diff Change', '重做行内差异更改'],
+    ['Search / Pick Conversation', '搜索 / 选择对话'],
+    [
+      'Keybinding scheme for Antigravity shortcuts in VS Code.',
+      'VS Code 中 Antigravity 快捷键的按键绑定方案。',
+    ],
+    [
+      'Path to a PEM-encoded CA certificate file (for example, a corporate TLS inspection root CA) trusted by the Antigravity extension and language server alongside system root certificates.',
+      '由 Antigravity 扩展和语言服务器与系统根证书一并信任的 PEM 编码 CA 证书文件路径（例如企业 TLS 检测根证书）。',
+    ],
+    [
+      'Inline diffs work best with Auto Save off. Turn off Auto Save, or switch to side-by-side diffs.',
+      '行内差异在关闭自动保存时体验最佳。你可以关闭自动保存，或切换为并排差异视图。',
+    ],
+    ['Turn Off Auto Save', '关闭自动保存'],
+    ['Use Side-by-Side', '使用并排视图'],
+    ["Don't Show Again", '不再提示'],
+    ['Antigravity: Sign-in successful', 'Antigravity：登录成功'],
+    ['Antigravity: Signed out', 'Antigravity：已退出登录'],
+    ['Restart Agent Server', '重启智能体服务器'],
+    [
+      'Changing proxy or CA certificate settings requires reloading the window for Antigravity to apply them.',
+      '更改代理或 CA 证书设置后需要重新加载窗口，Antigravity 才会应用这些更改。',
+    ],
+  ]) {
+    const out = translate(input);
+    assert.equal(out, expected);
+    assert.equal(translate(out), out, `not idempotent for ${input}`);
+  }
+});

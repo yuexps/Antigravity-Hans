@@ -12,7 +12,7 @@
 [![CI](https://github.com/yuexps/Antigravity-Hans/actions/workflows/ci.yml/badge.svg)](https://github.com/yuexps/Antigravity-Hans/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-555555)](#快速使用)
 
-**适配版本**：**Antigravity `2.37.0`** 与 **Antigravity IDE `2.8.0`**
+**适配版本**：**Antigravity `2.37.0`** 与 **Antigravity IDE `2.9.0`**
 
 [效果预览](#效果预览) · [快速使用](#快速使用) · [方案对比](#社区汉化方案对比) · [汉化模式与切换](#汉化模式与切换) · [命令行参数](#命令行参数) · [常见问题](#常见问题)
 
