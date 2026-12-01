@@ -3440,3 +3440,64 @@ test('2.36.0 marketplace full and truncated descriptions retain the available in
     assert.ok(translate(english + ' Extra ZYX-PRESERVE-DETAIL.').endsWith(' Extra ZYX-PRESERVE-DETAIL.'));
   }
 });
+
+test('marketplace details localize official skill descriptions without changing command IDs or parameters', () => {
+  const entries = JSON.parse(fs.readFileSync(new URL('../resources/src/dict/marketplace.json', import.meta.url), 'utf8'));
+  const cases = [
+    ['sonar-analyze', 'Analyze a file for quality and security issues', '使用 SonarQube 分析'],
+    ['sonar-coverage', 'Find files with low test coverage', '查找 SonarQube 项目中测试覆盖率较低'],
+    ['sonar-dependency-risks', 'Search for software composition analysis (SCA)', '在 SonarQube 项目中查找'],
+    ['sonar-duplication', 'Find files with code duplications', '查找 SonarQube 项目中存在重复代码'],
+    ['sonar-fix-issue', 'Fix a specific SonarQube issue', '根据规则键和位置修复'],
+    ['sonar-install-cli', 'Installs sonarqube-cli when it is missing', '在缺少 sonarqube-cli 时安装', ['`sonar`', 'Homebrew', 'mise']],
+    ['sonar-integrate', 'Installs sonarqube-cli if not already installed', '若尚未安装 sonarqube-cli'],
+    ['sonar-list-issues', 'Search and filter SonarQube issues', '通过 sonarqube-cli 搜索', ['`-p`', 'sonar-project.properties']],
+    ['sonar-list-projects', 'List SonarQube projects accessible', '列出当前用户'],
+    ['sonar-login', 'Logs sonarqube-cli in to SonarQube', '使 sonarqube-cli 登录', ['`sonar auth login`', '`sonar`']],
+    ['sonar-onboard', 'Connects the current repository to a SonarQube project', '通过 `sonar init`', ['`sonar init`', 'sonar-integrate']],
+    ['sonar-quality-gate', 'Show SonarQube quality gate status', '显示项目的 SonarQube 质量门禁状态', ['`sonar-project.properties`']],
+    ['sonar-triage-dependency-risks', 'Triage SonarQube SCA dependency risks', '按 CVE 可达性'],
+    ['mongodb-atlas-stream-processing', 'Manages MongoDB Atlas Stream Processing', '管理 MongoDB Atlas Stream Processing', ['Kafka', 'S3', 'HTTPS', 'Lambda', '不适用于常规']],
+    ['mongodb-connection', 'Optimize MongoDB client connection configuration', '优化任何受支持驱动语言', ['`connect()`', 'ECONNREFUSED']],
+    ['mongodb-natural-language-querying', 'Generate read-only MongoDB queries', '结合集合架构上下文', ['只读', '$search', '$vectorSearch', 'search-and-ai', 'mongodb-query-optimizer', '不处理涉及写操作']],
+    ['mongodb-qe-size-estimation', 'Estimates the storage and memory impact of encrypting fields', '估算在启用 Queryable Encryption', ['CSFLE', '不要用于']],
+    ['mongodb-query-optimizer', 'Help with MongoDB query optimization and indexing', '帮助优化 MongoDB 查询和索引', ['仅在', '不要用于']],
+    ['mongodb-schema-design', 'MongoDB schema design patterns and anti-patterns', 'MongoDB 架构设计模式与反模式', ['16MB', 'JSON Schema', 'TTL']],
+    ['mongodb-search-and-ai', 'Covers everything about search in MongoDB', '涵盖 MongoDB 搜索功能', ['Atlas Search', 'Vector Search', 'Hybrid Search', 'RAG', 'contains', 'includes']],
+  ];
+  assert.equal(translate('Loading plugin...'), '正在加载插件...');
+  for (const [id, prefix, zhPrefix, preserved = []] of cases) {
+    const matches = Object.keys(entries).filter(key => key.startsWith(prefix));
+    assert.equal(matches.length, 1, id);
+    const english = matches[0];
+    const expected = entries[english];
+    assert.ok(expected.startsWith(zhPrefix), id);
+    assert.equal(translate(english), expected, id);
+    assert.equal(translate(expected), expected, id);
+    assert.equal(translate('/' + id), '/' + id);
+    for (const token of preserved) assert.ok(expected.includes(token), id + ': ' + token);
+  }
+  // 教程示例会作为真实提示词使用，不将其收录为可点击文本的译文。
+  assert.equal(translate('List my Atlas clusters and the databases on each one'), 'List my Atlas clusters and the databases on each one');
+});
+
+test('agent location accessible label localizes fixed choices but preserves custom machine names', () => {
+  for (const [name, expected] of [
+    ['This Computer', '此电脑'],
+    ['Remote', '远程'],
+    ['My Remote Computer', 'My Remote Computer'],
+    ['Build Worker (SSH)', 'Build Worker (SSH)'],
+    ['Remote (custom display name)', 'Remote (custom display name)'],
+  ]) {
+    const attrs = new Map([['aria-label', `Where the agent runs, current: ${name}`]]);
+    const button = {
+      nodeType: 1, childNodes: [], closest() { return null; },
+      getAttribute(key) { return attrs.get(key) ?? null; },
+      setAttribute(key, value) { attrs.set(key, value); },
+    };
+    context.translateElementForTest(button);
+    assert.equal(attrs.get('aria-label'), `智能体运行位置：${expected}`);
+    context.translateElementForTest(button);
+    assert.equal(attrs.get('aria-label'), `智能体运行位置：${expected}`);
+  }
+});
