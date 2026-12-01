@@ -266,6 +266,9 @@ const dynamicPatterns = [
   [/^(~\/\.ssh\/config) \(default\)$/, '$1（默认）'],
   [/^(\d+) cookies?$/, '$1 个 Cookie'],
   [/^(\d+) hidden hosts?$/, '$1 台隐藏的主机'],
+  [/^(\d+)\s*people$/i, '$1 人'],
+  [/^and (\d+)\s*others?$/i, '及其他 $1 人'],
+  [/^(\d+)\s*others$/i, '其他 $1 人'],
   [/Show (\d+)\s*breakdowns?/gi, '显示 $1 个明细'],
   [/Load older messages, showing (\d+) of (\d+)/g, '加载更早的消息，显示 $1 / $2'],
   [/No more older messages, showing (\d+) of (\d+)/g, '没有更早的消息了，显示 $1 / $2'],
@@ -358,6 +361,22 @@ function applyCustomTranslation(value) {
   return custom ? value.replace(whole, () => custom) : value;
 }
 
+function formatLinkTarget(target) {
+  if (target === 'link') return '链接';
+  if (target === 'Google Drive link') return 'Google 云端硬盘链接';
+  return target.endsWith(' link') ? `${target.slice(0, -5)} 链接` : target;
+}
+
+function formatReactionActors(who) {
+  const text = who.trim();
+  if (text === '1 person') return '1 人';
+  const people = text.match(/^(\d+) people$/);
+  if (people) return `${people[1]} 人`;
+  const withOther = text.match(/^([\s\S]+?),? and (\d+) others?$/);
+  if (withOther) return `${withOther[1]} 及其他 ${withOther[2]} 人`;
+  return text;
+}
+
 // 核心翻译流水线：精准完全匹配优先 -> 动态进度栏 -> 长句及复合短语子串 -> 动态变量规则
 function translate(value) {
   if (!value || !/[A-Za-z]/.test(value)) return value;
@@ -420,6 +439,37 @@ function translate(value) {
   if (deleteCookiesFailed) return value.replace(trimmed, () => `无法删除 ${deleteCookiesFailed[1]} 的 Cookie，请重试。`);
   const noCookieSiteMatch = trimmed.match(/^No sites match “([^\r\n]+)”\.$/);
   if (noCookieSiteMatch) return value.replace(trimmed, () => `没有匹配“${noCookieSiteMatch[1]}”的站点。`);
+
+  // 2.37.0 链接标题加载错误改为按来源动态拼装（含 Google Drive / GitHub / 通用 link），原样保留来源名并保幂等。
+  if (/^(?:无法加载(?: .+?)?链接标题|您没有访问此(?: .+?)?链接的权限，因此无法添加其标题。|获取(?: .+?)?链接标题超时。|无法获取(?: .+?)?链接标题。|用 [^\r\n]+ 回应|表情回应（[\s\S]+）：[\s\S]+)$/.test(trimmed)) return value;
+  const linkTitleLoad = trimmed.match(/^Couldn't load ((?:[^\r\n]{1,60} )?link) title$/);
+  if (linkTitleLoad) {
+    const label = formatLinkTarget(linkTitleLoad[1]);
+    const pad = /^[A-Za-z0-9]/.test(label) ? ' ' : '';
+    return value.replace(trimmed, () => `无法加载${pad}${label}标题`);
+  }
+  const linkNoAccess = trimmed.match(/^You don't have access to this ((?:[^\r\n]{1,60} )?link), so its title couldn't be added\.$/);
+  if (linkNoAccess) {
+    const label = formatLinkTarget(linkNoAccess[1]);
+    const pad = /^[A-Za-z0-9]/.test(label) ? ' ' : '';
+    return value.replace(trimmed, () => `您没有访问此${pad}${label}的权限，因此无法添加其标题。`);
+  }
+  const linkTimeout = trimmed.match(/^Timed out fetching the ((?:[^\r\n]{1,60} )?link)'s title\.$/);
+  if (linkTimeout) {
+    const label = formatLinkTarget(linkTimeout[1]);
+    const pad = /^[A-Za-z0-9]/.test(label) ? ' ' : '';
+    return value.replace(trimmed, () => `获取${pad}${label}标题超时。`);
+  }
+  const linkFetchFailed = trimmed.match(/^Couldn't fetch the ((?:[^\r\n]{1,60} )?link)'s title\.$/);
+  if (linkFetchFailed) {
+    const label = formatLinkTarget(linkFetchFailed[1]);
+    const pad = /^[A-Za-z0-9]/.test(label) ? ' ' : '';
+    return value.replace(trimmed, () => `无法获取${pad}${label}标题。`);
+  }
+  const reactWith = trimmed.match(/^React with ([^\r\n]+)$/);
+  if (reactWith) return value.replace(trimmed, () => `用 ${reactWith[1]} 回应`);
+  const reactedWith = trimmed.match(/^([\s\S]+) reacted with ([^\r\n]+)$/);
+  if (reactedWith) return value.replace(trimmed, () => `表情回应（${reactedWith[2]}）：${formatReactionActors(reactedWith[1])}`);
 
   // 项目摘要中的数量由应用生成；只匹配已确认的完整模板。
   const conversationCounts = trimmed.match(/^(\d+) (active|archived) conversations?(?: and (\d+) archived conversations?)?$/);
@@ -577,6 +627,15 @@ const dynamicAriaLabels = [
   [/^Scroll to: ([\s\S]+) on page (\d+)$/, (_m, name, n) => `滚动到第 ${n} 页：${name}`, '滚动到第 '],
   [/^Page (\d+) failed to load$/, (_m, n) => `第 ${n} 页加载失败`, '第 '],
   [/^Go to page (\d+)$/, (_m, n) => `转到第 ${n} 页`, '转到第 '],
+  [/^Add & apply ([\s\S]+)$/, (_m, name) => `添加并应用：${name}`, '添加并应用：'],
+  [/^Enable & apply ([\s\S]+)$/, (_m, name) => `启用并应用：${name}`, '启用并应用：'],
+  [/^Adding ([\s\S]+)$/, (_m, name) => `正在添加：${name}`, '正在添加：'],
+  [/^Enabling ([\s\S]+)$/, (_m, name) => `正在启用：${name}`, '正在启用：'],
+  [/^Applied ([\s\S]+)$/, (_m, name) => `已应用：${name}`, '已应用：'],
+  [/^Apply ([\s\S]+)$/, (_m, name) => `应用：${name}`, '应用：'],
+  [/^Retry loading sign-in for ([\s\S]+)$/, (_m, name) => `重试加载登录：${name}`, '重试加载登录：'],
+  [/^Edit ([\s\S]+) in chat$/, (_m, name) => `在对话中编辑：${name}`, '在对话中编辑：'],
+  [/^([\s\S]+) reacted with ([^\r\n]+)$/, (_m, who, emoji) => `表情回应（${emoji}）：${formatReactionActors(who)}`, '表情回应（'],
   [/^Sign in to ([\s\S]+)$/, (_m, name) => `登录：${name}`, '登录：'],
   [/^Install ([\s\S]+)$/, (_m, name) => `安装：${name}`, '安装：'],
   [/^Reconnect ([\s\S]+)$/, (_m, name) => `重新连接：${name}`, '重新连接：'],

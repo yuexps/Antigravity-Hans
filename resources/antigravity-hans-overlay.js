@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.37.0-20261201-r3';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.37.0-20261201-r4';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -1365,6 +1365,7 @@
     ["Enforce settings that prevent the agent from autonomously running targeted exploits and require human review for all agent actions. Visit antigravity.google/docs/strict-mode for details.", "强制启用安全设置，防止智能体自主执行针对性的漏洞利用，并要求所有智能体操作均经过人工审核。详情请访问 antigravity.google/docs/strict-mode。"],
     ["Try out early-stage features before they ship. These may be changed or removed at any time. These features are experimental, and we make no guarantees about performance or functionality.", "在正式发布前试用早期功能。这些功能可能随时更改或移除，属于实验性质，我们不对其性能或功能作任何保证。"],
     ["Automated safeguards help to protect your conversations from insecure or unsafe content. That being said, users should be aware of potential agentic risks, including data exfiltration.", "自动安全措施有助于保护对话免受不安全内容的影响。用户仍应了解智能体可能带来的风险，包括数据外传。"],
+    ["Path to a PEM-encoded CA certificate file (for example, a corporate TLS inspection root CA) trusted by the Antigravity extension and language server alongside system root certificates.", "由 Antigravity 扩展和语言服务器与系统根证书一并信任的 PEM 编码 CA 证书文件路径（例如企业 TLS 检测根证书）。"],
     ["Ask a question of the live web and get a table back. Keenable SELECT runs many searches, reads the pages and extracts the fields you need in one call. Sign in with a Keenable account.", "向实时网页提问并直接返回表格结果。Keenable SELECT 可在一次调用中执行多次搜索、读取网页并提取所需字段。需登录 Keenable 账号。"],
     ["View your available model quota and AI credits. Model quota refreshes periodically based on your plan. Enable AI Credit Overages to continue using models when your quota is exhausted.", "查看可用的模型额度和 AI 积分。模型额度会根据你的套餐定期刷新。启用 AI 积分超额使用后，可在额度耗尽时继续使用模型。"],
     ["Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use.", "控制模型在回复前用于推理的时间与额度。更高的强度可提升复杂问题的准确度，但响应更慢且消耗更多额度。"],
@@ -1487,6 +1488,7 @@
     ["You currently don't have any MCP Servers installed. Add an MCP server above or add a custom one via the MCP Config.", "您当前还没有安装任何 MCP 服务器。请在上方添加 MCP 服务器，或通过 MCP 配置文件添加自定义服务器。"],
     ["An agent is using the built-in browser. Clearing its data signs the agent out of sites and may interrupt its task.", "智能体正在使用内置浏览器。清除数据会退出智能体的站点登录状态，并可能中断当前任务。"],
     ["Connect to your managed Looker MCP server to explore data, run saved Looks, build dashboards, and validate LookML.", "连接到托管的 Looker MCP 服务器，以探索数据、运行已保存的 Look、构建仪表盘并验证 LookML。"],
+    ["Describe what should run and when — the agent will ask any follow-up questions and configure the schedule for you.", "描述需要运行的内容和时间，智能体会追问必要细节并为你配置计划任务。"],
     ["Recommended: 64,000–256,000 tokens. Actual compaction threshold may differ since max output tokens are subtracted.", "建议范围：64,000–256,000 个 Token。由于会减去最大输出 Token 数，实际压缩阈值可能有所不同。"],
     ["Show how full the context window is next to the send button. Click it for a breakdown and to see your model quota.", "在发送按钮旁显示上下文窗口的使用进度。点击可查看明细及模型配额。"],
     ["The AI notepad for meetings. Connect to your meeting history and use your conversation context to get things done.", "用于会议记录的人工智能笔记工具。连接会议历史，利用对话上下文跟进工作。"],
@@ -1519,6 +1521,7 @@
     ["AI Credits are used when you've exceeded your model quota. Keep track of your current AI Credits in the", "当超出模型配额时将使用 AI 积分。你可以在此处跟踪当前的 AI 积分余额："],
     ["The agent works with autonomy-enhancing features and does not ask questions or request new permissions.", "智能体使用自主增强功能运行，不会提问或请求新权限。"],
     ["This Google Cloud project is not supported. Input a different project, or sign in with another account.", "不支持此 Google Cloud 项目。请输入其他项目，或使用其他账号登录。"],
+    ["Changing proxy or CA certificate settings requires reloading the window for Antigravity to apply them.", "更改代理或 CA 证书设置后需要重新加载窗口，Antigravity 才会应用这些更改。"],
     ["Developer-only tools. These settings are stored locally in this browser and do not affect other users.", "仅限开发者工具。这些设置保存在当前浏览器本地，不会影响其他用户。"],
     ["to be installed. The browser subagent can be invoked by typing /browser in the conversation input box.", "安装 Google Chrome。您可以在对话输入框中输入 /browser 来调用浏览器子智能体。"],
     ["Download this site as an app to get notified when the agent needs your attention or completes a task.", "将此网站作为应用安装，以便在智能体需要关注或完成任务时收到通知。"],
@@ -1540,6 +1543,7 @@
     ["This conversation grew too large, so the history before this point may be missing or incomplete.", "此对话内容过长，因此该节点之前的历史记录可能缺失或不完整。"],
     ["This page is blocked in the built-in browser by your organization's Context-Aware Access policy.", "此页面因组织的上下文感知访问政策而被内置浏览器阻止。"],
     ["Describe what you want. Your agent plans and builds it, and brings in other agents when needed.", "描述你的诉求。智能体会制定计划并着手构建，必要时还会引入其他智能体协同工作。"],
+    ["Inline diffs work best with Auto Save off. Turn off Auto Save, or switch to side-by-side diffs.", "行内差异在关闭自动保存时体验最佳。你可以关闭自动保存，或切换为并排差异视图。"],
     ["Grant read access to workflow runs and allow dispatching workflows on specific files and refs.", "授予读取工作流运行记录的权限，并允许运行指定文件和引用的工作流。"],
     ["Here's how uploaded files, attachments, and connected resources work in your cloud environment", "了解上传的文件、附件及连接的资源如何在云端环境中工作"],
     ["These allowed domain rules are set by your organization's administrator and cannot be removed.", "这些允许访问的域名规则由你所在组织的管理员设定，无法自行移除。"],
@@ -1798,6 +1802,7 @@
     ["Automatically reproduce bugs, trace causes, test fixes.", "自动复现缺陷、追踪根本原因并测试修复方案。"],
     ["Draft documents, emails, and notes that sound like you.", "起草符合你语言风格的文档、电子邮件与备忘笔记。"],
     ["Include default customizations, such as default skills.", "包含默认自定义项，例如默认技能。"],
+    ["Keybinding scheme for Antigravity shortcuts in VS Code.", "VS Code 中 Antigravity 快捷键的按键绑定方案。"],
     ["Manage your plan, credentials, and general preferences.", "管理你的订阅计划、账号凭据与常规偏好设置。"],
     ["Scan the code to open this device in Remote Control, or", "扫描二维码以在远程控制中打开此设备，或"],
     ["This project overrides your global permission settings.", "此项目覆盖了您的全局权限设置。"],
@@ -1964,6 +1969,7 @@
     ["Quickly add and update imports with Tab key.", "按下 Tab 键快速添加和更新导入。"],
     ["Search conversations (by name or Cascade ID)", "搜索对话（按名称或 Cascade ID）"],
     ["Select text in the artifact to add a comment", "选择产物中的文本以添加评论"],
+    ["Set up or change a remote automation in chat", "在对话中设置或修改远程自动化"],
     ["Some non-image binary content was truncated.", "部分非图像二进制内容已被截断。"],
     ["Stored and mounted in your cloud environment", "存储并挂载到你的云端环境中"],
     ["The agent has encountered an internal error.", "智能体遇到了内部错误。"],
@@ -2145,6 +2151,7 @@
     ["Productivity & Project Management", "效率与项目管理"],
     ["Show more results on Agent Market", "在智能体市场中查看更多结果"],
     ["Sidecar feature is not available.", "Sidecar 功能不可用。"],
+    ["Sign-in is currently unavailable.", "当前无法登录。"],
     ["Telemetry is disabled in Settings", "遥测功能已在设置中禁用"],
     ["The agent always asks for review.", "智能体始终请求审核。"],
     ["This chat's environment is paused", "此对话的环境已暂停"],
@@ -2175,6 +2182,7 @@
     ["Prompt to execute on schedule...", "按计划执行的提示词..."],
     ["Select one of the three options.", "选择以下三个选项之一。"],
     ["Set the speed of tab suggestions", "设置 Tab 建议的显示速度"],
+    ["Set up remote automation in chat", "在对话中设置远程自动化"],
     ["Sign in with a different account", "使用其他账号登录"],
     ["Switch to default text direction", "切换到默认文字方向"],
     ["Taking longer than usual to load", "加载时间比平时更长"],
@@ -2190,6 +2198,7 @@
     ["? This action cannot be undone.", "？此操作无法撤销。"],
     ["Agent Non-Workspace File Access", "智能体访问工作区外文件"],
     ["Allow read access to this path?", "允许读取此路径？"],
+    ["Antigravity: Sign-in successful", "Antigravity：登录成功"],
     ["Are you sure you want to delete", "确定要删除"],
     ["Best of N mode is not available", "Best of N 模式不可用"],
     ["Continue with different account", "使用其他账号继续"],
@@ -2209,8 +2218,10 @@
     ["Select or enter a workspace URI", "选择或输入工作区 URI"],
     ["Set the volume of agent sounds.", "设置智能体提示音的音量。"],
     ["Split Conversation Horizontally", "水平拆分对话"],
+    ["Start paid Pro for Argon & Neon", "开通付费 Pro 以使用 Argon 和 Neon"],
     ["Terminal Command Auto Execution", "终端命令自动执行"],
     ["This bundle has no plugins yet.", "此插件包中还没有插件。"],
+    ["Upgrade for highest rate limits", "升级获取最高速率限制"],
     ["User cancelled agent execution.", "用户已取消智能体执行。"],
     ["Welcome to the new Antigravity!", "欢迎使用新版 Antigravity！"],
     ["扫描二维码以此设备上打开 Remote Control, or", "扫描二维码以在远程控制中打开此设备，或"],
@@ -2399,6 +2410,7 @@
     ["Open with External Browser", "使用外部浏览器打开"],
     ["Reset to default shortcuts", "将快捷键恢复为默认值"],
     ["Resize side question panel", "调整侧边问题面板大小"],
+    ["Search / Pick Conversation", "搜索 / 选择对话"],
     ["Search MCP servers by name", "按名称搜索 MCP 服务器"],
     ["Search for content to open", "搜索要打开的内容"],
     ["Security Notice & Data Use", "安全提示与数据使用"],
@@ -2430,6 +2442,7 @@
     ["Failed to get annotations", "获取批注失败"],
     ["Failed to load some diffs", "部分差异加载失败"],
     ["Five Hour Limit Remaining", "剩余 5 小时限额"],
+    ["Higher limits on AI Ultra", "AI Ultra 提供更高额度"],
     ["Link copied to clipboard.", "链接已复制到剪贴板。"],
     ["Loading customizations...", "正在加载自定义项..."],
     ["Local Windows environment", "本地 Windows 环境"],
@@ -2459,6 +2472,7 @@
     ["Browser allowlisted URLs", "浏览器允许列表 URL"],
     ["Business Account Sign In", "商务账号登录"],
     ["CEL Expression Reference", "CEL 表达式参考"],
+    ["Cancel / Stop Generation", "取消 / 停止生成"],
     ["Commands Outside Sandbox", "沙盒外命令执行"],
     ["Complete Onboarding Step", "完成引导步骤"],
     ["Conversation unavailable", "对话不可用"],
@@ -2508,10 +2522,12 @@
     ["Workspace Command Access", "工作区命令访问"],
     ["Your Plan: Google AI Pro", "你的套餐：Google AI Pro"],
     ["view full search results", "查看完整搜索结果"],
+    ["Add to Antigravity Chat", "添加到 Antigravity 对话"],
     ["Advanced Command Access", "高级命令访问"],
     ["Agent execution failed.", "智能体执行失败。"],
     ["Allow reading this URL?", "允许读取此 URL？"],
     ["Amend and Upload Failed", "修订并上传失败"],
+    ["Antigravity: Signed out", "Antigravity：已退出登录"],
     ["Authentication Required", "需要身份验证"],
     ["Automatic update checks", "自动检查更新"],
     ["Back to Scheduled Tasks", "返回定时任务"],
@@ -2535,6 +2551,7 @@
     ["Fork Environment Notice", "派生环境提示"],
     ["Google Cloud Project ID", "Google Cloud 项目 ID"],
     ["Hide Whitespace Changes", "隐藏空白字符更改"],
+    ["Higher limits on AI Pro", "AI Pro 提供更高额度"],
     ["Insufficient AI Credits", "AI 积分不足"],
     ["Jump to Previous Prompt", "跳转到上一条提示词"],
     ["Log in to use the agent", "登录以使用智能体"],
@@ -2553,6 +2570,7 @@
     ["Powered by Gemini Live.", "由 Gemini Live 提供支持。"],
     ["Previous Side Panel Tab", "上一个侧边栏标签页"],
     ["Queued Message Delivery", "排队消息发送"],
+    ["Redo Inline Diff Change", "重做行内差异更改"],
     ["Refresh all credentials", "刷新所有凭据"],
     ["Search conversations...", "搜索对话..."],
     ["Search file contents...", "搜索文件内容..."],
@@ -2566,6 +2584,7 @@
     ["This page isn’t working", "此页面无法正常运行"],
     ["Toggle Project Selector", "切换项目选择器"],
     ["UI view does not exist.", "界面视图不存在。"],
+    ["Undo Inline Diff Change", "撤销行内差异更改"],
     ["Unpin This Conversation", "取消固定此对话"],
     ["Updates to your sidebar", "侧边栏更新"],
     ["Use Advanced SSO Config", "使用高级 SSO 配置"],
@@ -2789,6 +2808,8 @@
     ["Quick Settings Panel", "快捷设置面板"],
     ["Refresh skills paths", "刷新技能路径"],
     ["Remote Control Issue", "远程控制问题"],
+    ["Remove your reaction", "移除你的回应"],
+    ["Restart Agent Server", "重启智能体服务器"],
     ["Restore Conversation", "恢复对话"],
     ["Runs on this machine", "在此电脑上运行"],
     ["Search Conversations", "搜索对话"],
@@ -2898,12 +2919,14 @@
     ["Snooze for 24 Hours", "稍后提醒 24 小时"],
     ["Typing into Browser", "正在浏览器中输入"],
     ["Unable to load PDF:", "无法加载 PDF："],
+    ["Upgrade to AI Ultra", "升级到 AI Ultra"],
     ["Upload Chain Failed", "上传链失败"],
     ["Upload Debug Bundle", "上传调试包"],
     ["Uploading to Drive…", "正在上传到 Google Drive…"],
     ["Use Global Settings", "使用全局设置"],
     ["When should it run?", "应该何时运行？"],
     ["Write and edit docs", "编写与编辑文档"],
+    ["Your Remote setting", "您在“远程”中的设置"],
     ["Account connected.", "账号已连接。"],
     ["Add Scheduled Task", "添加定时任务"],
     ["Add inline comment", "添加行内批注"],
@@ -2932,6 +2955,7 @@
     ["Conversation Width", "对话宽度"],
     ["Conversation input", "对话输入框"],
     ["Conversation turns", "对话轮次"],
+    ["Copied thread link", "已复制线程链接"],
     ["Copy Image Address", "复制图片地址"],
     ["Copy email address", "复制电子邮件地址"],
     ["Copy trajectory ID", "复制轨迹 ID"],
@@ -3007,11 +3031,14 @@
     ["Stream and control", "流式传输与控制"],
     ["Terminal Placement", "终端位置"],
     ["Terms and Privacy:", "条款与隐私："],
+    ["Thread link copied", "已复制线程链接"],
     ["Toggle File Viewer", "切换文件查看器"],
     ["Toggle Inline Diff", "切换行内差异"],
+    ["Turn Off Auto Save", "关闭自动保存"],
     ["Typed into Browser", "已在浏览器中输入"],
     ["Undo to this point", "撤销到此处"],
     ["Unpin Conversation", "取消固定对话"],
+    ["Upgrade for access", "升级以获取访问权限"],
     ["Verbose Agent Chat", "详细智能体聊天"],
     ["Verbose agent chat", "详细智能体聊天"],
     ["What should it do?", "它应该做什么？"],
@@ -3111,6 +3138,7 @@
     ["Unmount workspace", "卸载工作区"],
     ["View Stacked Diff", "查看上下排列的差异"],
     ["Warm and engaging", "温暖而有感染力"],
+    ["Workspace setting", "工作区设置"],
     ["ABFS branch name", "ABFS 分支名称"],
     ["Add Custom Model", "添加自定义模型"],
     ["Add to allowlist", "添加到允许列表"],
@@ -3133,12 +3161,14 @@
     ["Conversation Log", "对话日志"],
     ["Copy description", "复制描述"],
     ["Copy schema JSON", "复制架构 JSON"],
+    ["Copy thread link", "复制线程链接"],
     ["Create a Project", "创建项目"],
     ["Creating Fork...", "正在派生..."],
     ["Deep and velvety", "低沉丝滑"],
     ["Default (Mendel)", "默认（Mendel）"],
     ["Delete workspace", "删除工作区"],
     ["Document Answers", "文档答案"],
+    ["Don't Show Again", "不再提示"],
     ["Enable Demo Mode", "启用演示模式"],
     ["Enable Telemetry", "启用遥测"],
     ["External Browser", "外部浏览器"],
@@ -3205,6 +3235,7 @@
     ["Tool permissions", "工具权限"],
     ["Unknown Notebook", "未知笔记本"],
     ["Update Available", "有可用更新"],
+    ["Use Side-by-Side", "使用并排视图"],
     ["Vetted (Preview)", "安全审核（预览）"],
     ["Video attachment", "视频附件"],
     ["in the top left.", "可搜索对话。"],
@@ -3278,6 +3309,7 @@
     ["Project General", "项目常规"],
     ["Project deleted", "项目已删除"],
     ["Project options", "项目选项"],
+    ["Project setting", "项目设置"],
     ["Queued Messages", "排队消息"],
     ["Quote Selection", "引用选中内容"],
     ["Remind me later", "稍后提醒我"],
@@ -3344,6 +3376,7 @@
     ["Delete command", "删除命令"],
     ["Delete comment", "删除评论"],
     ["Download files", "下载文件"],
+    ["Enable & apply", "启用并应用"],
     ["Error Details:", "错误详情："],
     ["Executor Model", "执行器模型"],
     ["Failed to Push", "推送失败"],
@@ -3387,6 +3420,7 @@
     ["Proceeded with", "已执行"],
     ["Project picker", "项目选择器"],
     ["Push succeeded", "推送成功"],
+    ["Quoted message", "引用的消息"],
     ["Read resource:", "读取资源："],
     ["Refresh skills", "刷新技能"],
     ["Remote Control", "远程控制"],
@@ -3399,6 +3433,7 @@
     ["Search results", "搜索结果"],
     ["Select License", "选择许可证"],
     ["Select Project", "选择项目"],
+    ["Set up in chat", "在对话中设置"],
     ["Setup required", "需要配置"],
     ["Show in folder", "在文件夹中显示"],
     ["Side Question:", "附带问题："],
@@ -3465,6 +3500,7 @@
     ["File Comments", "文件评论"],
     ["File explorer", "文件浏览器"],
     ["Files Changed", "已更改的文件"],
+    ["From settings", "来自设置"],
     ["Gemini Models", "Gemini 模型"],
     ["Give Feedback", "提供反馈"],
     ["Good response", "好评"],
@@ -3521,6 +3557,7 @@
     ["Sidecar error", "Sidecar 错误"],
     ["Sign in again", "重新登录"],
     ["Sort Projects", "项目排序"],
+    ["Starter Quota", "起始配额"],
     ["Still running", "仍在运行"],
     ["Stop Subagent", "停止子智能体"],
     ["Tab to Import", "按下 Tab 导入"],
@@ -3572,6 +3609,7 @@
     ["Download PDF", "下载 PDF"],
     ["Drag to move", "拖动以移动"],
     ["Edit comment", "编辑评论"],
+    ["Edit in chat", "在对话中编辑"],
     ["Execute URLs", "允许操作的网址"],
     ["Expand Diffs", "展开差异"],
     ["Find in Pane", "在面板中查找"],
@@ -3639,6 +3677,7 @@
     ["Zoom out (-)", "缩小 (-)"],
     ["or copy link", "或复制链接"],
     ["Accept Step", "接受此步骤"],
+    ["Add & apply", "添加并应用"],
     ["Add Handler", "添加处理程序"],
     ["Add account", "添加账户"],
     ["Add context", "添加上下文"],
@@ -3670,6 +3709,7 @@
     ["Dismiss Tip", "关闭提示"],
     ["Empty table", "空表"],
     ["Enable Task", "启用任务"],
+    ["Enabling...", "正在启用..."],
     ["Environment", "环境"],
     ["File Access", "文件访问"],
     ["File Picker", "文件选择器"],
@@ -3819,6 +3859,7 @@
     ["chat space", "聊天群组"],
     ["Actuation", "操作"],
     ["Add Model", "添加模型"],
+    ["Adding...", "正在添加..."],
     ["Agent ID:", "智能体 ID："],
     ["Alt text:", "替代文本："],
     ["Artifacts", "产物列表"],
@@ -3894,6 +3935,7 @@
     ["Your Plan", "你的套餐"],
     ["copy link", "复制链接"],
     ["regrouped", "重新分组"],
+    ["1 person", "1 人"],
     ["5h limit", "5 小时限额"],
     ["Accounts", "账号"],
     ["Advanced", "高级"],
@@ -3963,10 +4005,12 @@
     ["[MODIFY]", "[修改]"],
     ["searches", "搜索"],
     ["tokens (", "Token ("],
+    ["1 other", "其他 1 人"],
     ["Account", "账户"],
     ["Actions", "操作"],
     ["Add All", "全部添加"],
     ["Add MCP", "添加 MCP"],
+    ["Applied", "已应用"],
     ["Archive", "归档"],
     ["Blocked", "已阻止"],
     ["Browser", "浏览器"],
@@ -4065,6 +4109,7 @@
     ["Notice", "提示"],
     ["Online", "在线"],
     ["Output", "输出"],
+    ["People", "成员"],
     ["Picker", "选择器"],
     ["Pinned", "已固定"],
     ["Preset", "预设"],
@@ -4112,6 +4157,7 @@
     ["Go to", "转到"],
     ["Goals", "目标"],
     ["Hooks", "钩子"],
+    ["Later", "稍后"],
     ["Light", "浅色"],
     ["Links", "链接"],
     ["Local", "本地"],
@@ -4472,6 +4518,9 @@ const dynamicPatterns = [
   [/^(~\/\.ssh\/config) \(default\)$/, '$1（默认）'],
   [/^(\d+) cookies?$/, '$1 个 Cookie'],
   [/^(\d+) hidden hosts?$/, '$1 台隐藏的主机'],
+  [/^(\d+)\s*people$/i, '$1 人'],
+  [/^and (\d+)\s*others?$/i, '及其他 $1 人'],
+  [/^(\d+)\s*others$/i, '其他 $1 人'],
   [/Show (\d+)\s*breakdowns?/gi, '显示 $1 个明细'],
   [/Load older messages, showing (\d+) of (\d+)/g, '加载更早的消息，显示 $1 / $2'],
   [/No more older messages, showing (\d+) of (\d+)/g, '没有更早的消息了，显示 $1 / $2'],
@@ -4564,6 +4613,22 @@ function applyCustomTranslation(value) {
   return custom ? value.replace(whole, () => custom) : value;
 }
 
+function formatLinkTarget(target) {
+  if (target === 'link') return '链接';
+  if (target === 'Google Drive link') return 'Google 云端硬盘链接';
+  return target.endsWith(' link') ? `${target.slice(0, -5)} 链接` : target;
+}
+
+function formatReactionActors(who) {
+  const text = who.trim();
+  if (text === '1 person') return '1 人';
+  const people = text.match(/^(\d+) people$/);
+  if (people) return `${people[1]} 人`;
+  const withOther = text.match(/^([\s\S]+?),? and (\d+) others?$/);
+  if (withOther) return `${withOther[1]} 及其他 ${withOther[2]} 人`;
+  return text;
+}
+
 // 核心翻译流水线：精准完全匹配优先 -> 动态进度栏 -> 长句及复合短语子串 -> 动态变量规则
 function translate(value) {
   if (!value || !/[A-Za-z]/.test(value)) return value;
@@ -4626,6 +4691,37 @@ function translate(value) {
   if (deleteCookiesFailed) return value.replace(trimmed, () => `无法删除 ${deleteCookiesFailed[1]} 的 Cookie，请重试。`);
   const noCookieSiteMatch = trimmed.match(/^No sites match “([^\r\n]+)”\.$/);
   if (noCookieSiteMatch) return value.replace(trimmed, () => `没有匹配“${noCookieSiteMatch[1]}”的站点。`);
+
+  // 2.37.0 链接标题加载错误改为按来源动态拼装（含 Google Drive / GitHub / 通用 link），原样保留来源名并保幂等。
+  if (/^(?:无法加载(?: .+?)?链接标题|您没有访问此(?: .+?)?链接的权限，因此无法添加其标题。|获取(?: .+?)?链接标题超时。|无法获取(?: .+?)?链接标题。|用 [^\r\n]+ 回应|表情回应（[\s\S]+）：[\s\S]+)$/.test(trimmed)) return value;
+  const linkTitleLoad = trimmed.match(/^Couldn't load ((?:[^\r\n]{1,60} )?link) title$/);
+  if (linkTitleLoad) {
+    const label = formatLinkTarget(linkTitleLoad[1]);
+    const pad = /^[A-Za-z0-9]/.test(label) ? ' ' : '';
+    return value.replace(trimmed, () => `无法加载${pad}${label}标题`);
+  }
+  const linkNoAccess = trimmed.match(/^You don't have access to this ((?:[^\r\n]{1,60} )?link), so its title couldn't be added\.$/);
+  if (linkNoAccess) {
+    const label = formatLinkTarget(linkNoAccess[1]);
+    const pad = /^[A-Za-z0-9]/.test(label) ? ' ' : '';
+    return value.replace(trimmed, () => `您没有访问此${pad}${label}的权限，因此无法添加其标题。`);
+  }
+  const linkTimeout = trimmed.match(/^Timed out fetching the ((?:[^\r\n]{1,60} )?link)'s title\.$/);
+  if (linkTimeout) {
+    const label = formatLinkTarget(linkTimeout[1]);
+    const pad = /^[A-Za-z0-9]/.test(label) ? ' ' : '';
+    return value.replace(trimmed, () => `获取${pad}${label}标题超时。`);
+  }
+  const linkFetchFailed = trimmed.match(/^Couldn't fetch the ((?:[^\r\n]{1,60} )?link)'s title\.$/);
+  if (linkFetchFailed) {
+    const label = formatLinkTarget(linkFetchFailed[1]);
+    const pad = /^[A-Za-z0-9]/.test(label) ? ' ' : '';
+    return value.replace(trimmed, () => `无法获取${pad}${label}标题。`);
+  }
+  const reactWith = trimmed.match(/^React with ([^\r\n]+)$/);
+  if (reactWith) return value.replace(trimmed, () => `用 ${reactWith[1]} 回应`);
+  const reactedWith = trimmed.match(/^([\s\S]+) reacted with ([^\r\n]+)$/);
+  if (reactedWith) return value.replace(trimmed, () => `表情回应（${reactedWith[2]}）：${formatReactionActors(reactedWith[1])}`);
 
   // 项目摘要中的数量由应用生成；只匹配已确认的完整模板。
   const conversationCounts = trimmed.match(/^(\d+) (active|archived) conversations?(?: and (\d+) archived conversations?)?$/);
@@ -4783,6 +4879,15 @@ const dynamicAriaLabels = [
   [/^Scroll to: ([\s\S]+) on page (\d+)$/, (_m, name, n) => `滚动到第 ${n} 页：${name}`, '滚动到第 '],
   [/^Page (\d+) failed to load$/, (_m, n) => `第 ${n} 页加载失败`, '第 '],
   [/^Go to page (\d+)$/, (_m, n) => `转到第 ${n} 页`, '转到第 '],
+  [/^Add & apply ([\s\S]+)$/, (_m, name) => `添加并应用：${name}`, '添加并应用：'],
+  [/^Enable & apply ([\s\S]+)$/, (_m, name) => `启用并应用：${name}`, '启用并应用：'],
+  [/^Adding ([\s\S]+)$/, (_m, name) => `正在添加：${name}`, '正在添加：'],
+  [/^Enabling ([\s\S]+)$/, (_m, name) => `正在启用：${name}`, '正在启用：'],
+  [/^Applied ([\s\S]+)$/, (_m, name) => `已应用：${name}`, '已应用：'],
+  [/^Apply ([\s\S]+)$/, (_m, name) => `应用：${name}`, '应用：'],
+  [/^Retry loading sign-in for ([\s\S]+)$/, (_m, name) => `重试加载登录：${name}`, '重试加载登录：'],
+  [/^Edit ([\s\S]+) in chat$/, (_m, name) => `在对话中编辑：${name}`, '在对话中编辑：'],
+  [/^([\s\S]+) reacted with ([^\r\n]+)$/, (_m, who, emoji) => `表情回应（${emoji}）：${formatReactionActors(who)}`, '表情回应（'],
   [/^Sign in to ([\s\S]+)$/, (_m, name) => `登录：${name}`, '登录：'],
   [/^Install ([\s\S]+)$/, (_m, name) => `安装：${name}`, '安装：'],
   [/^Reconnect ([\s\S]+)$/, (_m, name) => `重新连接：${name}`, '重新连接：'],
