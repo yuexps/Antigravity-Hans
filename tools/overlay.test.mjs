@@ -3501,3 +3501,109 @@ test('agent location accessible label localizes fixed choices but preserves cust
     assert.equal(attrs.get('aria-label'), `智能体运行位置：${expected}`);
   }
 });
+
+test('2.37.0 settings search preserves queries during text-node updates and language restoration', () => {
+  const doc = { readyState: 'loading', nodeType: 9 };
+  const fresh = {
+    window: { addEventListener() {}, removeEventListener() {}, location: { pathname: '/', href: 'http://127.0.0.1/' } },
+    document: doc,
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_NODE: 9 },
+    NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 },
+  };
+  vm.createContext(fresh);
+  vm.runInContext(source.replace('  function run() {',
+    '  globalThis.testApi = { translateNode, translateElement, restoreOriginals };\n  function run() {'), fresh);
+  const { translateNode, translateElement, restoreOriginals } = fresh.testApi;
+  const make = (selector, values, attributes = {}) => {
+    const attrs = new Map(Object.entries(attributes));
+    const element = {
+      nodeType: 1,
+      matches(s) { return s === selector; },
+      closest(s) { return this.matches(s) ? this : null; },
+      getAttribute(name) { return attrs.get(name) ?? null; },
+      setAttribute(name, val) { attrs.set(name, val); },
+      get textContent() { return this.childNodes.map(n => n.nodeValue).join(''); },
+    };
+    element.childNodes = values.map(nodeValue => ({ nodeType: 3, nodeValue, parentElement: element }));
+    return element;
+  };
+  const input = make('[data-testid="settings-search-input"]', [], {
+    placeholder: 'Search settings', 'aria-label': 'Search settings',
+  });
+  const resultList = make('[data-testid="settings-search-results"]', [], { 'aria-label': 'Settings search results' });
+  const empty = make('[data-testid="settings-search-empty"]', ['No settings match “', 'Copy', '”']);
+  const combined = make('[data-testid="settings-search-empty"]', ['No settings match “New”']);
+  const polite = make('#a11y-live-announcer-polite', ['No settings match Copy\u00a0']);
+  const other = make('.unrelated-content', ['No settings match “Copy”']);
+  const model = make('[data-markdown-root]', ['Search settings']);
+  // 模拟真实 Markdown 容器被保护的祖先关系。
+  const modelClosest = model.closest;
+  model.closest = function (s) { return s.includes('[data-markdown-root]') ? this : modelClosest.call(this, s); };
+  const elements = [input, resultList, empty, combined, polite, other, model];
+  doc.createTreeWalker = root => {
+    const list = root === doc ? elements.flatMap(el => [el, ...el.childNodes]) : root.childNodes;
+    let i = 0;
+    return { nextNode: () => list[i++] ?? null };
+  };
+  doc.querySelector = s => input.matches(s) ? input : null;
+
+  translateElement(input);
+  translateElement(resultList);
+  assert.equal(input.getAttribute('placeholder'), '搜索设置');
+  assert.equal(input.getAttribute('aria-label'), '搜索设置');
+  assert.equal(resultList.getAttribute('aria-label'), '设置搜索结果');
+  for (const el of [empty, combined, polite, other, model]) translateNode(el);
+  assert.equal(empty.textContent, '未找到与“Copy”匹配的设置');
+  assert.equal(combined.textContent, '未找到与“New”匹配的设置');
+  assert.equal(polite.textContent, '未找到与“Copy”匹配的设置\u00a0');
+  assert.equal(other.textContent, 'No settings match “Copy”');
+  assert.equal(model.textContent, 'Search settings');
+
+  const update = (node, value) => {
+    node.nodeValue = value;
+    node.__zh_patched = false;
+    translateNode(node);
+  };
+  for (const query of ['New', 'Canceling', 'Search settings', '10 files', '中英文 $& “引号”', 'No settings match Copy']) {
+    update(empty.childNodes[1], query);
+    assert.equal(empty.childNodes[1].nodeValue, query, 'query must not be rewritten');
+    assert.equal(empty.textContent, '未找到与“' + query + '”匹配的设置');
+    update(combined.childNodes[0], 'No settings match “' + query + '”');
+    assert.equal(combined.textContent, empty.textContent);
+    update(polite.childNodes[0], 'No settings match ' + query);
+    assert.equal(polite.textContent, empty.textContent);
+  }
+  update(empty.childNodes[0], 'No settings match “');
+  update(empty.childNodes[2], '”');
+  assert.equal(empty.textContent, '未找到与“No settings match Copy”匹配的设置');
+  for (const [raw, zh] of [['1 result', '1 项结果'], ['12 results\u00a0', '12 项结果\u00a0']]) {
+    update(polite.childNodes[0], raw);
+    assert.equal(polite.textContent, zh);
+    update(polite.childNodes[0], zh);
+    assert.equal(polite.textContent, zh);
+  }
+  restoreOriginals();
+  assert.equal(input.getAttribute('placeholder'), 'Search settings');
+  assert.equal(resultList.getAttribute('aria-label'), 'Settings search results');
+  assert.equal(empty.textContent, 'No settings match “No settings match Copy”');
+  assert.equal(combined.textContent, 'No settings match “No settings match Copy”');
+  assert.equal(polite.textContent, '12 results\u00a0');
+  translateNode(empty);
+  assert.equal(empty.textContent, '未找到与“No settings match Copy”匹配的设置');
+  doc.querySelector = () => null;
+  update(polite.childNodes[0], '12 results');
+  assert.equal(polite.textContent, '12 results', 'other search announcements must not use the settings rule');
+});
+
+test('2.37.0 browser toolbar and conversation update timestamps are localized', () => {
+  for (const [raw, zh] of [
+    ['Inspect element to comment', '检查元素并添加评论'],
+    ['Exit inspect element mode (Esc)', '退出元素检查模式 (Esc)'],
+    ['Updated 11月27日, 16:07', '更新于 11月27日, 16:07'],
+    ['Updated Dec 1, 4:07 PM', '更新于 Dec 1, 4:07 PM'],
+    ['Updated 16:07', '更新于 16:07'],
+  ]) {
+    assert.equal(translate(raw), zh);
+    assert.equal(translate(zh), zh);
+  }
+});
