@@ -318,9 +318,6 @@ const dynamicPatterns = [
     return model.trim() + ' ' + (efforts[effort] ?? effort);
   }],
   [/^(Learn more|了解更多) about\s*(.+)$/g, '了解更多关于 $2'],
-  // 以下两条插件描述在市场目录响应中超过 240 字符，按固定前缀整句匹配，兼容卡片截断与完整详情。
-  [/^Official Antigravity plugin for MongoDB Atlas \(hosted MCP Server \+ Skills\)\. Connect to the MongoDB-hosted Atlas MCP server, explore data, manage collections, optimize queries, generate reliable code, implement best practices, develop advanc[\s\S]*$/i, 'MongoDB Atlas 官方 Antigravity 插件（托管 MCP 服务器 + 技能）。连接 MongoDB 托管的 Atlas MCP 服务器，探索数据、管理集合、优化查询、生成可靠代码、落实最佳实践并开发高级功能。'],
-  [/^SonarQube is the AI code quality and security verification platform used by millions of developers to catch bugs, vulnerabilities, and leaked secrets\. This plugin enforces those standards in the agent coding loop: 7,500\+ distinct issue type[\s\S]*$/i, 'SonarQube 是数百万开发者使用的 AI 代码质量与安全验证平台，用于发现缺陷、漏洞和泄露的密钥。此插件可在智能体编码循环中落实这些标准：涵盖 7,500 多种问题类型。'],
 ];
 
 const patternsPost = [
