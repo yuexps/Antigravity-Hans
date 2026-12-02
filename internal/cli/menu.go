@@ -30,12 +30,12 @@ func getBanner(version string) string {
 }
 
 // RunMainMenu 启动交互式主菜单。
-func RunMainMenu(version, overlaySource string, trustCustom bool) {
-	RunMainMenuContext(context.Background(), version, overlaySource, trustCustom)
+func RunMainMenu(version, overlaySource string, trustExternal, trustCustom bool) {
+	RunMainMenuContext(context.Background(), version, overlaySource, trustExternal, trustCustom)
 }
 
 // RunMainMenuContext 将取消信号传给动态监视。
-func RunMainMenuContext(ctx context.Context, version, overlaySource string, trustCustom bool) {
+func RunMainMenuContext(ctx context.Context, version, overlaySource string, trustExternal, trustCustom bool) {
 	reader := bufio.NewReader(os.Stdin)
 
 	patch.CheckAndPromptZhLangPack(reader)
@@ -85,7 +85,7 @@ func RunMainMenuContext(ctx context.Context, version, overlaySource string, trus
 					Version:     version,
 					OnUpdateRestart: func(exePath string) {
 						restarted = true
-						if err := selfupdate.RestartProcess(exePath, selfupdate.StandaloneAttachArgs(cfg, false, trustCustom)); err != nil {
+						if err := selfupdate.RestartProcess(exePath, selfupdate.StandaloneAttachArgs(cfg, trustExternal, trustCustom)); err != nil {
 							fmt.Printf("[警告] 自动热重启新版本失败，请手动重新启动: %v\n", err)
 						}
 					},

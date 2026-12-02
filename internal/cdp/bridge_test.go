@@ -309,4 +309,114 @@ func TestHandleBridgeSelfUpdateEligibilityAndLifecycle(t *testing.T) {
 	if !restarting || restartExe != writableExe || w.isExiting() {
 		t.Fatalf("expected UpdateRestart=true exe=%q exiting=false, got restarting=%v exe=%q exiting=%v", writableExe, restarting, restartExe, w.isExiting())
 	}
+	if !wIDE.isRestarting() {
+		t.Fatal("expected sibling watcher sharing UpdateCoordinator to observe restarting state")
+	}
+}
+
+func TestSharedCoordinatorBeginExitDuringAckUnblocksSiblingWatcher(t *testing.T) {
+	var mu1, mu2 sync.Mutex
+	sharedCoord := NewUpdateCoordinator()
+	w1 := newSessionWatcher(context.Background(), app.DefaultNormal(), "/* overlay */", "v0.5.5", make(map[string]bool), &mu1, sharedCoord)
+	w1.restartGrace = 2 * time.Second
+	w2 := newSessionWatcher(context.Background(), app.DefaultIDE(), "/* overlay */", "v0.5.5", make(map[string]bool), &mu2, sharedCoord)
+	w2.restartGrace = 50 * time.Millisecond
+
+	var performCalls atomic.Int32
+	committedExe := filepath.Join(t.TempDir(), "antigravity-hans-new")
+	mockPerform := func(_ context.Context, opts selfupdate.Options) (selfupdate.Result, error) {
+		performCalls.Add(1)
+		opts.OnStage("installing", "v0.5.6")
+		return selfupdate.Result{LatestVersion: "v0.5.6", ExecutablePath: committedExe}, nil
+	}
+	w1.performUpdate = mockPerform
+	w2.performUpdate = mockPerform
+
+	resp := w1.startSelfUpdate()
+	if !resp.OK {
+		t.Fatalf("startSelfUpdate failed: %+v", resp)
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if exe, ok := sharedCoord.CommittedRestartExe(); ok && exe == committedExe {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if exe, ok := sharedCoord.CommittedRestartExe(); !ok || exe != committedExe {
+		t.Fatalf("expected committed exe %q, got (%q, %v)", committedExe, exe, ok)
+	}
+
+	// 在等待前端 ACK 期间，用户从窗口 1 主动退出汉化注入。
+	_, _, started := w1.beginExit("t1")
+	if !started {
+		t.Fatal("expected beginExit to start")
+	}
+	w1.finishExit()
+	w1.wg.Wait()
+
+	// 协调器必须离开 running=true/restarting，进入明确的错误终态。
+	st := w2.getSelfUpdateStatus()
+	if !st.OK || st.UpdateState != "error" || st.Error == "" {
+		t.Fatalf("expected explicit terminal error state after beginExit, got %+v", st)
+	}
+
+	// 窗口 2 再次点击更新时，应直接复用已提交的新版路径完成热重启，不再重复执行 Perform。
+	resp2 := w2.startSelfUpdate()
+	if !resp2.OK || resp2.UpdateState != "restarting" {
+		t.Fatalf("expected sibling startSelfUpdate to resume handoff directly, got %+v", resp2)
+	}
+	w2.wg.Wait()
+	if performCalls.Load() != 1 {
+		t.Fatalf("expected Perform not to re-run once replacement is committed, got %d calls", performCalls.Load())
+	}
+	restarting, exe := w2.restartInfo()
+	if !restarting || exe != committedExe {
+		t.Fatalf("expected sibling watcher to trigger restart with %q, got (%v, %q)", committedExe, restarting, exe)
+	}
+	if consumed, ok := sharedCoord.ConsumeRestartExe(); !ok || consumed != committedExe {
+		t.Fatalf("expected coordinator to yield committed restart exe once, got (%q, %v)", consumed, ok)
+	}
+	if _, ok := sharedCoord.ConsumeRestartExe(); ok {
+		t.Fatal("expected ConsumeRestartExe to be single-use")
+	}
+}
+
+func TestRestoreMutatedTargetDuringRestartDistinguishesTrustedVsUntrusted(t *testing.T) {
+	// 1. 共享协调器已标记热重启时，兄弟 watcher 的当前代次可信目标不进入恢复（不写入 pendingRestores）。
+	sharedCoord := NewUpdateCoordinator()
+	sharedCoord.MarkRestarting("/tmp/antigravity-hans-new")
+	var mu sync.Mutex
+	w := newSessionWatcher(context.Background(), app.DefaultNormal(), "/* overlay */", "v0.5.5", make(map[string]bool), &mu, sharedCoord)
+	w.cancel()
+
+	target := Target{ID: "t-trusted", URL: "https://127.0.0.1:64728/"}
+	w.mu.Lock()
+	w.targetSeq[target.ID] = 1
+	w.dirtyTargets[target.ID] = target
+	w.mu.Unlock()
+
+	w.restoreMutatedTarget(target, 1, false)
+	w.mu.Lock()
+	_, dirty := w.dirtyTargets[target.ID]
+	_, pending := w.pendingRestores[target.ID]
+	w.mu.Unlock()
+	if dirty || pending {
+		t.Fatalf("trusted target interrupted by sibling restart should clear dirty without scheduling restore, dirty=%v pending=%v", dirty, pending)
+	}
+
+	// 2. 即便正在热重启，信任复核失败的目标仍必须登记待恢复并触发清理，绝不能留给新进程忽略。
+	untrusted := Target{ID: "t-untrusted", URL: "http://127.0.0.1:8000/"}
+	w.mu.Lock()
+	w.targetSeq[untrusted.ID] = 2
+	w.dirtyTargets[untrusted.ID] = untrusted
+	w.mu.Unlock()
+
+	w.restoreMutatedTarget(untrusted, 2, true)
+	w.mu.Lock()
+	_, untrustedPending := w.pendingRestores[untrusted.ID]
+	w.mu.Unlock()
+	if !untrustedPending {
+		t.Fatal("untrusted target must still be scheduled for restore even during hot-restart")
+	}
 }

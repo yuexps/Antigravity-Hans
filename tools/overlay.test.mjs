@@ -4575,14 +4575,24 @@ test('check-update modal renders minimalist native self-update flow without prog
       addEventListener() {},
       removeEventListener() {},
     };
+    const winListeners = new Map();
     const win = {
       innerWidth: 1280,
       innerHeight: 800,
       location: { pathname: '/', href: 'https://127.0.0.1:64728/' },
       localStorage: { getItem: () => null, setItem() {} },
       getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', getPropertyValue: () => '' }),
-      addEventListener() {},
-      removeEventListener() {},
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, []);
+        winListeners.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        const arr = winListeners.get(type);
+        if (arr) winListeners.set(type, arr.filter((f) => f !== fn));
+      },
+      dispatchWindow(type) {
+        for (const fn of [...(winListeners.get(type) ?? [])]) fn({ type });
+      },
       __antigravityHansBridge(raw) {
         const req = JSON.parse(raw);
         const resp = bridgeHandler(req.action);
@@ -4616,18 +4626,19 @@ test('check-update modal renders minimalist native self-update flow without prog
       ),
       ctx,
     );
-    return { ctx, body, timers };
+    return { ctx, body, timers, win, winListeners };
   }
 
-  // 1. 可一键更新路径：极简按钮状态流转（无进度条）
+  // 1. 可一键更新路径：极简按钮状态流转（无进度条），且同词库指纹热重启收到 bridge-ready 后自动收尾
   const actions = [];
+  let liveVersion = 'v0.5.5';
   const stages = [
     { ok: true, updateState: 'verifying', latestVersion: 'v0.5.6' },
     { ok: true, updateState: 'installing', latestVersion: 'v0.5.6' },
     { ok: true, updateState: 'restarting', latestVersion: 'v0.5.6' },
   ];
   const env1 = createModalEnv((action) => {
-    if (action === 'getStatus') return { ok: true, mode: 'dynamic', version: 'v0.5.5' };
+    if (action === 'getStatus') return { ok: true, mode: 'dynamic', version: liveVersion };
     actions.push(action);
     if (action === 'checkUpdate') {
       return {
@@ -4673,7 +4684,66 @@ test('check-update modal renders minimalist native self-update flow without prog
   assert.ok(statusEl.textContent.includes('不会重启 Antigravity'));
   assert.deepEqual(actions, ['checkUpdate', 'startUpdate', 'getUpdateStatus', 'getUpdateStatus', 'getUpdateStatus']);
 
-  // 2. 更新失败时恢复按钮为「重试更新」并展示错误与发布页兜底
+  // 模拟新版二进制词库指纹相同、仅重建桥接并派发 bridge-ready：弹窗必须自动识别新版本并结束等待。
+  liveVersion = 'v0.5.6';
+  env1.win.__antigravityHansVersion = 'v0.5.6';
+  env1.win.dispatchWindow('antigravity-hans-bridge-ready');
+  await flush();
+  assert.equal(env1.body.querySelector('[data-hans-update-btn]'), null, '热重启完成后应移除更新按钮');
+  assert.ok(statusEl.textContent.includes('已更新至 v0.5.6'));
+  assert.ok(env1.body.textContent.includes('当前版本：v0.5.6'));
+  assert.equal(env1.timers.some((item) => !item.cleared && (item.delay === 400 || item.delay === 500)), false, '完成后不得遗留轮询定时器');
+
+  // 2. 错过旧进程 restarting 终态、轮询到新进程空状态时，应核对新版本并直接收尾，而非退回 downloading 死循环
+  const envMissed = createModalEnv((action) => {
+    if (action === 'checkUpdate') {
+      return { ok: true, currentVersion: 'v0.5.5', latestVersion: 'v0.5.6', releaseUrl: 'https://github.com/yuexps/Antigravity-Hans/releases/tag/v0.5.6', hasUpdate: true, canSelfUpdate: true };
+    }
+    if (action === 'startUpdate') return { ok: true, updateState: 'downloading' };
+    if (action === 'getUpdateStatus') return { ok: true, updateState: '' };
+    if (action === 'getStatus') return { ok: true, mode: 'dynamic', version: 'v0.5.6' };
+    return { ok: false };
+  });
+  envMissed.ctx.testHooks.showCheckUpdateDialog();
+  await flush();
+  envMissed.body.querySelector('[data-hans-update-btn]').dispatch('click');
+  await flush();
+  const missedPoll = envMissed.timers.findLast((item) => item.delay === 400 && !item.cleared);
+  missedPoll.cleared = true;
+  missedPoll.fn();
+  await flush();
+  await flush();
+  assert.equal(envMissed.body.querySelector('[data-hans-update-btn]'), null);
+  assert.ok(envMissed.body.querySelector('[data-hans-update-status]').textContent.includes('已更新至 v0.5.6'));
+  assert.equal(envMissed.timers.some((item) => !item.cleared && (item.delay === 400 || item.delay === 500)), false);
+
+  // 3. 热重启等待超出有界上限时，必须停止轮询并展示行内错误与重试按钮
+  const envTimeout = createModalEnv((action) => {
+    if (action === 'checkUpdate') {
+      return { ok: true, currentVersion: 'v0.5.5', latestVersion: 'v0.5.6', releaseUrl: 'https://github.com/yuexps/Antigravity-Hans/releases/tag/v0.5.6', hasUpdate: true, canSelfUpdate: true };
+    }
+    if (action === 'startUpdate') return { ok: true, updateState: 'restarting' };
+    if (action === 'getStatus') return { ok: true, mode: 'dynamic', version: 'v0.5.5' };
+    return { ok: false };
+  });
+  envTimeout.ctx.testHooks.showCheckUpdateDialog();
+  await flush();
+  const btnTimeout = envTimeout.body.querySelector('[data-hans-update-btn]');
+  btnTimeout.dispatch('click');
+  await flush();
+  for (let i = 0; i < 30; i++) {
+    const rt = envTimeout.timers.findLast((item) => item.delay === 500 && !item.cleared);
+    assert.ok(rt, `第 ${i + 1} 次重连检测定时器应存在`);
+    rt.cleared = true;
+    rt.fn();
+    await flush();
+  }
+  assert.equal(btnTimeout.disabled, false);
+  assert.equal(btnTimeout.textContent, '重试更新');
+  assert.ok(envTimeout.body.querySelector('[data-hans-update-status]').textContent.includes('超时'));
+  assert.equal(envTimeout.timers.some((item) => !item.cleared && item.delay === 500), false);
+
+  // 4. 更新失败时恢复按钮为「重试更新」并展示错误与发布页兜底
   const envErr = createModalEnv((action) => {
     if (action === 'checkUpdate') {
       return { ok: true, currentVersion: 'v0.5.5', latestVersion: 'v0.5.6', releaseUrl: 'https://github.com/yuexps/Antigravity-Hans/releases/tag/v0.5.6', hasUpdate: true, canSelfUpdate: true };

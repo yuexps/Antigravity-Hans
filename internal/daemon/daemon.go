@@ -17,6 +17,7 @@ type Options struct {
 	Version              string
 	AttachOnly           bool
 	WithProxy            bool
+	Updater              *cdp.UpdateCoordinator
 	OnUpdateRestart      func(exePath string)
 	PollInterval         time.Duration
 	RecoverPollInterval  time.Duration
@@ -80,7 +81,11 @@ func Run(ctx context.Context, targets []app.Config, overlaySource string, opts O
 }
 
 func run(ctx context.Context, targets []app.Config, overlaySource string, opts Options, controller *Controller) {
-	updater := cdp.NewUpdateCoordinator()
+	updater := opts.Updater
+	if updater == nil {
+		updater = cdp.NewUpdateCoordinator()
+	}
+	opts.Updater = updater
 	var wg sync.WaitGroup
 	for _, cfg := range targets {
 		wg.Go(func() {
@@ -89,6 +94,9 @@ func run(ctx context.Context, targets []app.Config, overlaySource string, opts O
 		})
 	}
 	wg.Wait()
+	if exe, ok := updater.ConsumeRestartExe(); ok && opts.OnUpdateRestart != nil {
+		opts.OnUpdateRestart(exe)
+	}
 }
 
 // RunTarget 使用实际系统操作监视一个目标。
@@ -204,8 +212,15 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 			report(PhaseWatching, snap)
 			result := ops.Watch(ctx, watchCfg, overlaySource, opts.Version)
 			if result.UpdateRestart {
+				if opts.Updater != nil {
+					opts.Updater.MarkRestarting(result.RestartExe)
+				}
 				if opts.OnUpdateRestart != nil {
-					opts.OnUpdateRestart(result.RestartExe)
+					if opts.Updater == nil {
+						opts.OnUpdateRestart(result.RestartExe)
+					} else if exe, ok := opts.Updater.ConsumeRestartExe(); ok {
+						opts.OnUpdateRestart(exe)
+					}
 				}
 				return
 			}

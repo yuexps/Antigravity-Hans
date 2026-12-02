@@ -250,6 +250,30 @@ func randomTempName(prefix, suffix string) (string, error) {
 	return fmt.Sprintf("%s%x%s", prefix, nonce, suffix), nil
 }
 
+// checkManagedInstallPath 排除由操作系统隔离或外部包管理器/应用包托管的路径，避免破坏签名或与包管理器记录脱节。
+func checkManagedInstallPath(exePath, goos string) error {
+	slashed := filepath.ToSlash(filepath.Clean(exePath))
+	lower := strings.ToLower(slashed)
+	if strings.Contains(lower, "/apptranslocation/") {
+		return errors.New("当前程序运行在 macOS 临时隔离目录中，请先移至固定文件夹后再自动更新")
+	}
+	if goos == "darwin" && strings.Contains(lower, ".app/contents/macos/") {
+		return errors.New("当前程序位于 macOS .app 应用包内，直接替换会破坏签名，请前往发布页手动更新")
+	}
+	if goos != "windows" {
+		if strings.Contains(lower, "/cellar/") || strings.Contains(lower, "/caskroom/") {
+			return errors.New("当前程序由 Homebrew 管理，请使用 brew 升级或前往发布页查看")
+		}
+		if strings.Contains(lower, "/nix/store/") {
+			return errors.New("当前程序位于 Nix 只读存储中，请通过 Nix 升级")
+		}
+		if strings.Contains(lower, "/snap/") {
+			return errors.New("当前程序由 Snap 管理，请通过 Snap 升级")
+		}
+	}
+	return nil
+}
+
 // CheckUpdatable 预检当前平台与程序路径是否支持通过受限目录句柄一键就地替换。
 func CheckUpdatable(exePath, goos, goarch string) error {
 	if goos == "" {
@@ -264,14 +288,20 @@ func CheckUpdatable(exePath, goos, goarch string) error {
 	if strings.TrimSpace(exePath) == "" {
 		return errors.New("无法确定当前程序路径，请前往发布页手动更新")
 	}
-	if strings.Contains(filepath.ToSlash(exePath), "/AppTranslocation/") {
-		return errors.New("当前程序运行在 macOS 临时隔离目录中，请先移至固定文件夹后再自动更新")
+	if resolved, err := filepath.EvalSymlinks(exePath); err == nil && resolved != "" {
+		exePath = resolved
+	}
+	if err := checkManagedInstallPath(exePath, goos); err != nil {
+		return err
 	}
 	root, err := safeio.OpenDirectory(filepath.Dir(exePath))
 	if err != nil {
 		return errors.New("当前程序所在目录不可安全访问，请前往发布页手动下载替换")
 	}
 	defer root.Close()
+	if err := checkInstallDirOwnership(root); err != nil {
+		return err
+	}
 	base := filepath.Base(exePath)
 	if info, err := root.Lstat(base); err == nil && !info.Mode().IsRegular() {
 		return errors.New("当前程序路径不是普通文件，请前往发布页手动下载替换")
@@ -319,6 +349,9 @@ func Perform(ctx context.Context, opts Options) (Result, error) {
 		return Result{ReleaseURL: UpstreamReleasesPage, ExecutablePath: exePath}, errors.New("无法安全打开程序所在目录")
 	}
 	defer root.Close()
+	if err := checkInstallDirOwnership(root); err != nil {
+		return Result{ReleaseURL: UpstreamReleasesPage, ExecutablePath: exePath}, err
+	}
 
 	exeBase := filepath.Base(exePath)
 	origInfo, err := root.Lstat(exeBase)
@@ -427,14 +460,18 @@ func Perform(ctx context.Context, opts Options) (Result, error) {
 		return res, verifyErr
 	}
 
-	// 替换前再次确认原程序未被外部替换或改为符号链接。
+	// 替换前再次确认原程序与暂存文件均未被外部替换或改为符号链接。
 	currentInfo, err := root.Lstat(exeBase)
 	if err != nil || !currentInfo.Mode().IsRegular() || !os.SameFile(origInfo, currentInfo) {
 		return res, errors.New("更新期间原程序文件发生变化，已中止替换")
 	}
+	currentTmpInfo, err := root.Lstat(tmpName)
+	if err != nil || !currentTmpInfo.Mode().IsRegular() || !os.SameFile(writtenInfo, currentTmpInfo) {
+		return res, errors.New("替换前临时文件身份发生变化，已中止更新")
+	}
 
 	notify("installing", release.TagName)
-	if err := replaceExecutableInRoot(root, tmpName, exeBase); err != nil {
+	if err := replaceExecutableInRoot(root, filepath.Dir(exePath), tmpName, exeBase); err != nil {
 		return res, err
 	}
 	keepTmp = true
@@ -502,28 +539,56 @@ func downloadToFile(ctx context.Context, client *http.Client, rawURL, version st
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-// ParseSHA256Sums 从标准 SHA256SUMS 文本中提取指定文件名的 64 位小写十六进制摘要。
+// ParseSHA256Sums 从标准 SHA256SUMS 文本中提取与 assetName 精确匹配的 64 位小写十六进制摘要，
+// 拒绝子目录路径、含空格误匹配与冲突重复条目。
 func ParseSHA256Sums(data []byte, assetName string) (string, error) {
-	scanner := bufio.NewScanner(strings.NewReader(string(data)))
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		sum := strings.ToLower(fields[0])
-		name := strings.TrimPrefix(fields[len(fields)-1], "*")
-		if filepath.Base(name) == assetName {
-			if !isValidSHA256Hex(sum) {
-				return "", errors.New("SHA256SUMS 中对应条目的哈希格式无效")
-			}
-			return sum, nil
-		}
+	if strings.TrimSpace(assetName) == "" {
+		return "", errors.New("目标校验文件名为空")
 	}
-	return "", fmt.Errorf("SHA256SUMS 中未找到 %s 的校验记录", assetName)
+	scanner := bufio.NewScanner(strings.NewReader(string(data)))
+	matchedSum := ""
+	for scanner.Scan() {
+		rawLine := strings.TrimRight(scanner.Text(), "\r\n")
+		trimmed := strings.TrimLeft(rawLine, " \t")
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		sepIdx := strings.IndexAny(trimmed, " \t")
+		if sepIdx <= 0 {
+			continue
+		}
+		sum := strings.ToLower(trimmed[:sepIdx])
+		rest := trimmed[sepIdx:]
+		var name string
+		switch {
+		case strings.HasPrefix(rest, "  "):
+			name = strings.TrimPrefix(rest[2:], "*")
+		case strings.HasPrefix(rest, " *"):
+			name = rest[2:]
+		case strings.HasPrefix(rest, "\t"), strings.HasPrefix(rest, " "):
+			name = strings.TrimPrefix(rest[1:], "*")
+		default:
+			continue
+		}
+		name = strings.TrimPrefix(name, "./")
+		if name != assetName {
+			continue
+		}
+		if !isValidSHA256Hex(sum) {
+			return "", errors.New("SHA256SUMS 中对应条目的哈希格式无效")
+		}
+		if matchedSum != "" && matchedSum != sum {
+			return "", fmt.Errorf("SHA256SUMS 中存在 %s 的冲突校验记录", assetName)
+		}
+		matchedSum = sum
+	}
+	if err := scanner.Err(); err != nil {
+		return "", fmt.Errorf("读取 SHA256SUMS 失败: %w", err)
+	}
+	if matchedSum == "" {
+		return "", fmt.Errorf("SHA256SUMS 中未找到 %s 的校验记录", assetName)
+	}
+	return matchedSum, nil
 }
 
 func isValidSHA256Hex(s string) bool {

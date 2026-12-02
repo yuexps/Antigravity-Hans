@@ -38,8 +38,6 @@ func main() {
 }
 
 func runMain(ctx context.Context, args []string) int {
-	selfupdate.CleanupStaleBackup(nil)
-
 	background, err := parseBackgroundCLI(args, app.IsWindows)
 	if err != nil {
 		fmt.Printf("[错误] %v\n", err)
@@ -64,19 +62,25 @@ func runMain(ctx context.Context, args []string) int {
 		return 0
 	}
 
-	overlaySource := overlay.LoadSource(slices.Contains(args, "--trust-external-overlay"))
+	selfupdate.CleanupStaleBackup(nil)
+
+	trustExternal := slices.Contains(args, "--trust-external-overlay")
+	overlaySource := overlay.LoadSource(trustExternal)
 	trustCustom := slices.Contains(args, overlay.TrustCustomTranslationsArg)
 	overlaySource = overlay.CustomTranslationsPrelude(overlay.LoadCustomTranslations(trustCustom)) + overlaySource
 
 	if background.daemon {
 		daemonCtx, daemonCancel := context.WithCancel(ctx)
+		updater := cdp.NewUpdateCoordinator()
 		var restartMu sync.Mutex
 		var restartExe string
 		opts := daemon.Options{
 			Version:    Version,
 			AttachOnly: background.config.AttachOnly,
 			WithProxy:  background.config.WithProxy,
+			Updater:    updater,
 			OnUpdateRestart: func(exePath string) {
+				updater.MarkRestarting(exePath)
 				restartMu.Lock()
 				if restartExe == "" {
 					restartExe = exePath
@@ -95,6 +99,7 @@ func runMain(ctx context.Context, args []string) int {
 		if restartExe != "" {
 			if err := selfupdate.RestartProcess(restartExe, args); err != nil {
 				fmt.Printf("[警告] 后台守护热重启新版本失败，请手动重启: %v\n", err)
+				return 1
 			}
 		}
 		return 0
@@ -105,7 +110,7 @@ func runMain(ctx context.Context, args []string) int {
 	done := make(chan int, 1)
 	go func() {
 		if enterMenu {
-			cli.RunMainMenuContext(ctx, Version, overlaySource, trustCustom)
+			cli.RunMainMenuContext(ctx, Version, overlaySource, trustExternal, trustCustom)
 			done <- 0
 			return
 		}
@@ -321,6 +326,7 @@ func dispatchCLI(ctx context.Context, args []string, overlaySource string, inter
 	trustExternal := slices.Contains(args, "--trust-external-overlay")
 	if isIDE {
 		cfg := app.DefaultIDE()
+		restartFailed := false
 		options := cdp.RunOptions{
 			Interactive: interactive,
 			AttachOnly:  attachOnly,
@@ -328,15 +334,20 @@ func dispatchCLI(ctx context.Context, args []string, overlaySource string, inter
 			Version:     version,
 			OnUpdateRestart: func(exePath string) {
 				if err := selfupdate.RestartProcess(exePath, selfupdate.StandaloneAttachArgs(cfg, trustExternal, trustCustom)); err != nil {
+					restartFailed = true
 					fmt.Printf("[警告] 自动热重启新版本失败，请手动重新启动: %v\n", err)
 				}
 			},
 		}
 		cdp.RunContext(ctx, cfg, overlaySource, options, input)
+		if restartFailed {
+			return 1
+		}
 		return 0
 	}
 	if isApp {
 		cfg := app.DefaultNormal()
+		restartFailed := false
 		options := cdp.RunOptions{
 			Interactive: interactive,
 			AttachOnly:  attachOnly,
@@ -344,11 +355,15 @@ func dispatchCLI(ctx context.Context, args []string, overlaySource string, inter
 			Version:     version,
 			OnUpdateRestart: func(exePath string) {
 				if err := selfupdate.RestartProcess(exePath, selfupdate.StandaloneAttachArgs(cfg, trustExternal, trustCustom)); err != nil {
+					restartFailed = true
 					fmt.Printf("[警告] 自动热重启新版本失败，请手动重新启动: %v\n", err)
 				}
 			},
 		}
 		cdp.RunContext(ctx, cfg, overlaySource, options, input)
+		if restartFailed {
+			return 1
+		}
 		return 0
 	}
 

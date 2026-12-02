@@ -68,18 +68,32 @@ func TestCompareSemver(t *testing.T) {
 
 func TestParseSHA256Sums(t *testing.T) {
 	hash := strings.Repeat("a", 64)
+	otherHash := strings.Repeat("c", 64)
 	content := strings.Join([]string{
 		"# comment",
 		strings.Repeat("b", 64) + "  antigravity-hans-macos-arm64",
 		strings.ToUpper(hash) + "  *antigravity-hans-windows-amd64.exe\r",
+		hash + "  ./antigravity-hans-darwin-arm64",
+		otherHash + "  sub/antigravity-hans-linux-amd64",
+		otherHash + "  foo bar antigravity-hans-linux-amd64",
 	}, "\n")
 
 	got, err := ParseSHA256Sums([]byte(content), "antigravity-hans-windows-amd64.exe")
 	if err != nil || got != hash {
 		t.Fatalf("ParseSHA256Sums = (%q, %v), want %q", got, err, hash)
 	}
+	gotDotSlash, err := ParseSHA256Sums([]byte(content), "antigravity-hans-darwin-arm64")
+	if err != nil || gotDotSlash != hash {
+		t.Fatalf("ParseSHA256Sums ./ prefix = (%q, %v), want %q", gotDotSlash, err, hash)
+	}
+	// 子目录同名文件与含空格文件名绝不能匹配目标资产。
 	if _, err := ParseSHA256Sums([]byte(content), "antigravity-hans-linux-amd64"); err == nil {
-		t.Fatal("expected error for missing asset")
+		t.Fatal("expected error when only subdirectory or spaced filename entries exist")
+	}
+	// 同一资产出现冲突摘要必须拒绝。
+	conflict := hash + "  antigravity-hans-linux-amd64\n" + otherHash + "  antigravity-hans-linux-amd64\n"
+	if _, err := ParseSHA256Sums([]byte(conflict), "antigravity-hans-linux-amd64"); err == nil {
+		t.Fatal("expected error for conflicting duplicate checksum entries")
 	}
 	if _, err := ParseSHA256Sums([]byte("not-a-hash  antigravity-hans-linux-amd64\n"), "antigravity-hans-linux-amd64"); err == nil {
 		t.Fatal("expected error for malformed hash")
@@ -120,6 +134,32 @@ func TestCheckUpdatable(t *testing.T) {
 	if err := CheckUpdatable(exe, "windows", "arm64"); err == nil {
 		t.Fatal("unsupported arch must be rejected")
 	}
+
+	// 即使目录可写，受 macOS .app 应用包、Homebrew Cellar/Caskroom、Nix、Snap 托管的路径也必须拒绝自更新。
+	managedCases := []struct {
+		rel  string
+		goos string
+		arch string
+	}{
+		{filepath.Join("Hans.app", "Contents", "MacOS", "antigravity-hans"), "darwin", "arm64"},
+		{filepath.Join("homebrew", "Cellar", "antigravity-hans", "0.5.5", "bin", "antigravity-hans"), "darwin", "arm64"},
+		{filepath.Join("homebrew", "Cellar", "antigravity-hans", "0.5.5", "bin", "antigravity-hans"), "linux", "amd64"},
+		{filepath.Join("homebrew", "Caskroom", "antigravity-hans", "0.5.5", "antigravity-hans"), "darwin", "arm64"},
+		{filepath.Join("nix", "store", "abc-antigravity-hans", "bin", "antigravity-hans"), "linux", "amd64"},
+		{filepath.Join("snap", "antigravity-hans", "current", "antigravity-hans"), "linux", "amd64"},
+	}
+	for _, tc := range managedCases {
+		p := filepath.Join(dir, tc.rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := CheckUpdatable(p, tc.goos, tc.arch); err == nil {
+			t.Fatalf("writable managed install path %s (%s) must be rejected", p, tc.goos)
+		}
+	}
 }
 
 func TestPerformSuccessAndFailureRollback(t *testing.T) {
@@ -155,6 +195,8 @@ func TestPerformSuccessAndFailureRollback(t *testing.T) {
 	defer srv.Close()
 
 	// 1. 完整成功路径：校验 SHA256 + buildinfo 后原子替换原程序，阶段顺序正确
+	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	dir := t.TempDir()
 	exePath := filepath.Join(dir, assetName)
 	oldPayload := []byte("old-antigravity-hans-binary-v0.5.5")
@@ -190,10 +232,16 @@ func TestPerformSuccessAndFailureRollback(t *testing.T) {
 		}
 	}
 
-	// 清理 Windows .old 备份
+	// 清理 Windows 专属旧备份并确认目录无残留备份文件
 	CleanupStaleBackup(func() (string, error) { return exePath, nil })
-	if _, err := os.Stat(exePath + ".old"); !os.IsNotExist(err) {
-		t.Fatalf("expected stale .old backup removed, err=%v", err)
+	cleanEntries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range cleanEntries {
+		if strings.HasSuffix(entry.Name(), ".old") {
+			t.Fatalf("expected stale backup removed, found %s", entry.Name())
+		}
 	}
 
 	// 2. 已是最新版本不重复下载替换

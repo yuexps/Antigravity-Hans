@@ -2,6 +2,7 @@ package process
 
 import (
 	"net"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -116,5 +117,55 @@ func TestDebugCommandProxyScope(t *testing.T) {
 	cmd = debugCommand(appPath, 58321, LaunchProxy{}, environ)
 	if !slices.Equal(cmd.Args, wantArgs[:3]) || !slices.Equal(cmd.Env, environ[:5]) {
 		t.Fatalf("default launch changed: args = %q, env = %q", cmd.Args, cmd.Env)
+	}
+}
+
+func TestLaunchProxyFuncRespectsNoProxyAndManualProxy(t *testing.T) {
+	envProxy, err := selectLaunchProxy("", "", func(key string) string {
+		switch key {
+		case "HTTPS_PROXY":
+			return "http://127.0.0.1:7890"
+		case "NO_PROXY":
+			return "github.com,10.0.0.0/8,.corp.local:8443"
+		default:
+			return ""
+		}
+	})
+	if err != nil {
+		t.Fatalf("selectLaunchProxy env failed: %v", err)
+	}
+	fn := envProxy.ProxyFunc()
+	for _, directURL := range []string{
+		"https://github.com/yuexps/Antigravity-Hans",
+		"https://api.github.com/repos/yuexps/Antigravity-Hans/releases/latest",
+		"https://10.1.2.3/internal",
+		"https://svc.corp.local:8443/api",
+		"http://127.0.0.1:58321/json/list",
+	} {
+		req, _ := http.NewRequest(http.MethodGet, directURL, nil)
+		got, err := fn(req)
+		if err != nil || got != nil {
+			t.Fatalf("expected direct connection for %s, got (%v, %v)", directURL, got, err)
+		}
+	}
+	for _, proxiedURL := range []string{
+		"https://objects.githubusercontent.com/asset",
+		"https://svc.corp.local:443/api",
+	} {
+		req, _ := http.NewRequest(http.MethodGet, proxiedURL, nil)
+		got, err := fn(req)
+		if err != nil || got == nil || got.String() != "http://127.0.0.1:7890" {
+			t.Fatalf("expected proxy for %s, got (%v, %v)", proxiedURL, got, err)
+		}
+	}
+
+	manualProxy, err := selectLaunchProxy("127.0.0.1:7897", "", func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("selectLaunchProxy manual failed: %v", err)
+	}
+	req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/yuexps/Antigravity-Hans/releases/latest", nil)
+	got, err := manualProxy.ProxyFunc()(req)
+	if err != nil || got == nil || got.String() != "http://127.0.0.1:7897" {
+		t.Fatalf("expected manual proxy for github, got (%v, %v)", got, err)
 	}
 }
