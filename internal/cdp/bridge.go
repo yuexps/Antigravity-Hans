@@ -397,6 +397,7 @@ func (b *bridgeConn) readLoop(onBinding func(payload string)) {
 }
 
 const restoreTargetExpression = `(() => {
+  delete window.__antigravityZhNewDocScripts;
   if (typeof window.__antigravityZhExitAndRestore === 'function') {
     window.__antigravityZhExitAndRestore();
     return true;

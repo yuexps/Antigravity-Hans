@@ -579,33 +579,67 @@ for (const [source, location, root, expected] of [
 	}
 }
 
-func TestNormalAppPagePortParsing(t *testing.T) {
+func TestNormalAppPageEndpointAndOriginParsing(t *testing.T) {
 	tests := []struct {
-		name     string
-		typ, url string
-		wantPort int
-		wantOK   bool
+		name       string
+		typ, url   string
+		wantHost   string
+		wantPort   int
+		wantOrigin string
+		wantOK     bool
 	}{
-		{"internal https loopback with port", "page", "https://127.0.0.1:64728/c/abc", 64728, true},
-		{"localhost http dev server", "page", "http://localhost:8000/", 8000, true},
-		{"ipv6 loopback with port", "page", "http://[::1]:5173/app", 5173, true},
-		{"default https port", "page", "https://127.0.0.1/app", 443, true},
-		{"default http port", "page", "http://localhost/", 80, true},
-		{"empty target type allowed", "", "https://127.0.0.1:64728/", 64728, true},
-		{"splash data url has no tcp port", "page", "data:text/html,<html></html>", 0, false},
-		{"iframe rejected", "iframe", "https://127.0.0.1:64728/", 0, false},
-		{"other loopback rejected", "page", "http://127.0.0.2:8000/", 0, false},
-		{"external host rejected", "page", "https://github.com/yuexps/Antigravity-Hans", 0, false},
-		{"credentials rejected", "page", "http://user@127.0.0.1:8000/", 0, false},
-		{"invalid port rejected", "page", "http://127.0.0.1:70000/", 0, false},
+		{"internal https loopback with port", "page", "https://127.0.0.1:64728/c/abc", "127.0.0.1", 64728, "https://127.0.0.1:64728", true},
+		{"localhost http dev server", "page", "http://LOCALHOST:8000/", "localhost", 8000, "http://localhost:8000", true},
+		{"ipv6 loopback with port", "page", "http://[::1]:5173/app", "::1", 5173, "http://[::1]:5173", true},
+		{"default https port", "page", "https://127.0.0.1/app", "127.0.0.1", 443, "https://127.0.0.1", true},
+		{"default http port", "page", "http://localhost/", "localhost", 80, "http://localhost", true},
+		{"empty target type allowed", "", "https://127.0.0.1:64728/", "127.0.0.1", 64728, "https://127.0.0.1:64728", true},
+		{"splash data url has no tcp port", "page", "data:text/html,<html></html>", "", 0, "", false},
+		{"iframe rejected", "iframe", "https://127.0.0.1:64728/", "", 0, "", false},
+		{"other loopback rejected", "page", "http://127.0.0.2:8000/", "", 0, "", false},
+		{"external host rejected", "page", "https://github.com/yuexps/Antigravity-Hans", "", 0, "", false},
+		{"credentials rejected", "page", "http://user@127.0.0.1:8000/", "", 0, "", false},
+		{"invalid port rejected", "page", "http://127.0.0.1:70000/", "", 0, "", false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			port, ok := normalAppPagePort(Target{Type: tt.typ, URL: tt.url})
-			if ok != tt.wantOK || port != tt.wantPort {
-				t.Fatalf("normalAppPagePort(%q, %q) = (%d, %v), want (%d, %v)", tt.typ, tt.url, port, ok, tt.wantPort, tt.wantOK)
+			target := Target{Type: tt.typ, URL: tt.url}
+			ep, ok := normalAppPageEndpoint(target)
+			if ok != tt.wantOK || ep.host != tt.wantHost || ep.port != tt.wantPort {
+				t.Fatalf("normalAppPageEndpoint(%q, %q) = (%+v, %v), want ({host:%q port:%d}, %v)", tt.typ, tt.url, ep, ok, tt.wantHost, tt.wantPort, tt.wantOK)
+			}
+			origin, originOK := normalAppPageOrigin(target)
+			if originOK != tt.wantOK || origin != tt.wantOrigin {
+				t.Fatalf("normalAppPageOrigin(%q, %q) = (%q, %v), want (%q, %v)", tt.typ, tt.url, origin, originOK, tt.wantOrigin, tt.wantOK)
 			}
 		})
+	}
+}
+
+func TestNormalAppRendererOriginGuard(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is needed to exercise the renderer origin guard")
+	}
+	const harness = `
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const source = process.argv[1];
+for (const [origin, expected] of [
+  ['https://127.0.0.1:64728', true],
+  ['http://127.0.0.1:64728', false],
+  ['https://127.0.0.1:8000', false],
+  ['http://127.0.0.1:8000', false],
+  ['https://[::1]:64728', false],
+  ['https://example.invalid', false],
+]) {
+  const ctx = { location: { origin } };
+  vm.runInNewContext(source, ctx);
+  assert.equal(ctx.patched === true, expected, origin);
+}`
+	cmd := exec.Command(node, "-e", harness, normalAppInjectionSource("globalThis.patched = true;", "https://127.0.0.1:64728"))
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("normal app origin guard failed: %v\n%s", err, output)
 	}
 }
 
@@ -653,56 +687,99 @@ func TestNormalAppListenerRequiresBundledProcessAncestry(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		change func([]procnet.ConnectionStat, map[int32]ideAgentProcess)
+		host   string
+		change func([]procnet.ConnectionStat, map[int32]ideAgentProcess) []procnet.ConnectionStat
 		want   bool
 	}{
-		{"bundled language_server child of Antigravity", nil, true},
-		{"bundled language_server grandchild via helper", func(_ []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+		{"bundled language_server child of Antigravity", "127.0.0.1", nil, true},
+		{"bundled language_server grandchild via helper", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			p := ps[300]
 			p.parent = 200
 			ps[300] = p
+			return cs
 		}, true},
-		{"main Antigravity process listening directly", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) {
+		{"main Antigravity process listening directly", "127.0.0.1", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			cs[1].Pid = 100
+			return cs
 		}, true},
-		{"ipv6 loopback listener", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) {
+		{"ipv6 loopback listener matches ::1 url", "::1", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			cs[1].Laddr.IP = "::1"
+			return cs
 		}, true},
-		{"ipv4-mapped ipv6 loopback listener", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) {
+		{"ipv6 loopback listener rejected for 127.0.0.1 url", "127.0.0.1", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			cs[1].Laddr.IP = "::1"
+			return cs
+		}, false},
+		{"ipv4 loopback listener rejected for ::1 url", "::1", nil, false},
+		{"ipv4-mapped ipv6 loopback listener matches 127.0.0.1 url", "127.0.0.1", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			cs[1].Laddr.IP = "::ffff:127.0.0.1"
+			return cs
 		}, true},
-		{"extra allowed agy child", func(_ []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+		{"ipv4-mapped ipv6 loopback listener rejected for ::1 url", "::1", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			cs[1].Laddr.IP = "::ffff:127.0.0.1"
+			return cs
+		}, false},
+		{"trusted ipv4 plus untrusted ::1 listener rejected for ::1 url", "::1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "::1", Port: pagePort}, Pid: 400})
+		}, false},
+		{"trusted ipv4 plus untrusted ::1 listener rejected for localhost url", "localhost", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "::1", Port: pagePort}, Pid: 400})
+		}, false},
+		{"trusted ipv4 plus untrusted wildcard :: listener rejected for localhost url", "localhost", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "::", Port: pagePort}, Pid: 400})
+		}, false},
+		{"trusted ipv4 plus unreadable pid 0 ::1 listener rejected for localhost url", "localhost", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "::1", Port: pagePort}, Pid: 0})
+		}, false},
+		{"trusted ipv4 plus untrusted ::1 listener still allows explicit 127.0.0.1 url", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "::1", Port: pagePort}, Pid: 400})
+		}, true},
+		{"single trusted ipv4 listener allows localhost url", "localhost", nil, true},
+		{"extra allowed agy child", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			ps[300] = ideAgentProcess{parent: 100, name: agyName, exe: agyExe}
+			return cs
 		}, true},
-		{"external local dev server (unrelated node.exe)", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+		{"external local dev server (unrelated node.exe)", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
 			cs[1].Pid = 400
+			return cs
 		}, false},
-		{"dev server spawned inside Antigravity terminal rejected by install root", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+		{"dev server spawned inside Antigravity terminal rejected by install root", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			ps[400] = ideAgentProcess{parent: 300, name: "node.exe", exe: nodeExe}
 			cs[1].Pid = 400
+			return cs
 		}, false},
-		{"sibling prefix-collision directory rejected", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+		{"sibling prefix-collision directory rejected", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			ps[400] = ideAgentProcess{parent: 100, name: "server.exe", exe: siblingExe}
 			cs[1].Pid = 400
+			return cs
 		}, false},
-		{"other Antigravity instance language_server rejected", func(_ []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+		{"other Antigravity instance language_server rejected", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			p := ps[300]
 			p.parent = 999
 			ps[300] = p
+			return cs
 		}, false},
-		{"non-loopback 0.0.0.0 listener rejected", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) {
+		{"non-loopback 0.0.0.0 listener rejected", "127.0.0.1", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			cs[1].Laddr.IP = "0.0.0.0"
+			return cs
 		}, false},
-		{"other loopback 127.0.0.2 listener rejected", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) {
+		{"other loopback 127.0.0.2 listener rejected", "127.0.0.1", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			cs[1].Laddr.IP = "127.0.0.2"
+			return cs
 		}, false},
-		{"non-LISTEN socket rejected", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) {
+		{"non-LISTEN socket rejected", "127.0.0.1", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			cs[1].Status = "ESTABLISHED"
+			return cs
 		}, false},
-		{"cyclic ancestry rejected", func(_ []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+		{"cyclic ancestry rejected", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			ps[200] = ideAgentProcess{parent: 300, name: cfg.Exe, exe: mainExe}
 			ps[300] = ideAgentProcess{parent: 200, name: filepath.Base(serverExe), exe: serverExe}
+			return cs
 		}, false},
 	}
 
@@ -714,11 +791,12 @@ func TestNormalAppListenerRequiresBundledProcessAncestry(t *testing.T) {
 				processes[pid] = p
 			}
 			if tt.change != nil {
-				tt.change(connections, processes)
+				connections = tt.change(connections, processes)
 			}
 			lookup := func(pid int32) (ideAgentProcess, bool) { p, ok := processes[pid]; return p, ok }
-			if got := trustedNormalAppPageOwner(connections, pagePort, debugPort, agyExe, cfg, lookup); got != tt.want {
-				t.Fatalf("trustedNormalAppPageOwner = %v, want %v", got, tt.want)
+			ep := normalAppEndpoint{host: tt.host, port: pagePort}
+			if got := trustedNormalAppPageOwner(connections, ep, debugPort, agyExe, cfg, lookup); got != tt.want {
+				t.Fatalf("trustedNormalAppPageOwner(%+v) = %v, want %v", ep, got, tt.want)
 			}
 		})
 	}
@@ -814,9 +892,9 @@ func TestWatcherRevokesBridgeAndScriptsWhenTargetBecomesNonCandidateOrUntrusted(
 	}
 
 	// 1. 确认 ensureTargetInjectedContext 返回注册的 script identifier
-	injected, _, scriptID, err := ensureTargetInjectedContext(context.Background(), target, "/* overlay */", 0)
-	if err != nil || !injected || scriptID != "script-42" {
-		t.Fatalf("expected scriptID=script-42, got injected=%v scriptID=%q err=%v", injected, scriptID, err)
+	injected, _, scriptIDs, err := ensureTargetInjectedContext(context.Background(), target, "/* overlay */", 0)
+	if err != nil || !injected || len(scriptIDs) != 1 || scriptIDs[0] != "script-42" {
+		t.Fatalf("expected scriptIDs=[script-42], got injected=%v scriptIDs=%v err=%v", injected, scriptIDs, err)
 	}
 
 	// 2. 目标导航到非候选外部网站时，Target.targetInfoChanged 必须立即取消桥接、清空状态、移除新文档脚本并恢复原文
@@ -888,5 +966,359 @@ func TestWatcherRevokesBridgeAndScriptsWhenTargetBecomesNonCandidateOrUntrusted(
 	}
 	if !restored.Load() {
 		t.Fatal("expected restoreTargetExpression evaluated when trust is revoked")
+	}
+}
+
+func TestWatcherRecoversHistoricalNewDocScriptsAcrossRestart(t *testing.T) {
+	var removedMu sync.Mutex
+	var removed []string
+	var restored atomic.Bool
+	var installed atomic.Bool
+	var storedScriptsMu sync.Mutex
+	var storedScripts []string
+
+	upgrader := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			var cmd struct {
+				ID     int64                  `json:"id"`
+				Method string                 `json:"method"`
+				Params map[string]interface{} `json:"params"`
+			}
+			if conn.ReadJSON(&cmd) != nil {
+				return
+			}
+			result := map[string]interface{}{}
+			switch cmd.Method {
+			case "Page.addScriptToEvaluateOnNewDocument":
+				result["identifier"] = "script-persisted-1"
+			case "Page.removeScriptToEvaluateOnNewDocument":
+				if id, ok := cmd.Params["identifier"].(string); ok {
+					removedMu.Lock()
+					removed = append(removed, id)
+					removedMu.Unlock()
+				}
+			case "Runtime.evaluate":
+				expr, _ := cmd.Params["expression"].(string)
+				switch {
+				case strings.Contains(expr, "__antigravityZhExitAndRestore"):
+					restored.Store(true)
+					installed.Store(false)
+					storedScriptsMu.Lock()
+					storedScripts = nil
+					storedScriptsMu.Unlock()
+					result["result"] = map[string]interface{}{"value": true}
+				case strings.Contains(expr, "Array.isArray(window.__antigravityZhNewDocScripts)") && cmd.Params["returnByValue"] == true:
+					storedScriptsMu.Lock()
+					vals := make([]interface{}, len(storedScripts))
+					for i, s := range storedScripts {
+						vals[i] = s
+					}
+					storedScriptsMu.Unlock()
+					result["result"] = map[string]interface{}{"value": vals}
+				case cmd.Params["returnByValue"] == true:
+					val := installed.Load() && !strings.Contains(expr, "Cleanup")
+					result["result"] = map[string]interface{}{"value": val}
+				default:
+					installed.Store(true)
+					if strings.Contains(expr, "script-persisted-1") {
+						storedScriptsMu.Lock()
+						storedScripts = append(storedScripts, "script-persisted-1")
+						storedScriptsMu.Unlock()
+					}
+				}
+			}
+			if conn.WriteJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	debugPort := serverPort(srv)
+	target := Target{
+		ID:                   "t-restart",
+		Type:                 "page",
+		URL:                  "https://127.0.0.1:64728/c/abc",
+		DebugPort:            debugPort,
+		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t-restart", debugPort),
+	}
+
+	// A. 首次注入后，页面处于“已注入”状态；模拟工具重启后再次检测已注入页面，应从页面读回历史 script ID。
+	installed.Store(true)
+	storedScripts = []string{"script-from-page"}
+	injected, _, recoveredIDs, err := ensureTargetInjectedContext(context.Background(), target, "/* overlay */", 0)
+	if err != nil || !injected || len(recoveredIDs) != 1 || recoveredIDs[0] != "script-from-page" {
+		t.Fatalf("expected historical script ID recovered from already-injected page, got injected=%v ids=%v err=%v", injected, recoveredIDs, err)
+	}
+
+	// B. 持久化恢复：Watcher 1 登记并落盘 script ID；Watcher 2 重启加载后，即便页面已刷新清空 window 变量并导航至不可信回环页，仍能移除旧脚本。
+	configDir := t.TempDir()
+	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
+	var mu1 sync.Mutex
+	w1 := newSessionWatcherWithConfigDir(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu1, configDir)
+	w1.mu.Lock()
+	w1.recordNewDocScriptsLocked("t-restart", "script-persisted-1")
+	w1.mu.Unlock()
+	w1.syncPersistedNewDocScripts()
+
+	// 模拟页面刷新清空内存变量后工具重启，且此时目标已经导航至不可信回环端口
+	storedScriptsMu.Lock()
+	storedScripts = nil
+	storedScriptsMu.Unlock()
+	restored.Store(false)
+
+	var mu2 sync.Mutex
+	w2 := newSessionWatcherWithConfigDir(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu2, configDir)
+	w2.trustNormalPage = func(_ context.Context, _ Target, _ app.Config) bool { return false }
+	if ids := w2.newDocScripts["t-restart"]; len(ids) != 1 || ids[0] != "script-persisted-1" {
+		t.Fatalf("expected persisted script IDs loaded on restart, got %v", ids)
+	}
+
+	untrustedTarget := target
+	untrustedTarget.URL = "http://127.0.0.1:8000/"
+	w2.injectIfMatch(untrustedTarget, untrustedTarget.URL, "主动初检")
+	w2.wg.Wait()
+
+	removedMu.Lock()
+	gotRemoved := append([]string(nil), removed...)
+	removedMu.Unlock()
+	if len(gotRemoved) != 1 || gotRemoved[0] != "script-persisted-1" {
+		t.Fatalf("expected persisted script removed after restart when target is untrusted, got %v", gotRemoved)
+	}
+	if !restored.Load() {
+		t.Fatal("expected page restored after restart when target is untrusted")
+	}
+
+	// 再次重启 Watcher 3，确认已清理的脚本不会再次出现
+	var mu3 sync.Mutex
+	w3 := newSessionWatcherWithConfigDir(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu3, configDir)
+	if len(w3.newDocScripts["t-restart"]) != 0 {
+		t.Fatalf("expected cleared scripts persisted to disk, got %v", w3.newDocScripts["t-restart"])
+	}
+}
+
+func TestWatcherBeginExitRemovesNewDocScriptsAndDataTargets(t *testing.T) {
+	var eventsMu sync.Mutex
+	removedByTarget := make(map[string][]string)
+	restoredTargets := make(map[string]bool)
+
+	upgrader := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetID := strings.TrimPrefix(r.URL.Path, "/devtools/page/")
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			var cmd struct {
+				ID     int64                  `json:"id"`
+				Method string                 `json:"method"`
+				Params map[string]interface{} `json:"params"`
+			}
+			if conn.ReadJSON(&cmd) != nil {
+				return
+			}
+			result := map[string]interface{}{}
+			switch cmd.Method {
+			case "Page.removeScriptToEvaluateOnNewDocument":
+				if id, ok := cmd.Params["identifier"].(string); ok {
+					eventsMu.Lock()
+					removedByTarget[targetID] = append(removedByTarget[targetID], id)
+					eventsMu.Unlock()
+				}
+			case "Runtime.evaluate":
+				expr, _ := cmd.Params["expression"].(string)
+				if strings.Contains(expr, "__antigravityZhExitAndRestore") {
+					eventsMu.Lock()
+					restoredTargets[targetID] = true
+					eventsMu.Unlock()
+					result["result"] = map[string]interface{}{"value": true}
+				}
+			}
+			if conn.WriteJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	debugPort := serverPort(srv)
+	mkTarget := func(id, rawURL string) Target {
+		return Target{
+			ID:                   id,
+			Type:                 "page",
+			URL:                  rawURL,
+			DebugPort:            debugPort,
+			WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/%s", debugPort, id),
+		}
+	}
+
+	configDir := t.TempDir()
+	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
+	var mu sync.Mutex
+	w := newSessionWatcherWithConfigDir(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu, configDir)
+	w.knownTopTargets["caller"] = mkTarget("caller", "https://127.0.0.1:64728/c/1")
+	w.knownTopTargets["other"] = mkTarget("other", "https://127.0.0.1:64728/c/2")
+	w.knownOtherTargets["splash"] = mkTarget("splash", "data:text/html,<html></html>")
+	w.newDocScripts["caller"] = []string{"s-caller"}
+	w.newDocScripts["other"] = []string{"s-other"}
+	w.newDocScripts["splash"] = []string{"s-splash"}
+	w.newDocScripts["stray"] = []string{"s-stray"}
+	w.syncPersistedNewDocScripts()
+
+	otherCount, restoredCount, started := w.beginExit("caller")
+	if !started || otherCount != 1 || restoredCount != 1 {
+		t.Fatalf("beginExit = (%d, %d, %v), want (1, 1, true)", otherCount, restoredCount, started)
+	}
+
+	eventsMu.Lock()
+	defer eventsMu.Unlock()
+	for id, wantScript := range map[string]string{
+		"caller": "s-caller",
+		"other":  "s-other",
+		"splash": "s-splash",
+		"stray":  "s-stray",
+	} {
+		got := removedByTarget[id]
+		if len(got) != 1 || got[0] != wantScript {
+			t.Fatalf("target %s removed scripts = %v, want [%s]", id, got, wantScript)
+		}
+	}
+	if restoredTargets["caller"] {
+		t.Fatal("caller target DOM should be restored by frontend after receiving exit ack, not prematurely via backend")
+	}
+	for _, id := range []string{"other", "splash", "stray"} {
+		if !restoredTargets[id] {
+			t.Fatalf("expected target %s restored during beginExit", id)
+		}
+	}
+	if len(w.newDocScripts) != 0 {
+		t.Fatalf("expected all newDocScripts cleared on exit, got %v", w.newDocScripts)
+	}
+}
+
+func TestWatcherRevokesInFlightInjectionWhenTargetNavigatesToUntrusted(t *testing.T) {
+	inFlightEntered := make(chan struct{})
+	releaseInFlight := make(chan struct{})
+	var enteredOnce sync.Once
+
+	var removedMu sync.Mutex
+	var removed []string
+	var restored atomic.Bool
+	var installed atomic.Bool
+	var bridgeBindingAdded atomic.Bool
+
+	upgrader := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			var cmd struct {
+				ID     int64                  `json:"id"`
+				Method string                 `json:"method"`
+				Params map[string]interface{} `json:"params"`
+			}
+			if conn.ReadJSON(&cmd) != nil {
+				return
+			}
+			result := map[string]interface{}{}
+			switch cmd.Method {
+			case "Runtime.addBinding":
+				bridgeBindingAdded.Store(true)
+			case "Page.addScriptToEvaluateOnNewDocument":
+				result["identifier"] = "script-race"
+			case "Page.removeScriptToEvaluateOnNewDocument":
+				if id, ok := cmd.Params["identifier"].(string); ok {
+					removedMu.Lock()
+					removed = append(removed, id)
+					removedMu.Unlock()
+				}
+			case "Runtime.evaluate":
+				expr, _ := cmd.Params["expression"].(string)
+				switch {
+				case strings.Contains(expr, "__antigravityZhExitAndRestore"):
+					restored.Store(true)
+					installed.Store(false)
+					result["result"] = map[string]interface{}{"value": true}
+				case strings.Contains(expr, "Array.isArray(window.__antigravityZhNewDocScripts)") && cmd.Params["returnByValue"] == true:
+					result["result"] = map[string]interface{}{"value": []interface{}{"script-race"}}
+				case cmd.Params["returnByValue"] == true:
+					val := installed.Load() && !strings.Contains(expr, "Cleanup")
+					result["result"] = map[string]interface{}{"value": val}
+				default:
+					// 模拟注入 CDP 调用在途阻塞，等待并发导航事件到达后再返回成功。
+					enteredOnce.Do(func() { close(inFlightEntered) })
+					<-releaseInFlight
+					installed.Store(true)
+				}
+			}
+			if conn.WriteJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	debugPort := serverPort(srv)
+	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
+	var mu sync.Mutex
+	w := newSessionWatcher(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
+	w.trustNormalPage = func(_ context.Context, target Target, _ app.Config) bool {
+		return strings.Contains(target.URL, ":64728/")
+	}
+
+	trustedTarget := Target{
+		ID:                   "t-race",
+		Type:                 "page",
+		URL:                  "https://127.0.0.1:64728/c/abc",
+		DebugPort:            debugPort,
+		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t-race", debugPort),
+	}
+	w.injectIfMatch(trustedTarget, trustedTarget.URL, "事件驱动")
+
+	// 等待 ensureTargetInjectedContext 进入 Runtime.evaluate 在途阶段
+	<-inFlightEntered
+
+	// 在注入完成前，目标导航到不可信的本地开发页（http://127.0.0.1:8000/）
+	// 此时故意不阻塞在 Target.targetInfoChanged 的异步信任检查上，先放行注入模拟“注入恰在失信瞬间完成”的极端竞态。
+	w.mu.Lock()
+	w.latestTargets["t-race"] = Target{
+		ID:                   "t-race",
+		Type:                 "page",
+		URL:                  "http://127.0.0.1:8000/",
+		DebugPort:            debugPort,
+		WebSocketDebuggerURL: trustedTarget.WebSocketDebuggerURL,
+	}
+	w.targetSeq["t-race"]++
+	w.mu.Unlock()
+
+	close(releaseInFlight)
+	w.wg.Wait()
+
+	if w.injectedSet["t-race"] || w.bridgeSessions["t-race"] != nil || len(w.newDocScripts["t-race"]) != 0 {
+		t.Fatalf("in-flight raced target must not stay injected or keep bridge/scripts: injected=%v bridge=%v scripts=%v",
+			w.injectedSet["t-race"], w.bridgeSessions["t-race"] != nil, w.newDocScripts["t-race"])
+	}
+	if bridgeBindingAdded.Load() {
+		t.Fatal("bridge binding must never be installed after target navigated to untrusted page mid-injection")
+	}
+	removedMu.Lock()
+	gotRemoved := append([]string(nil), removed...)
+	removedMu.Unlock()
+	if len(gotRemoved) != 1 || gotRemoved[0] != "script-race" {
+		t.Fatalf("expected raced new-document script removed, got %v", gotRemoved)
+	}
+	if !restored.Load() {
+		t.Fatal("expected raced page restored after post-injection revalidation failed")
 	}
 }
