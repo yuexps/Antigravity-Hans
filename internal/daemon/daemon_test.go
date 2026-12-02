@@ -16,17 +16,17 @@ import (
 )
 
 type fakeOps struct {
-	t          *testing.T
-	cancel     context.CancelFunc
-	snaps      []ProcSnapshot
-	now        time.Time
-	calls      []string
-	lockDenied bool
+	t               *testing.T
+	cancel          context.CancelFunc
+	snaps           []ProcSnapshot
+	now             time.Time
+	calls           []string
+	lockDenied      bool
 	quitFails       bool
 	watchExit       bool
 	watchRestartExe string
 	watch           func(context.Context)
-	sleep      func(context.Context) bool
+	sleep           func(context.Context) bool
 }
 
 func (f *fakeOps) AcquireLock(app.Config) (func(), bool) {
