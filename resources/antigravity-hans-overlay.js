@@ -6577,7 +6577,7 @@ function translateTextValue(node) {
   }
 
   function showAboutDialog() {
-    const versionText = window.__antigravityHansVersion || "v0.5.4";
+    const versionText = window.__antigravityHansVersion || "v0.5.5";
     const isDynamic = hasBridge();
     openHansModal('关于 Antigravity-Hans', (body) => {
       const ver = document.createElement('div');
