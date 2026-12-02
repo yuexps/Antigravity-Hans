@@ -121,41 +121,32 @@ func TestDebugCommandProxyScope(t *testing.T) {
 }
 
 func TestLaunchProxyFuncRespectsNoProxyAndManualProxy(t *testing.T) {
-	envProxy, err := selectLaunchProxy("", "", func(key string) string {
-		switch key {
-		case "HTTPS_PROXY":
-			return "http://127.0.0.1:7890"
-		case "NO_PROXY":
-			return "github.com,10.0.0.0/8,.corp.local:8443"
-		default:
-			return ""
-		}
-	})
-	if err != nil {
-		t.Fatalf("selectLaunchProxy env failed: %v", err)
-	}
-	fn := envProxy.ProxyFunc()
-	for _, directURL := range []string{
-		"https://github.com/yuexps/Antigravity-Hans",
-		"https://api.github.com/repos/yuexps/Antigravity-Hans/releases/latest",
-		"https://10.1.2.3/internal",
-		"https://svc.corp.local:8443/api",
-		"http://127.0.0.1:58321/json/list",
+	const proxyURL = "http://127.0.0.1:7890"
+	for _, tc := range []struct {
+		noProxy, url string
+		direct       bool
+	}{
+		{"github.com", "https://github.com", true},
+		{"github.com", "https://api.github.com", true},
+		{"github.com", "https://objects.githubusercontent.com/asset", false},
+		{"*.github.com", "https://github.com", false},
+		{"*.github.com", "https://api.github.com", true},
+		{".example.test", "https://example.test", false},
+		{".example.test", "https://sub.example.test", true},
+		{"10.0.0.0/8,.corp.local:8443", "https://10.1.2.3/internal", true},
+		{"10.0.0.0/8,.corp.local:8443", "https://svc.corp.local:8443/api", true},
+		{"10.0.0.0/8,.corp.local:8443", "https://svc.corp.local:443/api", false},
+		{"github.com", "http://127.0.0.1:58321/json/list", true},
 	} {
-		req, _ := http.NewRequest(http.MethodGet, directURL, nil)
-		got, err := fn(req)
-		if err != nil || got != nil {
-			t.Fatalf("expected direct connection for %s, got (%v, %v)", directURL, got, err)
+		env := map[string]string{"HTTPS_PROXY": proxyURL, "NO_PROXY": tc.noProxy}
+		proxy, err := selectLaunchProxy("", "", func(key string) string { return env[key] })
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	for _, proxiedURL := range []string{
-		"https://objects.githubusercontent.com/asset",
-		"https://svc.corp.local:443/api",
-	} {
-		req, _ := http.NewRequest(http.MethodGet, proxiedURL, nil)
-		got, err := fn(req)
-		if err != nil || got == nil || got.String() != "http://127.0.0.1:7890" {
-			t.Fatalf("expected proxy for %s, got (%v, %v)", proxiedURL, got, err)
+		req, _ := http.NewRequest(http.MethodGet, tc.url, nil)
+		got, err := proxy.ProxyFunc()(req)
+		if err != nil || (got == nil) != tc.direct || (got != nil && got.String() != proxyURL) {
+			t.Errorf("NO_PROXY=%q, url=%s: got (%v, %v), want direct=%v", tc.noProxy, tc.url, got, err, tc.direct)
 		}
 	}
 

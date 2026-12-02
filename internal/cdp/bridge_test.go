@@ -382,6 +382,39 @@ func TestSharedCoordinatorBeginExitDuringAckUnblocksSiblingWatcher(t *testing.T)
 	}
 }
 
+// handoffCheckContext 在交接线程最后一次检查父上下文时插入退出，固定两个竞争操作的次序。
+type handoffCheckContext struct {
+	context.Context
+	beforeCheck func()
+}
+
+func (ctx handoffCheckContext) Err() error {
+	ctx.beforeCheck()
+	return ctx.Context.Err()
+}
+
+func TestBeginExitWinsAtRestartHandoff(t *testing.T) {
+	exe := filepath.Join(t.TempDir(), "antigravity-hans-new")
+	coord := &UpdateCoordinator{committedExe: exe}
+	w := newSessionWatcher(t.Context(), app.DefaultNormal(), "", "", make(map[string]bool), new(sync.Mutex), coord)
+	defer w.cancel()
+	w.restartGrace = 0
+	w.parentCtx = handoffCheckContext{w.parentCtx, func() {
+		if _, _, started := w.beginExit("caller"); !started {
+			t.Error("expected exit to win immediately before beginRestart")
+		}
+	}}
+	if resp := w.startSelfUpdate(); !resp.OK {
+		t.Fatalf("startSelfUpdate failed: %+v", resp)
+	}
+	w.wg.Wait()
+	if coord.running || coord.stage != "error" || coord.restarting || coord.committedExe != exe ||
+		coord.restartingAck != nil || coord.restartingAcked {
+		t.Fatalf("handoff after exit: running=%v stage=%q restarting=%v exe=%q ack=%v acked=%v",
+			coord.running, coord.stage, coord.restarting, coord.committedExe, coord.restartingAck, coord.restartingAcked)
+	}
+}
+
 func TestRestoreMutatedTargetDuringRestartDistinguishesTrustedVsUntrusted(t *testing.T) {
 	// 1. 共享协调器已标记热重启时，兄弟 watcher 的当前代次可信目标不进入恢复（不写入 pendingRestores）。
 	sharedCoord := NewUpdateCoordinator()

@@ -1543,81 +1543,110 @@ func TestWatcherIgnoresStaleAsyncNavCallbacksAndStaleInspectSnapshots(t *testing
 	}
 }
 
-func TestWatcherRechecksOwnershipAfterInjectionWhenURLUnchanged(t *testing.T) {
-	var trustCalls atomic.Int32
-	var installed atomic.Bool
-	var restored atomic.Bool
-	var bridgeBindingAdded atomic.Bool
+func TestWatcherRechecksTrustAfterInjection(t *testing.T) {
+	const initialURL = "https://127.0.0.1:64728/c/same"
+	for _, tc := range []struct {
+		name, liveURL                        string
+		restart, cancelWatcher, ownerTrusted bool
+	}{
+		{name: "ownership changed", liveURL: initialURL},
+		{name: "ownership changed during restart", liveURL: initialURL, restart: true},
+		{name: "origin changed during restart", liveURL: "https://127.0.0.1:64729/", restart: true, ownerTrusted: true},
+		{name: "live URL unavailable during restart", restart: true, ownerTrusted: true},
+		{name: "trusted on cancelled watcher", liveURL: initialURL, restart: true, cancelWatcher: true, ownerTrusted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var trustCalls atomic.Int32
+			var installed atomic.Bool
+			var restored atomic.Bool
+			var bridgeBindingAdded atomic.Bool
 
-	upgrader := websocket.Upgrader{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		for {
-			var cmd struct {
-				ID     int64                  `json:"id"`
-				Method string                 `json:"method"`
-				Params map[string]interface{} `json:"params"`
-			}
-			if conn.ReadJSON(&cmd) != nil {
-				return
-			}
-			result := map[string]interface{}{}
-			switch cmd.Method {
-			case "Runtime.addBinding":
-				bridgeBindingAdded.Store(true)
-			case "Runtime.evaluate":
-				expr, _ := cmd.Params["expression"].(string)
-				switch {
-				case strings.Contains(expr, "__antigravityZhExitAndRestore"):
-					restored.Store(true)
-					installed.Store(false)
-					result["result"] = map[string]interface{}{"value": "restored"}
-				case strings.Contains(expr, "location.href") && cmd.Params["returnByValue"] == true:
-					result["result"] = map[string]interface{}{"value": "https://127.0.0.1:64728/c/same"}
-				case cmd.Params["returnByValue"] == true:
-					result["result"] = map[string]interface{}{"value": installed.Load() && !strings.Contains(expr, "Cleanup")}
-				default:
-					installed.Store(true)
+			coord := NewUpdateCoordinator()
+			w := newSessionWatcher(t.Context(), app.DefaultNormal(), "/* overlay */", "v0.5.5", make(map[string]bool), new(sync.Mutex), coord)
+			defer w.cancel()
+			upgrader := websocket.Upgrader{}
+			srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+				conn, err := upgrader.Upgrade(rw, r, nil)
+				if err != nil {
+					return
 				}
+				defer conn.Close()
+				for {
+					var cmd struct {
+						ID     int64                  `json:"id"`
+						Method string                 `json:"method"`
+						Params map[string]interface{} `json:"params"`
+					}
+					if conn.ReadJSON(&cmd) != nil {
+						return
+					}
+					result := map[string]interface{}{}
+					switch cmd.Method {
+					case "Runtime.addBinding":
+						bridgeBindingAdded.Store(true)
+					case "Runtime.evaluate":
+						expr, _ := cmd.Params["expression"].(string)
+						switch {
+						case strings.Contains(expr, "__antigravityZhExitAndRestore"):
+							restored.Store(true)
+							installed.Store(false)
+							result["result"] = map[string]interface{}{"value": "restored"}
+						case strings.Contains(expr, "location.href") && cmd.Params["returnByValue"] == true:
+							if tc.restart {
+								coord.MarkRestarting("new-exe")
+							}
+							if tc.cancelWatcher {
+								w.cancel()
+							}
+							result["result"] = map[string]interface{}{"value": tc.liveURL}
+						case cmd.Params["returnByValue"] == true:
+							result["result"] = map[string]interface{}{"value": installed.Load() && !strings.Contains(expr, "Cleanup")}
+						default:
+							installed.Store(true)
+						}
+					}
+					if conn.WriteJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
+						return
+					}
+				}
+			}))
+			defer srv.Close()
+
+			debugPort := serverPort(srv)
+			w.trustNormalPage = func(ctx context.Context, _ Target, _ app.Config) bool {
+				if trustCalls.Add(1) == 1 {
+					return true
+				}
+				if tc.cancelWatcher {
+					if _, bounded := ctx.Deadline(); ctx.Err() != nil || !bounded {
+						t.Error("post-restart ownership check needs a live, bounded context")
+					}
+				}
+				return tc.ownerTrusted
 			}
-			if conn.WriteJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
-				return
+
+			target := Target{
+				ID:                   "t-same-url",
+				Type:                 "page",
+				URL:                  initialURL,
+				DebugPort:            debugPort,
+				WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t-same-url", debugPort),
 			}
-		}
-	}))
-	defer srv.Close()
+			// 分开控制两个上下文，使最终的 href 响应与监视器取消的次序确定。
+			injCtx, cancel := context.WithCancel(t.Context())
+			w.executeInjection(injCtx, &pendingInjection{cancel: cancel}, target, target.URL, "事件驱动", 0)
 
-	debugPort := serverPort(srv)
-	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
-	var mu sync.Mutex
-	w := newSessionWatcher(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
-	// URL 完全不变，但第二次（注入后复核）端口属主已变化为不可信。
-	w.trustNormalPage = func(_ context.Context, _ Target, _ app.Config) bool {
-		return trustCalls.Add(1) == 1
-	}
-
-	target := Target{
-		ID:                   "t-same-url",
-		Type:                 "page",
-		URL:                  "https://127.0.0.1:64728/c/same",
-		DebugPort:            debugPort,
-		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t-same-url", debugPort),
-	}
-	w.injectIfMatch(target, target.URL, "事件驱动")
-	w.wg.Wait()
-
-	if trustCalls.Load() < 2 {
-		t.Fatalf("expected post-injection trust recheck even when URL unchanged, got %d trust calls", trustCalls.Load())
-	}
-	if w.injectedSet["t-same-url"] || w.bridgeSessions["t-same-url"] != nil || bridgeBindingAdded.Load() {
-		t.Fatal("target whose port owner changed during injection must not stay injected or start bridge")
-	}
-	if !restored.Load() {
-		t.Fatal("expected DOM restored when post-injection ownership recheck fails")
+			if tc.liveURL == initialURL && trustCalls.Load() != 2 {
+				t.Fatalf("expected post-injection trust recheck even when URL unchanged, got %d trust calls", trustCalls.Load())
+			}
+			if w.injectedSet["t-same-url"] || w.bridgeSessions["t-same-url"] != nil || bridgeBindingAdded.Load() {
+				t.Fatal("stopped or untrusted target was committed or started a bridge")
+			}
+			wantRestore := tc.liveURL != initialURL || !tc.ownerTrusted
+			if restored.Load() != wantRestore || installed.Load() == wantRestore {
+				t.Fatalf("restored=%v installed=%v, want restore=%v", restored.Load(), installed.Load(), wantRestore)
+			}
+		})
 	}
 }
 

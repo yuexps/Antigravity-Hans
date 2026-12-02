@@ -136,11 +136,20 @@ func matchesNoProxy(u *url.URL, rawNoProxy string) bool {
 				continue
 			}
 		}
-		domain := strings.TrimPrefix(strings.TrimSuffix(entryHost, "."), ".")
+		domain := strings.TrimSuffix(entryHost, ".")
 		if domain == "" {
 			continue
 		}
-		if host == domain || strings.HasSuffix(host, "."+domain) {
+		if strings.HasPrefix(domain, "*.") {
+			domain = domain[1:]
+		}
+		if !strings.HasPrefix(domain, ".") {
+			if host == domain {
+				return true
+			}
+			domain = "." + domain
+		}
+		if strings.HasSuffix(host, domain) {
 			return true
 		}
 	}

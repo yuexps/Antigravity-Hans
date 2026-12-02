@@ -663,7 +663,7 @@ func (w *sessionWatcher) executeInjection(injCtx context.Context, pending *pendi
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if injCtx.Err() != nil || w.ctx.Err() != nil || w.isStopping() || !w.isSeqCurrent(target.ID, seq) {
 			if mutated.Load() {
-				w.restoreMutatedTarget(target, seq, false)
+				w.restoreMutatedTarget(target, seq, true)
 			}
 			return
 		}
@@ -682,20 +682,12 @@ func (w *sessionWatcher) executeInjection(injCtx context.Context, pending *pendi
 			effectiveTarget := target
 			if res.liveURL != "" {
 				effectiveTarget.URL = res.liveURL
-			}
-
-			w.mu.Lock()
-			stopping := w.exiting || w.restarting || w.ctx.Err() != nil
-			cancelled := injCtx.Err() != nil
-			seqMatches := w.targetSeq[target.ID] == seq
-			if res.liveURL == "" {
+			} else {
+				w.mu.Lock()
 				if latest, ok := w.latestTargets[target.ID]; ok && latest.ID == target.ID && latest.URL != "" {
 					effectiveTarget = latest
 				}
-			}
-			w.mu.Unlock()
-			if !stopping && w.isRestarting() {
-				stopping = true
+				w.mu.Unlock()
 			}
 
 			effectiveURL := effectiveTarget.URL
@@ -703,30 +695,8 @@ func (w *sessionWatcher) executeInjection(injCtx context.Context, pending *pendi
 				effectiveURL = rawURL
 			}
 
-			stillValid := !stopping && !cancelled && seqMatches
-			trustFailed := false
-			if stillValid {
-				cand, latestAgentPort := candidateTarget(effectiveTarget, w.cfg)
-				if !cand || latestAgentPort != agentPort {
-					stillValid = false
-					trustFailed = true
-				} else if agentPort == 0 {
-					if origOrigin, ok := normalAppPageOrigin(target); ok {
-						if newOrigin, ok2 := normalAppPageOrigin(effectiveTarget); !ok2 || newOrigin != origOrigin {
-							stillValid = false
-							trustFailed = true
-						}
-					}
-				}
-				// 即使 URL 与序号未变化，也在提交前无条件复核端口与进程归属，防止监听属主在注入期间变更。
-				if stillValid && !w.isTargetTrusted(w.ctx, effectiveTarget, latestAgentPort) {
-					stillValid = false
-					trustFailed = true
-				}
-			}
-
-			if !stillValid {
-				w.restoreMutatedTarget(effectiveTarget, seq, trustFailed)
+			if !w.trustedAfterInjection(target, effectiveTarget, agentPort) {
+				w.restoreMutatedTarget(effectiveTarget, seq, true)
 				return
 			}
 
@@ -734,7 +704,9 @@ func (w *sessionWatcher) executeInjection(injCtx context.Context, pending *pendi
 			w.mu.Lock()
 			if w.exiting || w.restarting || restartingNow || w.ctx.Err() != nil || injCtx.Err() != nil || w.targetSeq[target.ID] != seq {
 				w.mu.Unlock()
-				w.restoreMutatedTarget(effectiveTarget, seq, false)
+				// 顶层页面的实时 URL 读取失败时，缓存的目标信息不足以确认交接时的来源。
+				missingLiveURL := agentPort == 0 && res.liveURL == ""
+				w.restoreMutatedTarget(effectiveTarget, seq, missingLiveURL)
 				return
 			}
 			w.injectedSet[target.ID] = true
@@ -759,7 +731,7 @@ func (w *sessionWatcher) executeInjection(injCtx context.Context, pending *pendi
 		}
 		if injCtx.Err() != nil || w.isStopping() || !w.isSeqCurrent(target.ID, seq) {
 			if mutated.Load() {
-				w.restoreMutatedTarget(target, seq, false)
+				w.restoreMutatedTarget(target, seq, true)
 			}
 			return
 		}
@@ -773,7 +745,7 @@ func (w *sessionWatcher) executeInjection(injCtx context.Context, pending *pendi
 		lastErr = err
 		if attempt < maxAttempts && !waitContext(injCtx, time.Duration(attempt)*200*time.Millisecond) {
 			if mutated.Load() {
-				w.restoreMutatedTarget(target, seq, false)
+				w.restoreMutatedTarget(target, seq, true)
 			}
 			return
 		}
@@ -784,6 +756,25 @@ func (w *sessionWatcher) executeInjection(injCtx context.Context, pending *pendi
 	if lastErr != nil && w.ctx.Err() == nil && injCtx.Err() == nil && !w.isStopping() {
 		fmt.Printf("[警告] 页面注入失败（已重试 %d 次，后续页面事件或后台巡检将自动补刀）: %v (ID: %s)\n", maxAttempts, lastErr, target.ID)
 	}
+}
+
+// trustedAfterInjection 在提交注入或向新版监视器交接前复核页面来源与端口归属。
+func (w *sessionWatcher) trustedAfterInjection(original, effective Target, agentPort int) bool {
+	if candidate, port := candidateTarget(effective, w.cfg); !candidate || port != agentPort {
+		return false
+	}
+	if origin, ok := normalAppPageOrigin(original); ok {
+		if liveOrigin, ok := normalAppPageOrigin(effective); !ok || liveOrigin != origin {
+			return false
+		}
+	}
+	ctx := w.ctx
+	if ctx.Err() != nil && w.isRestarting() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+	}
+	return w.isTargetTrusted(ctx, effective, agentPort) && ctx.Err() == nil
 }
 
 func formatTargetLabel(target Target, rawURL string, agentPort int) string {
@@ -1543,11 +1534,11 @@ func (w *sessionWatcher) restartInfo() (bool, string) {
 	return w.restarting, w.restartExe
 }
 
-func (w *sessionWatcher) beginRestart(exePath string) {
+func (w *sessionWatcher) beginRestart(exePath string) bool {
 	w.mu.Lock()
 	if w.exiting || w.restarting {
 		w.mu.Unlock()
-		return
+		return false
 	}
 	w.restarting = true
 	w.restartExe = exePath
@@ -1562,6 +1553,7 @@ func (w *sessionWatcher) beginRestart(exePath string) {
 	coord.MarkRestarting(exePath)
 	w.cancel()
 	w.closeBrowserConn()
+	return true
 }
 
 func (w *sessionWatcher) updateCoord() *UpdateCoordinator {
@@ -1680,21 +1672,22 @@ func (w *sessionWatcher) startSelfUpdate() bridgeResponse {
 		}
 		// 若等待期间当前窗口被用户主动退出或外部进程已收到终止信号，则保留已提交的新版本路径并明确置为终态，
 		// 避免协调器永久卡在 running=true/restarting，让其他窗口或下次启动可安全接手，也不会在 Ctrl+C 后误拉起新进程。
-		if w.isExiting() || (w.parentCtx != nil && w.parentCtx.Err() != nil) {
-			coord.mu.Lock()
-			coord.running = false
-			coord.stage = "error"
-			if w.isExiting() {
-				coord.errMsg = "新版程序文件已替换，但当前窗口已退出汉化监视；重新点击更新或重启程序即可启用新版本"
-			} else {
-				coord.errMsg = "新版程序文件已替换，但监视进程已中止；下次启动将自动使用新版本"
-			}
-			coord.restartingAck = nil
-			coord.restartingAcked = false
-			coord.mu.Unlock()
+		var restartErr string
+		switch {
+		case w.parentCtx != nil && w.parentCtx.Err() != nil:
+			restartErr = "新版程序文件已替换，但监视进程已中止；下次启动将自动使用新版本"
+		case !w.beginRestart(exePath) && w.isExiting():
+			restartErr = "新版程序文件已替换，但当前窗口已退出汉化监视；重新点击更新或重启程序即可启用新版本"
+		default:
 			return
 		}
-		w.beginRestart(exePath)
+		coord.mu.Lock()
+		coord.running = false
+		coord.stage = "error"
+		coord.errMsg = restartErr
+		coord.restartingAck = nil
+		coord.restartingAcked = false
+		coord.mu.Unlock()
 	}()
 
 	return bridgeResponse{OK: true, UpdateState: initialStage, LatestVersion: committedVer}

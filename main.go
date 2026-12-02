@@ -110,8 +110,7 @@ func runMain(ctx context.Context, args []string) int {
 	done := make(chan int, 1)
 	go func() {
 		if enterMenu {
-			cli.RunMainMenuContext(ctx, Version, overlaySource, trustExternal, trustCustom)
-			done <- 0
+			done <- cli.RunMainMenuContext(ctx, Version, overlaySource, trustExternal, trustCustom)
 			return
 		}
 		done <- dispatchCLI(ctx, args, overlaySource, interactive, trustCustom, Version)
