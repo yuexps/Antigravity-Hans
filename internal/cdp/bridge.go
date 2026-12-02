@@ -45,7 +45,7 @@ type bridgeResponse struct {
 	ReleaseURL         string `json:"releaseUrl,omitempty"`
 	HasUpdate          bool   `json:"hasUpdate,omitempty"`
 	OtherWindowsCount  int    `json:"otherWindowsCount,omitempty"`
-	RestoredOtherCount int    `json:"restoredOtherCount,omitempty"`
+	RestoredOtherCount *int   `json:"restoredOtherCount,omitempty"`
 	RevealedPath       string `json:"revealedPath,omitempty"`
 	Error              string `json:"error,omitempty"`
 }
@@ -158,7 +158,7 @@ func handleBridgeAction(ctx context.Context, rawPayload string, callerTargetID s
 		return req.ID, bridgeResponse{
 			OK:                 true,
 			OtherWindowsCount:  otherCount,
-			RestoredOtherCount: restoredCount,
+			RestoredOtherCount: &restoredCount,
 		}
 	case "revealUninstall":
 		exePath, err := deps.executable()
@@ -358,7 +358,34 @@ func (b *bridgeConn) call(ctx context.Context, method string, params map[string]
 	}
 }
 
-func (b *bridgeConn) readLoop(onBinding func(payload string)) {
+type bridgeEventHandlers struct {
+	onBinding          func(payload string, executionContextID int64)
+	onContextCreated   func(ctxID int64, frameID string, isDefault bool, origin string)
+	onContextDestroyed func(ctxID int64)
+	onContextsCleared  func()
+	onFrameNavigated   func(frameID string, frameURL string)
+}
+
+func parseCDPInt64(raw interface{}) (int64, bool) {
+	switch v := raw.(type) {
+	case float64:
+		if v != float64(int64(v)) {
+			return 0, false
+		}
+		return int64(v), true
+	case int64:
+		return v, true
+	case int:
+		return int64(v), true
+	case json.Number:
+		n, err := v.Int64()
+		return n, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func (b *bridgeConn) readLoop(handlers bridgeEventHandlers) {
 	defer close(b.closed)
 	for {
 		_ = b.conn.SetReadDeadline(time.Time{})
@@ -384,14 +411,58 @@ func (b *bridgeConn) readLoop(onBinding func(payload string)) {
 			b.waitMu.Unlock()
 			continue
 		}
-		if method, _ := packet["method"].(string); method == "Runtime.bindingCalled" {
-			if params, ok := packet["params"].(map[string]interface{}); ok {
-				if name, _ := params["name"].(string); name == bridgeBindingName {
-					if payload, _ := params["payload"].(string); payload != "" {
-						onBinding(payload)
-					}
-				}
+		method, _ := packet["method"].(string)
+		params, _ := packet["params"].(map[string]interface{})
+		switch method {
+		case "Runtime.bindingCalled":
+			if handlers.onBinding == nil || params == nil {
+				continue
 			}
+			name, _ := params["name"].(string)
+			payload, _ := params["payload"].(string)
+			ctxID, ok := parseCDPInt64(params["executionContextId"])
+			if name == bridgeBindingName && payload != "" && ok && ctxID > 0 {
+				handlers.onBinding(payload, ctxID)
+			}
+		case "Runtime.executionContextCreated":
+			if handlers.onContextCreated == nil || params == nil {
+				continue
+			}
+			ctxObj, _ := params["context"].(map[string]interface{})
+			if ctxObj == nil {
+				continue
+			}
+			ctxID, ok := parseCDPInt64(ctxObj["id"])
+			if !ok || ctxID <= 0 {
+				continue
+			}
+			origin, _ := ctxObj["origin"].(string)
+			auxData, _ := ctxObj["auxData"].(map[string]interface{})
+			frameID, _ := auxData["frameId"].(string)
+			isDefault, _ := auxData["isDefault"].(bool)
+			handlers.onContextCreated(ctxID, frameID, isDefault, origin)
+		case "Runtime.executionContextDestroyed":
+			if handlers.onContextDestroyed == nil || params == nil {
+				continue
+			}
+			if ctxID, ok := parseCDPInt64(params["executionContextId"]); ok && ctxID > 0 {
+				handlers.onContextDestroyed(ctxID)
+			}
+		case "Runtime.executionContextsCleared":
+			if handlers.onContextsCleared != nil {
+				handlers.onContextsCleared()
+			}
+		case "Page.frameNavigated":
+			if handlers.onFrameNavigated == nil || params == nil {
+				continue
+			}
+			frame, _ := params["frame"].(map[string]interface{})
+			if frame == nil {
+				continue
+			}
+			frameID, _ := frame["id"].(string)
+			frameURL, _ := frame["url"].(string)
+			handlers.onFrameNavigated(frameID, frameURL)
 		}
 	}
 }
@@ -399,15 +470,18 @@ func (b *bridgeConn) readLoop(onBinding func(payload string)) {
 const restoreTargetExpression = `(() => {
   if (typeof window.__antigravityZhExitAndRestore === 'function') {
     window.__antigravityZhExitAndRestore();
-    return true;
+    return 'restored';
   }
   if (typeof window.__antigravityZhPatchCleanup === 'function') {
     window.__antigravityZhPatchCleanup();
     window.__antigravityZhPatchInstalled = false;
     delete window.__antigravityZhPatchFingerprint;
-    return true;
+    return 'restored';
   }
-  return false;
+  if (window.__antigravityZhPatchInstalled === true) {
+    return 'dirty';
+  }
+  return 'clean';
 })()`
 
 func restoreTargetViaCDP(target Target) bool {
@@ -415,12 +489,19 @@ func restoreTargetViaCDP(target Target) bool {
 }
 
 func restoreTargetViaCDPContext(ctx context.Context, target Target) bool {
+	restored, _ := restoreTargetViaCDPWithStatus(ctx, target)
+	return restored
+}
+
+// restoreTargetViaCDPWithStatus 尝试恢复页面原文，并返回 (是否实际执行了恢复, 是否已确认页面干净)。
+// 当连接失败、超时或页面仍存在无清理入口的旧补丁时 confirmedClean 为 false，调用方应保留待恢复记录以便重试。
+func restoreTargetViaCDPWithStatus(ctx context.Context, target Target) (restored bool, confirmedClean bool) {
 	if target.WebSocketDebuggerURL == "" {
-		return false
+		return false, false
 	}
 	conn, _, err := dialCDPContext(ctx, target.WebSocketDebuggerURL, target.DebugPort)
 	if err != nil {
-		return false
+		return false, false
 	}
 	defer conn.Close()
 	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -431,14 +512,32 @@ func restoreTargetViaCDPContext(ctx context.Context, target Target) bool {
 		"returnByValue": true,
 	}, 3*time.Second)
 	if err != nil {
-		return false
+		return false, false
 	}
-	if result, ok := resp["result"].(map[string]interface{}); ok {
-		if valObj, ok := result["result"].(map[string]interface{}); ok {
-			if val, ok := valObj["value"].(bool); ok {
-				return val
-			}
+	if err := cdpResponseError(resp, "Runtime.evaluate"); err != nil {
+		return false, false
+	}
+	result, ok := resp["result"].(map[string]interface{})
+	if !ok {
+		return false, false
+	}
+	valObj, ok := result["result"].(map[string]interface{})
+	if !ok {
+		return false, false
+	}
+	switch v := valObj["value"].(type) {
+	case string:
+		switch v {
+		case "restored":
+			return true, true
+		case "clean":
+			return false, true
+		default:
+			return false, false
 		}
+	case bool:
+		return v, true
+	default:
+		return false, false
 	}
-	return false
 }
