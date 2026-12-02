@@ -1745,6 +1745,98 @@ test('built-in "keep English labels" preset is off by default and toggles live',
   assert.equal(snapshot(), '快速模式 | 不受限制地运行所有命令。 | High | This Conversation');
 });
 
+test('"keep English labels" preset preserves Orchestrator and model aria-label', () => {
+  const store = new Map();
+  const makeEl = (ariaLabel) => {
+    const attrs = new Map(ariaLabel ? [['aria-label', ariaLabel]] : []);
+    return {
+      nodeType: 1,
+      closest() { return null; },
+      getAttribute: (name) => attrs.get(name) ?? null,
+      setAttribute: (name, value) => attrs.set(name, String(value)),
+    };
+  };
+  const parent = makeEl(null);
+  const modelButton = makeEl('Select model, current: Orchestrator');
+  const modelEffortButton = makeEl('Select model, current: Orchestrator High');
+  const make = (value) => ({ nodeType: 3, nodeValue: value, parentElement: parent });
+  const orchestrator = make('Orchestrator');
+  const settings = make('Orchestrator Settings');
+  const desc = make('Choose the models Orchestrator uses. A larger, smarter orchestrator model with a faster, cheaper executor gives high quality for fewer tokens.');
+  const nodes = [parent, modelButton, modelEffortButton, orchestrator, settings, desc];
+  const build = (custom) => {
+    const doc = {
+      nodeType: 9, readyState: 'loading', documentElement: { lang: 'en' },
+      createTreeWalker() { let i = 0; return { nextNode: () => nodes[i++] ?? null }; },
+      querySelectorAll() { return []; },
+    };
+    const win = {
+      addEventListener() {}, removeEventListener() {}, location: { pathname: '/', href: 'http://127.0.0.1/' },
+      localStorage: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)) },
+      __antigravityZhCustom: custom,
+    };
+    const ctx = { window: win, document: doc, Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_NODE: 9 }, NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 } };
+    vm.createContext(ctx);
+    vm.runInContext(source.replace('  function run() {', '  globalThis.hooks = { setEnglishLabels, applyChinese, setLang };\n  function run() {'), ctx);
+    return ctx.hooks;
+  };
+  const descZh = '选择编排器使用的模型。用更强大聪明的编排模型搭配更快更省的执行模型，可用更少 Token 获得高质量结果。';
+  const snapshot = () => [
+    orchestrator.nodeValue,
+    settings.nodeValue,
+    desc.nodeValue,
+    modelButton.getAttribute('aria-label'),
+    modelEffortButton.getAttribute('aria-label'),
+  ].join(' | ');
+
+  let hooks = build([]);
+  hooks.applyChinese(false);
+  assert.equal(
+    snapshot(),
+    `编排器 | 编排器设置 | ${descZh} | 选择模型，当前：编排器 | 选择模型，当前：编排器 高`,
+    '默认关闭：Orchestrator 及模型无障碍标签全部汉化',
+  );
+
+  hooks.setEnglishLabels(true);
+  assert.equal(
+    snapshot(),
+    `Orchestrator | 编排器设置 | ${descZh} | 选择模型，当前：Orchestrator | 选择模型，当前：Orchestrator High`,
+    '开启：Orchestrator 与模型档位保留英文，标题与说明照常汉化',
+  );
+
+  hooks.setLang('en');
+  assert.equal(
+    snapshot(),
+    'Orchestrator | Orchestrator Settings | Choose the models Orchestrator uses. A larger, smarter orchestrator model with a faster, cheaper executor gives high quality for fewer tokens. | Select model, current: Orchestrator | Select model, current: Orchestrator High',
+  );
+  hooks.setLang('zh');
+  assert.equal(
+    snapshot(),
+    `Orchestrator | 编排器设置 | ${descZh} | 选择模型，当前：Orchestrator | 选择模型，当前：Orchestrator High`,
+  );
+
+  hooks.setEnglishLabels(false);
+  assert.equal(
+    snapshot(),
+    `编排器 | 编排器设置 | ${descZh} | 选择模型，当前：编排器 | 选择模型，当前：编排器 高`,
+    '关闭后恢复默认中文翻译',
+  );
+
+  // 个人自定义规则优先于内置「选项名保留英文」预设
+  store.set('antigravityHansEnglishLabels', '1');
+  orchestrator.nodeValue = 'Orchestrator';
+  settings.nodeValue = 'Orchestrator Settings';
+  desc.nodeValue = 'Choose the models Orchestrator uses. A larger, smarter orchestrator model with a faster, cheaper executor gives high quality for fewer tokens.';
+  modelButton.setAttribute('aria-label', 'Select model, current: Orchestrator');
+  modelEffortButton.setAttribute('aria-label', 'Select model, current: Orchestrator High');
+  hooks = build([['Orchestrator', '调度器']]);
+  hooks.applyChinese(true);
+  assert.equal(
+    snapshot(),
+    `调度器 | 编排器设置 | ${descZh} | 选择模型，当前：Orchestrator | 选择模型，当前：Orchestrator High`,
+  );
+});
+
 test('IDE workbench synchronizes language and label preferences with cross-origin agent frames', () => {
   function makePage(location, preferences = {}) {
     const listeners = new Map();
