@@ -56,6 +56,7 @@ type sessionWatcher struct {
 	verificationPending map[string]bool
 	permanentWarnings   map[string]bool
 	bridgeSessions      map[string]*bridgeSession
+	newDocScripts       map[string][]string
 	knownTopTargets     map[string]Target
 	knownSubTargets     map[string]Target
 }
@@ -74,6 +75,7 @@ func newSessionWatcher(parentCtx context.Context, cfg app.Config, overlaySource,
 		verificationPending: make(map[string]bool),
 		permanentWarnings:   make(map[string]bool),
 		bridgeSessions:      make(map[string]*bridgeSession),
+		newDocScripts:       make(map[string][]string),
 		knownTopTargets:     make(map[string]Target),
 		knownSubTargets:     make(map[string]Target),
 	}
@@ -262,14 +264,21 @@ func (w *sessionWatcher) executeInjection(target Target, rawURL, triggerType str
 		if agentPort == 0 && !isTrustedNormalAppPageContext(w.ctx, target, w.cfg) {
 			return
 		}
-		injected, isPermanent, err := ensureTargetInjectedContext(w.ctx, target, w.overlaySource, agentPort)
+		injected, isPermanent, scriptID, err := ensureTargetInjectedContext(w.ctx, target, w.overlaySource, agentPort)
+		if scriptID != "" {
+			w.mu.Lock()
+			w.recordNewDocScriptLocked(target.ID, scriptID)
+			w.mu.Unlock()
+		}
 		if injected {
 			w.mu.Lock()
 			if w.exiting || w.ctx.Err() != nil {
+				scriptIDs := w.newDocScripts[target.ID]
+				delete(w.newDocScripts, target.ID)
 				w.mu.Unlock()
-				// 退出竞态：注入在退出期间刚完成，立即恢复原文防止“复活”汉化。
+				// 退出竞态：注入在退出期间刚完成，立即移除新文档脚本并恢复原文防止“复活”汉化。
 				restoreCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				restoreTargetViaCDPContext(restoreCtx, target)
+				revokeTargetViaCDPContext(restoreCtx, target, scriptIDs)
 				cancel()
 				return
 			}
@@ -359,6 +368,7 @@ func (w *sessionWatcher) inspectTargets() {
 				delete(w.knownTopTargets, id)
 				delete(w.injectedSet, id)
 				delete(w.permanentWarnings, id)
+				delete(w.newDocScripts, id)
 			}
 		}
 		for id := range w.knownSubTargets {
@@ -366,6 +376,7 @@ func (w *sessionWatcher) inspectTargets() {
 				delete(w.knownSubTargets, id)
 				delete(w.injectedSet, id)
 				delete(w.permanentWarnings, id)
+				delete(w.newDocScripts, id)
 			}
 		}
 		w.mu.Unlock()
@@ -374,6 +385,7 @@ func (w *sessionWatcher) inspectTargets() {
 	for _, t := range targets {
 		candidate, agentPort := candidateTarget(t, w.cfg)
 		if !candidate {
+			w.revokeTargetAsync(t)
 			continue
 		}
 
@@ -387,8 +399,13 @@ func (w *sessionWatcher) inspectTargets() {
 		}
 		w.mu.Unlock()
 
-		if needBridge && isTrustedNormalAppPageContext(w.ctx, t, w.cfg) {
-			w.startBridgeSession(t)
+		if needBridge {
+			if isTrustedNormalAppPageContext(w.ctx, t, w.cfg) {
+				w.startBridgeSession(t)
+			} else {
+				w.revokeTargetAsync(t)
+				continue
+			}
 		}
 		if !alreadyInjected && !isPending {
 			w.injectIfMatch(t, t.URL, "巡检自愈")
@@ -411,23 +428,9 @@ func (w *sessionWatcher) verifyInjectedTarget(target Target, agentPort int) {
 	if w.ctx.Err() != nil || w.isExiting() {
 		return
 	}
-	if agentPort > 0 && !isTrustedIDEAgentFrameContext(w.ctx, target, w.cfg, agentPort) {
-		w.mu.Lock()
-		delete(w.injectedSet, target.ID)
-		delete(w.knownSubTargets, target.ID)
-		w.mu.Unlock()
-		return
-	}
-	if agentPort == 0 && !isTrustedNormalAppPageContext(w.ctx, target, w.cfg) {
-		w.mu.Lock()
-		delete(w.injectedSet, target.ID)
-		delete(w.knownTopTargets, target.ID)
-		sess := w.bridgeSessions[target.ID]
-		delete(w.bridgeSessions, target.ID)
-		w.mu.Unlock()
-		if sess != nil {
-			sess.cancel()
-		}
+	if (agentPort > 0 && !isTrustedIDEAgentFrameContext(w.ctx, target, w.cfg, agentPort)) ||
+		(agentPort == 0 && !isTrustedNormalAppPageContext(w.ctx, target, w.cfg)) {
+		w.revokeTarget(target)
 		return
 	}
 	fingerprint := overlay.Fingerprint(w.overlaySource)
@@ -440,6 +443,73 @@ func (w *sessionWatcher) verifyInjectedTarget(target Target, agentPort int) {
 		w.mu.Unlock()
 		w.injectIfMatch(target, target.URL, "巡检自愈")
 	}
+}
+
+func (w *sessionWatcher) recordNewDocScriptLocked(targetID, scriptID string) {
+	if targetID == "" || scriptID == "" {
+		return
+	}
+	for _, existing := range w.newDocScripts[targetID] {
+		if existing == scriptID {
+			return
+		}
+	}
+	w.newDocScripts[targetID] = append(w.newDocScripts[targetID], scriptID)
+}
+
+func (w *sessionWatcher) takeTrackedState(targetID string) (sess *bridgeSession, scriptIDs []string, tracked bool) {
+	if targetID == "" {
+		return nil, nil, false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	tracked = w.injectedSet[targetID] ||
+		w.knownTopTargets[targetID].ID != "" ||
+		w.knownSubTargets[targetID].ID != "" ||
+		w.bridgeSessions[targetID] != nil ||
+		len(w.newDocScripts[targetID]) > 0
+	if !tracked {
+		return nil, nil, false
+	}
+	delete(w.injectedSet, targetID)
+	delete(w.knownTopTargets, targetID)
+	delete(w.knownSubTargets, targetID)
+	delete(w.permanentWarnings, targetID)
+	sess = w.bridgeSessions[targetID]
+	delete(w.bridgeSessions, targetID)
+	scriptIDs = w.newDocScripts[targetID]
+	delete(w.newDocScripts, targetID)
+	return sess, scriptIDs, true
+}
+
+func (w *sessionWatcher) revokeTarget(target Target) {
+	sess, scriptIDs, tracked := w.takeTrackedState(target.ID)
+	if !tracked {
+		return
+	}
+	if sess != nil {
+		sess.cancel()
+	}
+	restoreCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	revokeTargetViaCDPContext(restoreCtx, target, scriptIDs)
+}
+
+func (w *sessionWatcher) revokeTargetAsync(target Target) {
+	sess, scriptIDs, tracked := w.takeTrackedState(target.ID)
+	if !tracked {
+		return
+	}
+	if sess != nil {
+		sess.cancel()
+	}
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		restoreCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		revokeTargetViaCDPContext(restoreCtx, target, scriptIDs)
+	}()
 }
 
 func (w *sessionWatcher) handleNotification(msg []byte) {
@@ -455,6 +525,7 @@ func (w *sessionWatcher) handleNotification(msg []byte) {
 			delete(w.permanentWarnings, targetID)
 			delete(w.knownTopTargets, targetID)
 			delete(w.knownSubTargets, targetID)
+			delete(w.newDocScripts, targetID)
 			sess := w.bridgeSessions[targetID]
 			delete(w.bridgeSessions, targetID)
 			w.mu.Unlock()
@@ -477,6 +548,29 @@ func (w *sessionWatcher) handleNotification(msg []byte) {
 			URL:                  info.URL,
 			WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/%s", w.cfg.Port, info.TargetID),
 			DebugPort:            w.cfg.Port,
+		}
+		candidate, agentPort := candidateTarget(t, w.cfg)
+		if !candidate {
+			w.revokeTargetAsync(t)
+			return
+		}
+		if notif.Method == "Target.targetInfoChanged" {
+			w.mu.Lock()
+			tracked := w.injectedSet[t.ID] || w.bridgeSessions[t.ID] != nil || len(w.newDocScripts[t.ID]) > 0
+			w.mu.Unlock()
+			if tracked {
+				w.wg.Add(1)
+				go func(target Target, port int) {
+					defer w.wg.Done()
+					if (port == 0 && !isTrustedNormalAppPageContext(w.ctx, target, w.cfg)) ||
+						(port > 0 && !isTrustedIDEAgentFrameContext(w.ctx, target, w.cfg, port)) {
+						w.revokeTarget(target)
+						return
+					}
+					w.injectIfMatch(target, target.URL, "事件驱动")
+				}(t, agentPort)
+				return
+			}
 		}
 		w.injectIfMatch(t, info.URL, "事件驱动")
 	}

@@ -1,6 +1,7 @@
 package cdp
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -750,5 +752,141 @@ func TestNormalAppInstallRootAndPathWithinDir(t *testing.T) {
 	}
 	if pathWithinDir(flatRoot, flatRoot) {
 		t.Fatal("root directory itself must not match as a child file")
+	}
+}
+
+func TestWatcherRevokesBridgeAndScriptsWhenTargetBecomesNonCandidateOrUntrusted(t *testing.T) {
+	var removedScriptsMu sync.Mutex
+	var removedScripts []string
+	var restored atomic.Bool
+	upgrader := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			var cmd struct {
+				ID     int64                  `json:"id"`
+				Method string                 `json:"method"`
+				Params map[string]interface{} `json:"params"`
+			}
+			if conn.ReadJSON(&cmd) != nil {
+				return
+			}
+			result := map[string]interface{}{}
+			switch cmd.Method {
+			case "Page.addScriptToEvaluateOnNewDocument":
+				result["identifier"] = "script-42"
+			case "Page.removeScriptToEvaluateOnNewDocument":
+				if id, ok := cmd.Params["identifier"].(string); ok {
+					removedScriptsMu.Lock()
+					removedScripts = append(removedScripts, id)
+					removedScriptsMu.Unlock()
+				}
+			case "Runtime.evaluate":
+				expr, _ := cmd.Params["expression"].(string)
+				if strings.Contains(expr, "__antigravityZhExitAndRestore") {
+					restored.Store(true)
+					result["result"] = map[string]interface{}{"value": true}
+				} else if cmd.Params["returnByValue"] == true {
+					value := !strings.Contains(expr, "Cleanup") && restored.Load()
+					result["result"] = map[string]interface{}{"value": value}
+				} else {
+					restored.Store(true)
+				}
+			}
+			if conn.WriteJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	debugPort := serverPort(srv)
+	target := Target{
+		ID:                   "t1",
+		Type:                 "page",
+		URL:                  "https://127.0.0.1:64728/c/abc",
+		DebugPort:            debugPort,
+		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t1", debugPort),
+	}
+
+	// 1. 确认 ensureTargetInjectedContext 返回注册的 script identifier
+	injected, _, scriptID, err := ensureTargetInjectedContext(context.Background(), target, "/* overlay */", 0)
+	if err != nil || !injected || scriptID != "script-42" {
+		t.Fatalf("expected scriptID=script-42, got injected=%v scriptID=%q err=%v", injected, scriptID, err)
+	}
+
+	// 2. 目标导航到非候选外部网站时，Target.targetInfoChanged 必须立即取消桥接、清空状态、移除新文档脚本并恢复原文
+	var mu sync.Mutex
+	w := newSessionWatcher(context.Background(), app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}, "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
+	sessCtx, sessCancel := context.WithCancel(context.Background())
+	w.injectedSet["t1"] = true
+	w.knownTopTargets["t1"] = target
+	w.bridgeSessions["t1"] = &bridgeSession{cancel: sessCancel}
+	w.newDocScripts["t1"] = []string{"script-42"}
+	restored.Store(false)
+
+	notifPayload, _ := json.Marshal(map[string]interface{}{
+		"method": "Target.targetInfoChanged",
+		"params": map[string]interface{}{
+			"targetInfo": map[string]interface{}{
+				"targetId": "t1",
+				"type":     "page",
+				"title":    "External Site",
+				"url":      "https://example.invalid/",
+			},
+		},
+	})
+	w.handleNotification(notifPayload)
+	w.wg.Wait()
+
+	if sessCtx.Err() == nil {
+		t.Fatal("existing bridge session must be cancelled when target navigates to non-candidate URL")
+	}
+	if w.injectedSet["t1"] || w.knownTopTargets["t1"].ID != "" || w.bridgeSessions["t1"] != nil || len(w.newDocScripts["t1"]) != 0 {
+		t.Fatal("tracked target state must be cleared on non-candidate navigation")
+	}
+	removedScriptsMu.Lock()
+	gotRemoved := append([]string(nil), removedScripts...)
+	removedScriptsMu.Unlock()
+	if len(gotRemoved) != 1 || gotRemoved[0] != "script-42" {
+		t.Fatalf("expected Page.removeScriptToEvaluateOnNewDocument(script-42), got %v", gotRemoved)
+	}
+	if !restored.Load() {
+		t.Fatal("expected restoreTargetExpression evaluated on revoked target")
+	}
+
+	// 3. 目标仍为回环 URL 但端口失去信任时，verifyInjectedTarget 必须撤销桥接、移除脚本并恢复原文
+	sessCtx2, sessCancel2 := context.WithCancel(context.Background())
+	w.injectedSet["t1"] = true
+	w.knownTopTargets["t1"] = target
+	w.bridgeSessions["t1"] = &bridgeSession{cancel: sessCancel2}
+	w.newDocScripts["t1"] = []string{"script-99"}
+	restored.Store(false)
+	removedScriptsMu.Lock()
+	removedScripts = nil
+	removedScriptsMu.Unlock()
+
+	untrusted := target
+	untrusted.URL = "http://127.0.0.1:1/"
+	w.verifyInjectedTarget(untrusted, 0)
+
+	if sessCtx2.Err() == nil {
+		t.Fatal("bridge session must be cancelled when trust is revoked in verifyInjectedTarget")
+	}
+	if w.injectedSet["t1"] || w.knownTopTargets["t1"].ID != "" || w.bridgeSessions["t1"] != nil || len(w.newDocScripts["t1"]) != 0 {
+		t.Fatal("tracked target state must be cleared when trust is revoked")
+	}
+	removedScriptsMu.Lock()
+	gotRemoved2 := append([]string(nil), removedScripts...)
+	removedScriptsMu.Unlock()
+	if len(gotRemoved2) != 1 || gotRemoved2[0] != "script-99" {
+		t.Fatalf("expected Page.removeScriptToEvaluateOnNewDocument(script-99), got %v", gotRemoved2)
+	}
+	if !restored.Load() {
+		t.Fatal("expected restoreTargetExpression evaluated when trust is revoked")
 	}
 }

@@ -65,40 +65,42 @@ func checkTargetInjectedOnConn(conn *websocket.Conn, fingerprint ...string) (boo
 
 // EnsureTargetInjected 在单条 WebSocket 连接中完成检测、脚本注入与复核。
 func EnsureTargetInjected(target Target, overlaySource string) (bool, bool, error) {
-	return ensureTargetInjectedContext(context.Background(), target, overlaySource, 0)
+	injected, permanent, _, err := ensureTargetInjectedContext(context.Background(), target, overlaySource, 0)
+	return injected, permanent, err
 }
 
 func ensureTargetInjected(target Target, overlaySource string, agentPort int) (bool, bool, error) {
-	return ensureTargetInjectedContext(context.Background(), target, overlaySource, agentPort)
+	injected, permanent, _, err := ensureTargetInjectedContext(context.Background(), target, overlaySource, agentPort)
+	return injected, permanent, err
 }
 
-func ensureTargetInjectedContext(ctx context.Context, target Target, overlaySource string, agentPort int) (bool, bool, error) {
+func ensureTargetInjectedContext(ctx context.Context, target Target, overlaySource string, agentPort int) (bool, bool, string, error) {
 	var agentRoute string
 	var swarmHost string
 	if agentPort == swarmFrame {
 		var err error
 		swarmHost, err = swarmBoardHostForTarget(target)
 		if err != nil {
-			return false, true, err
+			return false, true, "", err
 		}
 		overlaySource = resources.SwarmOverlayJS
 	} else if agentPort != 0 {
 		port, ok := ideAgentFramePort(target)
 		if !ok || port != agentPort {
-			return false, true, fmt.Errorf("IDE 内嵌页面地址校验失败")
+			return false, true, "", fmt.Errorf("IDE 内嵌页面地址校验失败")
 		}
 		u, _ := url.Parse(target.URL)
 		agentRoute = u.Path
 	}
 	if target.WebSocketDebuggerURL == "" {
-		return false, true, fmt.Errorf("webSocketDebuggerUrl 为空")
+		return false, true, "", fmt.Errorf("webSocketDebuggerUrl 为空")
 	}
 
 	conn, resp, err := dialCDPContext(ctx, target.WebSocketDebuggerURL, target.DebugPort)
 	if err != nil {
 		isPermanent := (resp != nil && (resp.StatusCode == 404 || resp.StatusCode == 500)) ||
 			strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "No such target")
-		return false, isPermanent, fmt.Errorf("连接 WebSocket 失败: %w", err)
+		return false, isPermanent, "", fmt.Errorf("连接 WebSocket 失败: %w", err)
 	}
 	defer conn.Close()
 	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -106,20 +108,27 @@ func ensureTargetInjectedContext(ctx context.Context, target Target, overlaySour
 
 	fingerprint := overlay.Fingerprint(overlaySource)
 	if injected, err := checkTargetInjectedOnConn(conn, fingerprint); err == nil && injected {
-		return true, false, nil
+		return true, false, "", nil
 	}
 
 	if isLegacy, err := rejectLegacyOverlay(conn); err != nil {
-		return false, isLegacy, err
+		return false, isLegacy, "", err
 	}
 
+	var scriptID string
 	injectionSource := buildInjectionSource(overlaySource, fingerprint, agentPort, swarmHost, agentRoute)
 	if agentPort == 0 {
 		_, _ = cdpCall(conn, "Page.enable", nil)
-		if _, err := cdpCall(conn, "Page.addScriptToEvaluateOnNewDocument", map[string]interface{}{
+		addResp, err := cdpCall(conn, "Page.addScriptToEvaluateOnNewDocument", map[string]interface{}{
 			"source": injectionSource,
-		}); err != nil {
-			return false, false, fmt.Errorf("监听页面刷新失败: %w", err)
+		})
+		if err != nil {
+			return false, false, "", fmt.Errorf("监听页面刷新失败: %w", err)
+		}
+		if result, ok := addResp["result"].(map[string]interface{}); ok {
+			if id, ok := result["identifier"].(string); ok {
+				scriptID = id
+			}
 		}
 	}
 
@@ -128,17 +137,59 @@ func ensureTargetInjectedContext(ctx context.Context, target Target, overlaySour
 		"awaitPromise": false,
 	})
 	if err != nil {
-		return false, false, fmt.Errorf("Runtime.evaluate 失败: %w", err)
+		return false, false, scriptID, fmt.Errorf("Runtime.evaluate 失败: %w", err)
 	}
 	if err := cdpResponseError(evalResp, "Runtime.evaluate"); err != nil {
-		return false, false, err
+		return false, false, scriptID, err
 	}
 
 	verified, _ := checkTargetInjectedOnConn(conn, fingerprint)
 	if !verified {
-		return false, false, fmt.Errorf("注入后页面未确认汉化脚本已安装")
+		return false, false, scriptID, fmt.Errorf("注入后页面未确认汉化脚本已安装")
 	}
-	return true, false, nil
+	return true, false, scriptID, nil
+}
+
+// revokeTargetViaCDPContext 移除此前通过 Page.addScriptToEvaluateOnNewDocument 注册的脚本并恢复当前文档原文。
+func revokeTargetViaCDPContext(ctx context.Context, target Target, scriptIDs []string) bool {
+	if target.WebSocketDebuggerURL == "" {
+		return false
+	}
+	conn, _, err := dialCDPContext(ctx, target.WebSocketDebuggerURL, target.DebugPort)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClose()
+
+	if len(scriptIDs) > 0 {
+		_, _ = cdpCallTimeout(conn, "Page.enable", nil, 2*time.Second)
+		for _, id := range scriptIDs {
+			if id == "" {
+				continue
+			}
+			_, _ = cdpCallTimeout(conn, "Page.removeScriptToEvaluateOnNewDocument", map[string]interface{}{
+				"identifier": id,
+			}, 2*time.Second)
+		}
+	}
+
+	resp, err := cdpCallTimeout(conn, "Runtime.evaluate", map[string]interface{}{
+		"expression":    restoreTargetExpression,
+		"returnByValue": true,
+	}, 3*time.Second)
+	if err != nil {
+		return false
+	}
+	if result, ok := resp["result"].(map[string]interface{}); ok {
+		if valObj, ok := result["result"].(map[string]interface{}); ok {
+			if val, ok := valObj["value"].(bool); ok {
+				return val
+			}
+		}
+	}
+	return false
 }
 
 func rejectLegacyOverlay(conn *websocket.Conn) (bool, error) {
