@@ -156,7 +156,7 @@ func ensureTargetInjectedWithOptions(ctx context.Context, target Target, overlay
 	}
 
 	isDataPage := strings.HasPrefix(strings.ToLower(strings.TrimSpace(target.URL)), "data:")
-	injectionSource := buildInjectionSource(overlaySource, fingerprint, agentPort, swarmHost, agentRoute, normalOrigin)
+	injectionSource := buildInjectionSource(overlaySource, fingerprint, agentPort, swarmHost, agentRoute, normalOrigin, isDataPage)
 	// 仅在显式允许且非桌面回环/闪屏页的独立单次调用中注册新文档脚本；
 	// 监视器长连接改为在新文档执行上下文创建时重新核验再注入，避免跨 CDP 会话遗留不可撤销的注册。
 	if opts.persistNewDoc && agentPort == 0 && !isDataPage && normalOrigin == "" {
@@ -218,7 +218,7 @@ func injectOverlayInContext(ctx context.Context, bc *bridgeConn, target Target, 
 	}
 
 	normalOrigin, _ := normalAppPageOrigin(target)
-	injectionSource := buildInjectionSource(overlaySource, fingerprint, 0, "", "", normalOrigin)
+	injectionSource := buildInjectionSource(overlaySource, fingerprint, 0, "", "", normalOrigin, false)
 	if onBeforeMutate != nil {
 		onBeforeMutate()
 	}
@@ -263,13 +263,16 @@ func rejectLegacyOverlay(conn *websocket.Conn) (bool, error) {
 	return false, nil
 }
 
-func buildInjectionSource(overlaySource, fingerprint string, agentPort int, swarmHost, agentRoute, normalOrigin string) string {
+func buildInjectionSource(overlaySource, fingerprint string, agentPort int, swarmHost, agentRoute, normalOrigin string, isDataPage bool) string {
 	source := fmt.Sprintf("window.__antigravityZhPatchRequestedFingerprint = %q;\n%s", fingerprint, overlaySource)
 	if agentPort == swarmFrame {
 		return swarmBoardInjectionSource(source, swarmHost)
 	}
 	if agentPort != 0 {
 		return ideAgentInjectionSource(source, agentPort, agentRoute)
+	}
+	if isDataPage {
+		return dataPageInjectionSource(source)
 	}
 	if normalOrigin != "" {
 		return normalAppInjectionSource(source, normalOrigin)

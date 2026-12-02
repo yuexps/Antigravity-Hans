@@ -80,6 +80,12 @@ func normalAppInjectionSource(source, origin string) string {
 		strings.TrimSpace(source) + "\n})()"
 }
 
+// dataPageInjectionSource 为 data: 闪屏页脚本附加执行期协议校验，防止在首次注入在途导航到新页面后误修改新文档。
+func dataPageInjectionSource(source string) string {
+	return "(() => { if (location.protocol !== 'data:') return;\n" +
+		strings.TrimSpace(source) + "\n})()"
+}
+
 func cleanProcessExePath(raw string) string {
 	cleaned := strings.TrimSpace(strings.TrimSuffix(raw, " (deleted)"))
 	if cleaned == "" {

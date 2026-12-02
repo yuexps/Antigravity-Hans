@@ -1310,12 +1310,22 @@ func (w *sessionWatcher) beginExit(callerTargetID string) (otherCount, restoredC
 	defer cancel()
 
 	restored := 0
+	failedExtras := 0
 	var restoreMu sync.Mutex
 	var wg sync.WaitGroup
 
 	runRestore := func(item exitRestoreItem, countRestored bool) {
 		defer wg.Done()
-		ok, confirmedClean := restoreTargetViaCDPWithStatus(restoreCtx, item.target)
+		var ok, confirmedClean bool
+		for attempt := 1; attempt <= 3; attempt++ {
+			ok, confirmedClean = restoreTargetViaCDPWithStatus(restoreCtx, item.target)
+			if confirmedClean {
+				break
+			}
+			if attempt < 3 && !waitContext(restoreCtx, time.Duration(attempt)*150*time.Millisecond) {
+				break
+			}
+		}
 		if confirmedClean {
 			w.mu.Lock()
 			if entry, exists := w.pendingRestores[item.target.ID]; exists && entry.seq == item.seq {
@@ -1323,9 +1333,17 @@ func (w *sessionWatcher) beginExit(callerTargetID string) (otherCount, restoredC
 			}
 			w.mu.Unlock()
 		}
-		if countRestored && ok {
+		if countRestored {
+			if ok {
+				restoreMu.Lock()
+				restored++
+				restoreMu.Unlock()
+			}
+			return
+		}
+		if !confirmedClean {
 			restoreMu.Lock()
-			restored++
+			failedExtras++
 			restoreMu.Unlock()
 		}
 	}
@@ -1343,7 +1361,7 @@ func (w *sessionWatcher) beginExit(callerTargetID string) (otherCount, restoredC
 		go runRestore(item, false)
 	}
 	wg.Wait()
-	return len(others), restored, true
+	return len(others) + failedExtras, restored, true
 }
 
 func (w *sessionWatcher) finishExit() {
@@ -1490,6 +1508,10 @@ func (w *sessionWatcher) startBridgeSession(target Target, expectedSeq uint64) {
 							defer w.entryPosMu.Unlock()
 						}
 						reqID, resp := handleBridgeAction(sessCtx, payload, target.ID, deps)
+						if resp.Action == "exitInjection" && resp.OK {
+							// beginExit 已启动退出并停止巡检，无论调用页面期间是否刷新导致上下文失权，都必须保证结束监视器。
+							defer w.finishExit()
+						}
 						if reqID == "" || !sess.isAuthorized(reqCtxID) {
 							return
 						}
@@ -1503,9 +1525,6 @@ func (w *sessionWatcher) startBridgeSession(target Target, expectedSeq uint64) {
 							"expression":   expr,
 							"awaitPromise": false,
 						})
-						if resp.Action == "exitInjection" && resp.OK {
-							w.finishExit()
-						}
 					}()
 				},
 				onContextCreated: func(ctxID int64, frameID string, isDefault bool, _ string) {
@@ -1550,6 +1569,20 @@ func (w *sessionWatcher) startBridgeSession(target Target, expectedSeq uint64) {
 			return
 		}
 
+		revokeIfCurrent := func(ctxID int64, liveTarget Target) {
+			if sessCtx.Err() != nil || !sess.isLatestMain(ctxID) {
+				return
+			}
+			w.mu.Lock()
+			if w.bridgeSessions[target.ID] != sess || w.exiting {
+				w.mu.Unlock()
+				return
+			}
+			seq := w.targetSeq[target.ID]
+			w.mu.Unlock()
+			w.revokeTargetAsync(liveTarget, seq)
+		}
+
 		authorizeContext := func(ctxID int64) bool {
 			sess.revokeAuth()
 			if ctxID <= 0 || sessCtx.Err() != nil || w.isExiting() {
@@ -1569,11 +1602,11 @@ func (w *sessionWatcher) startBridgeSession(target Target, expectedSeq uint64) {
 			liveTarget.URL = liveURL
 			cand, agentPort := candidateTarget(liveTarget, w.cfg)
 			if !cand || agentPort != 0 {
-				w.revokeTargetAsync(liveTarget, w.getTargetSeq(target.ID))
+				revokeIfCurrent(ctxID, liveTarget)
 				return false
 			}
 			if !w.isTargetTrusted(sessCtx, liveTarget, 0) {
-				w.revokeTargetAsync(liveTarget, w.getTargetSeq(target.ID))
+				revokeIfCurrent(ctxID, liveTarget)
 				return false
 			}
 			// 刷新产生新文档上下文时，在新上下文通过归属核验后再注入汉化脚本，不依赖跨会话的持久注册。
@@ -1586,7 +1619,7 @@ func (w *sessionWatcher) startBridgeSession(target Target, expectedSeq uint64) {
 				return sessCtx.Err() == nil && !w.isExiting()
 			}
 			if sessCtx.Err() != nil || w.isExiting() || !w.isTargetTrusted(sessCtx, liveTarget, 0) {
-				w.revokeTargetAsync(liveTarget, w.getTargetSeq(target.ID))
+				revokeIfCurrent(ctxID, liveTarget)
 				return false
 			}
 			if _, err := bc.call(sessCtx, "Runtime.addBinding", map[string]interface{}{
@@ -1623,17 +1656,7 @@ func (w *sessionWatcher) startBridgeSession(target Target, expectedSeq uint64) {
 			return true
 		}
 
-		// 若 Runtime.enable 已同步回放初始顶层上下文，立即核验并授权；否则等待首个顶层上下文事件。
-		if initialCtx := sess.latestMain(); initialCtx > 0 {
-			select {
-			case <-ctxReadyCh:
-			default:
-			}
-			if !authorizeContext(initialCtx) {
-				return
-			}
-		}
-
+		// 统一消费 Runtime.enable 回放及后续刷新排入 ctxReadyCh 的顶层上下文，避免初始分支提前取走新上下文通知。
 		for {
 			select {
 			case <-readDone:
@@ -1649,10 +1672,4 @@ func (w *sessionWatcher) startBridgeSession(target Target, expectedSeq uint64) {
 			}
 		}
 	}()
-}
-
-func (w *sessionWatcher) getTargetSeq(targetID string) uint64 {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.targetSeq[targetID]
 }

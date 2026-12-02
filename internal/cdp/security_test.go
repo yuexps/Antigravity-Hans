@@ -2036,3 +2036,354 @@ waitLoop:
 		t.Fatal("expected raced page restored after post-injection revalidation failed")
 	}
 }
+
+func TestDataPageRendererProtocolGuard(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("Node.js is needed to exercise the data: protocol guard")
+	}
+	const harness = `
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const source = process.argv[1];
+for (const [protocol, expected] of [
+  ['data:', true],
+  ['http:', false],
+  ['https:', false],
+  ['file:', false],
+]) {
+  const ctx = { location: { protocol } };
+  vm.runInNewContext(source, ctx);
+  assert.equal(ctx.patched === true, expected, protocol);
+}`
+	cmd := exec.Command(node, "-e", harness, dataPageInjectionSource("globalThis.patched = true;"))
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("data: protocol guard failed: %v\n%s", err, output)
+	}
+}
+
+func TestStaleBridgeSessionDoesNotRevokeSuccessorSession(t *testing.T) {
+	trustEntered := make(chan struct{})
+	releaseTrust := make(chan struct{})
+	var enteredOnce, releaseOnce sync.Once
+	var restored atomic.Bool
+
+	upgrader := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var writeMu sync.Mutex
+		writeJSON := func(v interface{}) error {
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			return conn.WriteJSON(v)
+		}
+		for {
+			var cmd struct {
+				ID     int64                  `json:"id"`
+				Method string                 `json:"method"`
+				Params map[string]interface{} `json:"params"`
+			}
+			if conn.ReadJSON(&cmd) != nil {
+				return
+			}
+			result := map[string]interface{}{}
+			switch cmd.Method {
+			case "Page.getFrameTree":
+				result["frameTree"] = map[string]interface{}{"frame": map[string]interface{}{"id": "MAIN-FRAME", "url": "https://127.0.0.1:64728/c/old"}}
+			case "Runtime.enable":
+				_ = writeJSON(map[string]interface{}{
+					"method": "Runtime.executionContextCreated",
+					"params": map[string]interface{}{
+						"context": map[string]interface{}{
+							"id":      1,
+							"origin":  "https://127.0.0.1:64728",
+							"auxData": map[string]interface{}{"isDefault": true, "frameId": "MAIN-FRAME"},
+						},
+					},
+				})
+			case "Runtime.evaluate":
+				expr, _ := cmd.Params["expression"].(string)
+				if strings.Contains(expr, "location.href") {
+					result["result"] = map[string]interface{}{"value": "https://127.0.0.1:64728/c/old"}
+				} else if strings.Contains(expr, "__antigravityZhExitAndRestore") {
+					restored.Store(true)
+					result["result"] = map[string]interface{}{"value": "restored"}
+				}
+			}
+			if writeJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	defer releaseOnce.Do(func() { close(releaseTrust) })
+
+	debugPort := serverPort(srv)
+	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
+	var mu sync.Mutex
+	w := newSessionWatcher(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
+	w.trustNormalPage = func(_ context.Context, _ Target, _ app.Config) bool {
+		enteredOnce.Do(func() { close(trustEntered) })
+		<-releaseTrust
+		return false
+	}
+
+	target := Target{
+		ID:                   "t-stale-bridge",
+		Type:                 "page",
+		URL:                  "https://127.0.0.1:64728/c/old",
+		DebugPort:            debugPort,
+		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t-stale-bridge", debugPort),
+	}
+	w.injectedSet["t-stale-bridge"] = true
+	w.startBridgeSession(target, 0)
+
+	select {
+	case <-trustEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for stale bridge trust check")
+	}
+
+	// 在旧会话属主检查返回前，后继导航已接管该 target 并安装了新桥接会话
+	succCtx, succCancel := context.WithCancel(context.Background())
+	defer succCancel()
+	successor := &bridgeSession{cancel: succCancel, authorizedOrigin: "https://127.0.0.1:64729"}
+	w.mu.Lock()
+	oldSess := w.bridgeSessions["t-stale-bridge"]
+	w.bridgeSessions["t-stale-bridge"] = successor
+	w.targetSeq["t-stale-bridge"]++
+	w.injectedSet["t-stale-bridge"] = true
+	w.mu.Unlock()
+	if oldSess != nil {
+		oldSess.cancel()
+	}
+
+	releaseOnce.Do(func() { close(releaseTrust) })
+	w.wg.Wait()
+
+	if succCtx.Err() != nil {
+		t.Fatal("stale bridge session must not cancel successor bridge session")
+	}
+	if w.bridgeSessions["t-stale-bridge"] != successor || !w.injectedSet["t-stale-bridge"] {
+		t.Fatal("stale bridge session must not clear successor state")
+	}
+	if restored.Load() {
+		t.Fatal("stale bridge session must not restore DOM of successor document")
+	}
+}
+
+func TestBridgeExitAlwaysCallsFinishExitWhenCallerRefreshes(t *testing.T) {
+	bridgeReady := make(chan struct{})
+	triggerExitAndRefresh := make(chan struct{})
+	var readyOnce sync.Once
+	var resolvedExit atomic.Bool
+
+	upgrader := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var writeMu sync.Mutex
+		writeJSON := func(v interface{}) error {
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			return conn.WriteJSON(v)
+		}
+		go func() {
+			select {
+			case <-triggerExitAndRefresh:
+				// 发送 exitInjection 请求，并紧接着模拟主帧导航刷新清除旧上下文授权
+				_ = writeJSON(map[string]interface{}{
+					"method": "Runtime.bindingCalled",
+					"params": map[string]interface{}{
+						"name":               bridgeBindingName,
+						"payload":            `{"id":"exit-1","action":"exitInjection"}`,
+						"executionContextId": 1,
+					},
+				})
+				time.Sleep(15 * time.Millisecond)
+				_ = writeJSON(map[string]interface{}{
+					"method": "Page.frameNavigated",
+					"params": map[string]interface{}{
+						"frame": map[string]interface{}{"id": "MAIN-FRAME", "url": "https://127.0.0.1:64728/c/reloaded"},
+					},
+				})
+			case <-r.Context().Done():
+			}
+		}()
+
+		for {
+			var cmd struct {
+				ID     int64                  `json:"id"`
+				Method string                 `json:"method"`
+				Params map[string]interface{} `json:"params"`
+			}
+			if conn.ReadJSON(&cmd) != nil {
+				return
+			}
+			result := map[string]interface{}{}
+			switch cmd.Method {
+			case "Page.getFrameTree":
+				result["frameTree"] = map[string]interface{}{"frame": map[string]interface{}{"id": "MAIN-FRAME", "url": "https://127.0.0.1:64728/c/1"}}
+			case "Runtime.enable":
+				_ = writeJSON(map[string]interface{}{
+					"method": "Runtime.executionContextCreated",
+					"params": map[string]interface{}{
+						"context": map[string]interface{}{
+							"id":      1,
+							"origin":  "https://127.0.0.1:64728",
+							"auxData": map[string]interface{}{"isDefault": true, "frameId": "MAIN-FRAME"},
+						},
+					},
+				})
+			case "Runtime.evaluate":
+				expr, _ := cmd.Params["expression"].(string)
+				switch {
+				case strings.Contains(expr, "location.href"):
+					result["result"] = map[string]interface{}{"value": "https://127.0.0.1:64728/c/1"}
+				case strings.Contains(expr, "__antigravityHansBridgeAvailable"):
+					readyOnce.Do(func() { close(bridgeReady) })
+				case strings.Contains(expr, "__antigravityHansBridgeResolve"):
+					resolvedExit.Store(true)
+				case cmd.Params["returnByValue"] == true:
+					result["result"] = map[string]interface{}{"value": true}
+				}
+			}
+			if writeJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	// 另一个窗口在恢复期间稍微延迟 80ms，确保调用窗口的 Page.frameNavigated 在 beginExit 返回前到达。
+	otherSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(80 * time.Millisecond)
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var cmd struct {
+			ID int64 `json:"id"`
+		}
+		if conn.ReadJSON(&cmd) == nil {
+			_ = conn.WriteJSON(map[string]interface{}{
+				"id":     cmd.ID,
+				"result": map[string]interface{}{"result": map[string]interface{}{"value": "restored"}},
+			})
+		}
+	}))
+	defer otherSrv.Close()
+
+	debugPort := serverPort(srv)
+	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
+	var mu sync.Mutex
+	w := newSessionWatcher(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
+	w.trustNormalPage = func(_ context.Context, _ Target, _ app.Config) bool { return true }
+
+	caller := Target{
+		ID:                   "caller-refresh",
+		Type:                 "page",
+		URL:                  "https://127.0.0.1:64728/c/1",
+		DebugPort:            debugPort,
+		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/caller-refresh", debugPort),
+	}
+	otherPort := serverPort(otherSrv)
+	w.injectedSet[caller.ID] = true
+	w.knownTopTargets[caller.ID] = caller
+	w.knownTopTargets["other-slow"] = Target{
+		ID:                   "other-slow",
+		Type:                 "page",
+		URL:                  "https://127.0.0.1:64728/c/2",
+		DebugPort:            otherPort,
+		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/other-slow", otherPort),
+	}
+	w.startBridgeSession(caller, 0)
+
+	select {
+	case <-bridgeReady:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for caller bridge ready")
+	}
+
+	close(triggerExitAndRefresh)
+
+	select {
+	case <-w.ctx.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("finishExit must still cancel watcher context even if caller refreshed during beginExit")
+	}
+	w.wg.Wait()
+	if resolvedExit.Load() {
+		t.Fatal("exit ack must not be evaluated into revoked caller execution context")
+	}
+}
+
+func TestBeginExitRetriesTransientRestoreFailureAndReportsUnconfirmedExtras(t *testing.T) {
+	var attempts atomic.Int32
+	upgrader := websocket.Upgrader{}
+	flakySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var cmd struct {
+			ID int64 `json:"id"`
+		}
+		if conn.ReadJSON(&cmd) == nil {
+			_ = conn.WriteJSON(map[string]interface{}{
+				"id":     cmd.ID,
+				"result": map[string]interface{}{"result": map[string]interface{}{"value": "restored"}},
+			})
+		}
+	}))
+	defer flakySrv.Close()
+
+	flakyPort := serverPort(flakySrv)
+	var mu sync.Mutex
+	w := newSessionWatcher(context.Background(), app.DefaultNormal(), "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
+	w.knownTopTargets["caller"] = Target{ID: "caller", URL: "https://127.0.0.1:64728/c/1"}
+	w.knownTopTargets["flaky-other"] = Target{
+		ID:                   "flaky-other",
+		URL:                  "https://127.0.0.1:64728/c/2",
+		DebugPort:            flakyPort,
+		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/flaky-other", flakyPort),
+	}
+	// 不可达的闪屏页重试全部失败后，应在退出结果中体现为未确认恢复（otherCount > restoredCount）。
+	w.knownOtherTargets["unreachable-splash"] = Target{
+		ID:  "unreachable-splash",
+		URL: "data:text/html,<html></html>",
+	}
+
+	otherCount, restoredCount, started := w.beginExit("caller")
+	if !started {
+		t.Fatal("expected beginExit to start")
+	}
+	if attempts.Load() < 2 {
+		t.Fatalf("expected beginExit to retry transient 503 restore, got %d attempts", attempts.Load())
+	}
+	if restoredCount != 1 {
+		t.Fatalf("expected flaky-other restored after retry, got restoredCount=%d", restoredCount)
+	}
+	if otherCount != 2 {
+		t.Fatalf("expected unconfirmed extra splash failure reflected in otherCount=2, got %d", otherCount)
+	}
+	if _, stillPending := w.pendingRestores["flaky-other"]; stillPending {
+		t.Fatal("confirmed flaky-other must be cleared from pendingRestores")
+	}
+	if _, stillPending := w.pendingRestores["unreachable-splash"]; !stillPending {
+		t.Fatal("unconfirmed unreachable-splash must remain in pendingRestores")
+	}
+}
