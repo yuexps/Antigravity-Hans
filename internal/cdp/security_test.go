@@ -2386,4 +2386,173 @@ func TestBeginExitRetriesTransientRestoreFailureAndReportsUnconfirmedExtras(t *t
 	if _, stillPending := w.pendingRestores["unreachable-splash"]; !stillPending {
 		t.Fatal("unconfirmed unreachable-splash must remain in pendingRestores")
 	}
+
+	// 验证 exitInjection 响应在全部恢复失败（restoredCount == 0）时显式序列化 restoredOtherCount:0，避免前端 undefined < 1 误判成功。
+	_, exitResp := handleBridgeAction(context.Background(), `{"id":"e0","action":"exitInjection"}`, "caller", bridgeDeps{
+		version: "v0.5.5",
+		cfg:     app.DefaultNormal(),
+		onExit:  func(string) (int, int, bool) { return 1, 0, true },
+	})
+	rawJSON, err := json.Marshal(exitResp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]interface{}
+	if err := json.Unmarshal(rawJSON, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := decoded["restoredOtherCount"]; !exists || decoded["restoredOtherCount"] != float64(0) {
+		t.Fatalf("expected explicit restoredOtherCount:0 in exitInjection JSON, got %s", string(rawJSON))
+	}
+	if decoded["otherWindowsCount"] != float64(1) {
+		t.Fatalf("expected otherWindowsCount:1 in exitInjection JSON, got %s", string(rawJSON))
+	}
+}
+
+func TestSameURLReloadInSameBridgeSessionNotRevokedByStaleContextFailure(t *testing.T) {
+	ctx1TrustEntered := make(chan struct{})
+	releaseCtx1Trust := make(chan struct{})
+	triggerCtx2 := make(chan struct{})
+	ctx2Authorized := make(chan struct{})
+	var enteredOnce, releaseOnce, triggerOnce, auth2Once sync.Once
+	var trustCalls atomic.Int32
+	var installedInCtx2 atomic.Bool
+
+	upgrader := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var writeMu sync.Mutex
+		writeJSON := func(v interface{}) error {
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			return conn.WriteJSON(v)
+		}
+		go func() {
+			select {
+			case <-triggerCtx2:
+				_ = writeJSON(map[string]interface{}{
+					"method": "Runtime.executionContextCreated",
+					"params": map[string]interface{}{
+						"context": map[string]interface{}{
+							"id":      2,
+							"origin":  "https://127.0.0.1:64728",
+							"auxData": map[string]interface{}{"isDefault": true, "frameId": "MAIN-FRAME"},
+						},
+					},
+				})
+			case <-r.Context().Done():
+			}
+		}()
+
+		for {
+			var cmd struct {
+				ID     int64                  `json:"id"`
+				Method string                 `json:"method"`
+				Params map[string]interface{} `json:"params"`
+			}
+			if conn.ReadJSON(&cmd) != nil {
+				return
+			}
+			result := map[string]interface{}{}
+			switch cmd.Method {
+			case "Page.getFrameTree":
+				result["frameTree"] = map[string]interface{}{"frame": map[string]interface{}{"id": "MAIN-FRAME", "url": "https://127.0.0.1:64728/c/same"}}
+			case "Runtime.enable":
+				_ = writeJSON(map[string]interface{}{
+					"method": "Runtime.executionContextCreated",
+					"params": map[string]interface{}{
+						"context": map[string]interface{}{
+							"id":      1,
+							"origin":  "https://127.0.0.1:64728",
+							"auxData": map[string]interface{}{"isDefault": true, "frameId": "MAIN-FRAME"},
+						},
+					},
+				})
+			case "Runtime.evaluate":
+				expr, _ := cmd.Params["expression"].(string)
+				ctxID, _ := parseCDPInt64(cmd.Params["contextId"])
+				switch {
+				case strings.Contains(expr, "location.href"):
+					result["result"] = map[string]interface{}{"value": "https://127.0.0.1:64728/c/same"}
+				case strings.Contains(expr, "__antigravityHansBridgeAvailable"):
+					if ctxID == 2 {
+						auth2Once.Do(func() { close(ctx2Authorized) })
+					}
+				case cmd.Params["returnByValue"] == true:
+					result["result"] = map[string]interface{}{"value": ctxID == 2 && installedInCtx2.Load()}
+				default:
+					if ctxID == 2 {
+						installedInCtx2.Store(true)
+					}
+				}
+			}
+			if writeJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	defer func() {
+		triggerOnce.Do(func() { close(triggerCtx2) })
+		releaseOnce.Do(func() { close(releaseCtx1Trust) })
+	}()
+
+	debugPort := serverPort(srv)
+	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
+	var mu sync.Mutex
+	w := newSessionWatcher(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
+	defer func() {
+		w.cancel()
+		w.wg.Wait()
+	}()
+	// 上下文 1 的首次属主校验返回 false（模拟旧文档检查失败），而在返回前同 URL 刷新已创建上下文 2；
+	// 上下文 2 随后应保持同一 bridgeSession 并顺利通过校验与授权。
+	w.trustNormalPage = func(_ context.Context, _ Target, _ app.Config) bool {
+		if trustCalls.Add(1) == 1 {
+			enteredOnce.Do(func() { close(ctx1TrustEntered) })
+			<-releaseCtx1Trust
+			return false
+		}
+		return true
+	}
+
+	target := Target{
+		ID:                   "t-same-reload",
+		Type:                 "page",
+		URL:                  "https://127.0.0.1:64728/c/same",
+		DebugPort:            debugPort,
+		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t-same-reload", debugPort),
+	}
+	w.injectedSet["t-same-reload"] = true
+	w.startBridgeSession(target, 0)
+
+	select {
+	case <-ctx1TrustEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for ctx 1 trust check")
+	}
+
+	// 在 ctx 1 的校验返回前，同 URL 刷新在同一 bridgeSession 和同一 targetSeq 下登记了新上下文 ctx 2
+	triggerOnce.Do(func() { close(triggerCtx2) })
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		w.mu.Lock()
+		sess := w.bridgeSessions["t-same-reload"]
+		w.mu.Unlock()
+		if sess != nil && sess.isLatestMain(2) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	releaseOnce.Do(func() { close(releaseCtx1Trust) })
+
+	select {
+	case <-ctx2Authorized:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stale ctx 1 failure must not tear down same-URL reload ctx 2 in same bridge session")
+	}
 }

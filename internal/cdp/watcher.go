@@ -916,6 +916,45 @@ func (w *sessionWatcher) revokeTarget(target Target, expectedSeq uint64) {
 	w.completeRestoreAttempt(target, restoreSeq)
 }
 
+func (w *sessionWatcher) revokeBridgeContextAsync(target Target, sess *bridgeSession, ctxID int64) bool {
+	if target.ID == "" || sess == nil || ctxID <= 0 {
+		return false
+	}
+	w.mu.Lock()
+	if w.exiting || w.bridgeSessions[target.ID] != sess {
+		w.mu.Unlock()
+		return false
+	}
+	// 严格遵循 w.mu -> sess.authMu 锁序，原子核对最新文档上下文仍为 ctxID，防止同 URL 刷新时旧检查撤销新上下文桥接。
+	sess.authMu.Lock()
+	if sess.latestMainCtxID != ctxID {
+		sess.authMu.Unlock()
+		w.mu.Unlock()
+		return false
+	}
+	sess.authorizedCtxID = 0
+	sess.authMu.Unlock()
+
+	curSeq := w.targetSeq[target.ID]
+	delete(w.injectedSet, target.ID)
+	delete(w.knownTopTargets, target.ID)
+	delete(w.knownSubTargets, target.ID)
+	delete(w.knownOtherTargets, target.ID)
+	delete(w.dirtyTargets, target.ID)
+	delete(w.permanentWarnings, target.ID)
+	delete(w.bridgeSessions, target.ID)
+	w.pendingRestores[target.ID] = pendingRestoreEntry{target: target, seq: curSeq}
+	w.mu.Unlock()
+
+	sess.cancel()
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		w.completeRestoreAttempt(target, curSeq)
+	}()
+	return true
+}
+
 func (w *sessionWatcher) revokeTargetAsync(target Target, expectedSeq uint64) {
 	sess, restoreSeq, shouldRestore := w.prepareRevoke(target, expectedSeq, false)
 	if sess != nil {
@@ -1569,18 +1608,15 @@ func (w *sessionWatcher) startBridgeSession(target Target, expectedSeq uint64) {
 			return
 		}
 
-		revokeIfCurrent := func(ctxID int64, liveTarget Target) {
-			if sessCtx.Err() != nil || !sess.isLatestMain(ctxID) {
-				return
+		revokeIfCurrent := func(ctxID int64, liveTarget Target) bool {
+			if sessCtx.Err() != nil {
+				return false
 			}
-			w.mu.Lock()
-			if w.bridgeSessions[target.ID] != sess || w.exiting {
-				w.mu.Unlock()
-				return
+			// 原子核对 session + latestMainCtxID；若同 URL 刷新已切入更新上下文则返回 true 保留会话以继续授权新上下文。
+			if !w.revokeBridgeContextAsync(liveTarget, sess, ctxID) {
+				return sessCtx.Err() == nil && !w.isExiting() && !sess.isLatestMain(ctxID)
 			}
-			seq := w.targetSeq[target.ID]
-			w.mu.Unlock()
-			w.revokeTargetAsync(liveTarget, seq)
+			return false
 		}
 
 		authorizeContext := func(ctxID int64) bool {
@@ -1602,12 +1638,10 @@ func (w *sessionWatcher) startBridgeSession(target Target, expectedSeq uint64) {
 			liveTarget.URL = liveURL
 			cand, agentPort := candidateTarget(liveTarget, w.cfg)
 			if !cand || agentPort != 0 {
-				revokeIfCurrent(ctxID, liveTarget)
-				return false
+				return revokeIfCurrent(ctxID, liveTarget)
 			}
 			if !w.isTargetTrusted(sessCtx, liveTarget, 0) {
-				revokeIfCurrent(ctxID, liveTarget)
-				return false
+				return revokeIfCurrent(ctxID, liveTarget)
 			}
 			// 刷新产生新文档上下文时，在新上下文通过归属核验后再注入汉化脚本，不依赖跨会话的持久注册。
 			if ok, err := injectOverlayInContext(sessCtx, bc, liveTarget, ctxID, w.overlaySource, func() {
@@ -1619,8 +1653,7 @@ func (w *sessionWatcher) startBridgeSession(target Target, expectedSeq uint64) {
 				return sessCtx.Err() == nil && !w.isExiting()
 			}
 			if sessCtx.Err() != nil || w.isExiting() || !w.isTargetTrusted(sessCtx, liveTarget, 0) {
-				revokeIfCurrent(ctxID, liveTarget)
-				return false
+				return revokeIfCurrent(ctxID, liveTarget)
 			}
 			if _, err := bc.call(sessCtx, "Runtime.addBinding", map[string]interface{}{
 				"name":               bridgeBindingName,

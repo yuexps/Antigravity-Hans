@@ -45,7 +45,7 @@ type bridgeResponse struct {
 	ReleaseURL         string `json:"releaseUrl,omitempty"`
 	HasUpdate          bool   `json:"hasUpdate,omitempty"`
 	OtherWindowsCount  int    `json:"otherWindowsCount,omitempty"`
-	RestoredOtherCount int    `json:"restoredOtherCount,omitempty"`
+	RestoredOtherCount *int   `json:"restoredOtherCount,omitempty"`
 	RevealedPath       string `json:"revealedPath,omitempty"`
 	Error              string `json:"error,omitempty"`
 }
@@ -158,7 +158,7 @@ func handleBridgeAction(ctx context.Context, rawPayload string, callerTargetID s
 		return req.ID, bridgeResponse{
 			OK:                 true,
 			OtherWindowsCount:  otherCount,
-			RestoredOtherCount: restoredCount,
+			RestoredOtherCount: &restoredCount,
 		}
 	case "revealUninstall":
 		exePath, err := deps.executable()
