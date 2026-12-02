@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,13 +16,13 @@ import (
 	"antigravity-hans/internal/app"
 	"antigravity-hans/internal/process"
 	"antigravity-hans/internal/safeio"
+	"antigravity-hans/internal/selfupdate"
 )
 
 const (
 	bridgeBindingName    = "__antigravityHansBridge"
-	upstreamReleasesPage = "https://github.com/yuexps/Antigravity-Hans/releases"
-	upstreamLatestAPI    = "https://api.github.com/repos/yuexps/Antigravity-Hans/releases/latest"
-	maxReleaseAPISize    = 256 << 10
+	upstreamReleasesPage = selfupdate.UpstreamReleasesPage
+	upstreamLatestAPI    = selfupdate.UpstreamLatestAPI
 )
 
 type bridgeRequest struct {
@@ -44,6 +42,9 @@ type bridgeResponse struct {
 	LatestVersion      string `json:"latestVersion,omitempty"`
 	ReleaseURL         string `json:"releaseUrl,omitempty"`
 	HasUpdate          bool   `json:"hasUpdate,omitempty"`
+	CanSelfUpdate      bool   `json:"canSelfUpdate,omitempty"`
+	SelfUpdateReason   string `json:"selfUpdateReason,omitempty"`
+	UpdateState        string `json:"updateState,omitempty"`
 	OtherWindowsCount  int    `json:"otherWindowsCount,omitempty"`
 	RestoredOtherCount int    `json:"restoredOtherCount,omitempty"`
 	RevealedPath       string `json:"revealedPath,omitempty"`
@@ -51,30 +52,33 @@ type bridgeResponse struct {
 }
 
 type bridgeDeps struct {
-	configDir     string
-	version       string
-	cfg           app.Config
-	releaseAPIURL string
-	httpClient    *http.Client
-	executable    func() (string, error)
-	revealFile    func(string) error
-	onExit        func(callerTargetID string) (otherCount, restoredCount int, started bool)
+	configDir      string
+	version        string
+	cfg            app.Config
+	releaseAPIURL  string
+	httpClient     *http.Client
+	executable     func() (string, error)
+	revealFile     func(string) error
+	onExit         func(callerTargetID string) (otherCount, restoredCount int, started bool)
+	onStartUpdate  func() bridgeResponse
+	onUpdateStatus func() bridgeResponse
 }
 
-func defaultBridgeDeps(cfg app.Config, version string, onExit func(string) (int, int, bool)) bridgeDeps {
+func defaultBridgeDeps(cfg app.Config, version string, onExit func(string) (int, int, bool), onStartUpdate, onUpdateStatus func() bridgeResponse) bridgeDeps {
 	if strings.TrimSpace(version) == "" {
 		version = "dev"
 	}
 	configDir, _ := os.UserConfigDir()
 	return bridgeDeps{
-		configDir:     configDir,
-		version:       version,
-		cfg:           cfg,
-		releaseAPIURL: upstreamLatestAPI,
-		httpClient:    &http.Client{Timeout: 8 * time.Second},
-		executable:    os.Executable,
-		revealFile:    process.RevealInFileManager,
-		onExit:        onExit,
+		configDir:      configDir,
+		version:        version,
+		cfg:            cfg,
+		releaseAPIURL:  upstreamLatestAPI,
+		executable:     os.Executable,
+		revealFile:     process.RevealInFileManager,
+		onExit:         onExit,
+		onStartUpdate:  onStartUpdate,
+		onUpdateStatus: onUpdateStatus,
 	}
 }
 
@@ -147,6 +151,16 @@ func handleBridgeAction(ctx context.Context, rawPayload string, callerTargetID s
 		return req.ID, deps.saveEntryPosition("titlebar")
 	case "checkUpdate":
 		return req.ID, queryUpstreamRelease(ctx, deps)
+	case "startUpdate":
+		if deps.onStartUpdate == nil {
+			return req.ID, bridgeResponse{OK: false, Error: "当前环境不支持一键更新，请前往发布页手动下载"}
+		}
+		return req.ID, deps.onStartUpdate()
+	case "getUpdateStatus":
+		if deps.onUpdateStatus == nil {
+			return req.ID, bridgeResponse{OK: false, Error: "当前环境不支持查询更新进度"}
+		}
+		return req.ID, deps.onUpdateStatus()
 	case "exitInjection":
 		if deps.onExit == nil {
 			return req.ID, bridgeResponse{Error: "当前没有可退出的汉化监视"}
@@ -181,118 +195,46 @@ func handleBridgeAction(ctx context.Context, rawPayload string, callerTargetID s
 }
 
 func queryUpstreamRelease(ctx context.Context, deps bridgeDeps) bridgeResponse {
-	apiURL := deps.releaseAPIURL
-	if apiURL == "" {
-		apiURL = upstreamLatestAPI
-	}
-	client := deps.httpClient
-	if client == nil {
-		client = &http.Client{Timeout: 8 * time.Second}
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
+	release, err := selfupdate.FetchLatestRelease(ctx, selfupdate.Options{
+		CurrentVersion: deps.version,
+		ReleaseAPIURL:  deps.releaseAPIURL,
+		HTTPClient:     deps.httpClient,
+	})
 	if err != nil {
-		return bridgeResponse{OK: false, CurrentVersion: deps.version, ReleaseURL: upstreamReleasesPage, Error: fmt.Sprintf("构造更新请求失败: %v", err)}
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "Antigravity-Hans/"+deps.version)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return bridgeResponse{OK: false, CurrentVersion: deps.version, ReleaseURL: upstreamReleasesPage, Error: fmt.Sprintf("查询上游版本失败: %v", err)}
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return bridgeResponse{OK: false, CurrentVersion: deps.version, ReleaseURL: upstreamReleasesPage, Error: fmt.Sprintf("GitHub API 返回状态码 %d", resp.StatusCode)}
+		return bridgeResponse{
+			OK:             false,
+			CurrentVersion: deps.version,
+			ReleaseURL:     upstreamReleasesPage,
+			Error:          err.Error(),
+		}
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReleaseAPISize+1))
-	if err != nil {
-		return bridgeResponse{OK: false, CurrentVersion: deps.version, ReleaseURL: upstreamReleasesPage, Error: fmt.Sprintf("读取更新响应失败: %v", err)}
-	}
-	if len(body) > maxReleaseAPISize {
-		return bridgeResponse{OK: false, CurrentVersion: deps.version, ReleaseURL: upstreamReleasesPage, Error: "更新响应体积超出限制"}
-	}
-
-	var release struct {
-		TagName string `json:"tag_name"`
-		HTMLURL string `json:"html_url"`
-	}
-	if err := json.Unmarshal(body, &release); err != nil || strings.TrimSpace(release.TagName) == "" {
-		return bridgeResponse{OK: false, CurrentVersion: deps.version, ReleaseURL: upstreamReleasesPage, Error: "解析上游发布信息失败"}
-	}
-
-	releaseURL := strings.TrimSpace(release.HTMLURL)
-	if !strings.HasPrefix(releaseURL, "https://github.com/yuexps/Antigravity-Hans/") {
-		releaseURL = upstreamReleasesPage
-	}
-
-	latest := strings.TrimSpace(release.TagName)
-	return bridgeResponse{
+	hasUpdate := compareSemver(deps.version, release.TagName) < 0
+	resp := bridgeResponse{
 		OK:             true,
 		CurrentVersion: deps.version,
-		LatestVersion:  latest,
-		ReleaseURL:     releaseURL,
-		HasUpdate:      compareSemver(deps.version, latest) < 0,
+		LatestVersion:  release.TagName,
+		ReleaseURL:     release.ReleaseURL,
+		HasUpdate:      hasUpdate,
 	}
+	if hasUpdate && deps.onStartUpdate != nil {
+		exePath, exeErr := selfupdate.ResolveExecutable(deps.executable)
+		if exeErr != nil {
+			resp.SelfUpdateReason = exeErr.Error()
+		} else if checkErr := selfupdate.CheckUpdatable(exePath, "", ""); checkErr != nil {
+			resp.SelfUpdateReason = checkErr.Error()
+		} else if release.AssetURL == "" || release.ChecksumsURL == "" {
+			resp.SelfUpdateReason = "当前版本尚未就绪对应系统安装包或校验文件，请前往发布页查看"
+		} else {
+			resp.CanSelfUpdate = true
+		}
+	}
+	return resp
 }
 
 // compareSemver 比较语义化版本号（如 v0.5.3 vs v0.5.4）；非标准版本（如 dev）视为低于正式版，预发布版低于同号正式版。
 func compareSemver(current, latest string) int {
-	cParts, cPre, cOK := parseSemver(current)
-	lParts, lPre, lOK := parseSemver(latest)
-	if !cOK && !lOK {
-		return 0
-	}
-	if !cOK {
-		return -1
-	}
-	if !lOK {
-		return 1
-	}
-	for i := 0; i < 3; i++ {
-		if cParts[i] < lParts[i] {
-			return -1
-		}
-		if cParts[i] > lParts[i] {
-			return 1
-		}
-	}
-	if cPre && !lPre {
-		return -1
-	}
-	if !cPre && lPre {
-		return 1
-	}
-	return 0
-}
-
-func parseSemver(raw string) ([3]int, bool, bool) {
-	var parts [3]int
-	s := strings.TrimSpace(strings.TrimPrefix(strings.ToLower(raw), "v"))
-	prerelease := false
-	if idx := strings.IndexAny(s, "-+"); idx >= 0 {
-		if s[idx] == '-' {
-			prerelease = true
-		}
-		s = s[:idx]
-	}
-	if s == "" {
-		return parts, false, false
-	}
-	segs := strings.Split(s, ".")
-	if len(segs) < 2 || len(segs) > 3 {
-		return parts, false, false
-	}
-	for i := 0; i < len(segs); i++ {
-		n, err := strconv.Atoi(segs[i])
-		if err != nil || n < 0 {
-			return parts, false, false
-		}
-		parts[i] = n
-	}
-	return parts, prerelease, true
+	return selfupdate.CompareSemver(current, latest)
 }
 
 // bridgeConn 管理单个页面目标的 CDP 长连接，支持并发命令与 Runtime.bindingCalled 事件分发。

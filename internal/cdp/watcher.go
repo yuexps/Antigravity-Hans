@@ -13,6 +13,7 @@ import (
 
 	"antigravity-hans/internal/app"
 	"antigravity-hans/internal/overlay"
+	"antigravity-hans/internal/selfupdate"
 	"antigravity-hans/resources"
 )
 
@@ -51,6 +52,15 @@ type sessionWatcher struct {
 	browserConn         *websocket.Conn
 	entryPosMu          sync.Mutex
 	exiting             bool
+	restarting          bool
+	restartExe          string
+	updateMu            sync.Mutex
+	updateRunning       bool
+	updateStage         string
+	updateVersion       string
+	updateError         string
+	performUpdate       func(context.Context, selfupdate.Options) (selfupdate.Result, error)
+	restartGrace        time.Duration
 	injectedSet         map[string]bool
 	injectionPending    map[string]bool
 	verificationPending map[string]bool
@@ -69,6 +79,8 @@ func newSessionWatcher(parentCtx context.Context, cfg app.Config, overlaySource,
 		mu:                  mu,
 		ctx:                 ctx,
 		cancel:              cancel,
+		performUpdate:       selfupdate.Perform,
+		restartGrace:        350 * time.Millisecond,
 		injectedSet:         injectedSet,
 		injectionPending:    make(map[string]bool),
 		verificationPending: make(map[string]bool),
@@ -99,12 +111,14 @@ func getBrowserWSURLContext(ctx context.Context, port int) (string, error) {
 	return validated, nil
 }
 
-// WatchResult 记录汉化监视是否由页面上的退出操作结束。
+// WatchResult 记录汉化监视的退出原因（用户主动退出或自更新热重启）。
 type WatchResult struct {
-	UserExited bool
+	UserExited    bool
+	UpdateRestart bool
+	RestartExe    string
 }
 
-// WatchContext 维持汉化注入，直到应用断开、用户退出监视或调用方取消。
+// WatchContext 维持汉化注入，直到应用断开、用户退出监视、自更新热重启或调用方取消。
 func WatchContext(ctx context.Context, cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex) WatchResult {
 	w := newSessionWatcher(ctx, cfg, overlaySource, version, injectedSet, mu)
 	done := make(chan struct{})
@@ -119,7 +133,8 @@ func WatchContext(ctx context.Context, cfg app.Config, overlaySource, version st
 		w.wg.Wait()
 	}()
 	w.watch()
-	return WatchResult{UserExited: w.isExiting()}
+	restarting, restartExe := w.restartInfo()
+	return WatchResult{UserExited: w.isExiting(), UpdateRestart: restarting, RestartExe: restartExe}
 }
 
 func (w *sessionWatcher) watch() {
@@ -164,6 +179,10 @@ func (w *sessionWatcher) watch() {
 		_, msg, err := conn.ReadMessage()
 		if err != nil {
 			_ = conn.Close()
+			if restarting, _ := w.restartInfo(); restarting {
+				fmt.Printf("[提示] 已更新至新版 Antigravity-Hans，正在热重启 %s 汉化监视器...\n", cfg.Name)
+				return
+			}
 			if w.isExiting() {
 				fmt.Printf("[提示] %s 的汉化监视已由用户退出，当前窗口已恢复原文（未关闭应用）。\n", cfg.Name)
 				return
@@ -577,7 +596,7 @@ func (w *sessionWatcher) isExiting() bool {
 
 func (w *sessionWatcher) beginExit(callerTargetID string) (otherCount, restoredCount int, started bool) {
 	w.mu.Lock()
-	if w.exiting {
+	if w.exiting || w.restarting {
 		w.mu.Unlock()
 		return 0, 0, false
 	}
@@ -626,6 +645,122 @@ func (w *sessionWatcher) beginExit(callerTargetID string) (otherCount, restoredC
 func (w *sessionWatcher) finishExit() {
 	w.cancel()
 	w.closeBrowserConn()
+}
+
+func (w *sessionWatcher) restartInfo() (bool, string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.restarting, w.restartExe
+}
+
+func (w *sessionWatcher) beginRestart(exePath string) {
+	w.mu.Lock()
+	if w.exiting || w.restarting {
+		w.mu.Unlock()
+		return
+	}
+	w.restarting = true
+	w.restartExe = exePath
+	w.mu.Unlock()
+	w.cancel()
+	w.closeBrowserConn()
+}
+
+func (w *sessionWatcher) startSelfUpdate() bridgeResponse {
+	w.mu.Lock()
+	exitingOrRestarting := w.exiting || w.restarting
+	w.mu.Unlock()
+	if exitingOrRestarting {
+		return bridgeResponse{OK: false, Error: "当前正在退出或重启汉化监视"}
+	}
+
+	w.updateMu.Lock()
+	if w.updateRunning {
+		resp := bridgeResponse{
+			OK:            true,
+			UpdateState:   w.updateStage,
+			LatestVersion: w.updateVersion,
+		}
+		w.updateMu.Unlock()
+		return resp
+	}
+	w.updateRunning = true
+	w.updateStage = "downloading"
+	w.updateVersion = ""
+	w.updateError = ""
+	perform := w.performUpdate
+	grace := w.restartGrace
+	w.updateMu.Unlock()
+
+	if perform == nil {
+		perform = selfupdate.Perform
+	}
+
+	w.wg.Add(1)
+	go func() {
+		defer w.wg.Done()
+		updateCtx, cancel := context.WithTimeout(w.ctx, 2*time.Minute)
+		defer cancel()
+
+		res, err := perform(updateCtx, selfupdate.Options{
+			CurrentVersion: w.version,
+			OnStage: func(stage, ver string) {
+				w.updateMu.Lock()
+				w.updateStage = stage
+				if ver != "" {
+					w.updateVersion = ver
+				}
+				w.updateMu.Unlock()
+			},
+		})
+		if err != nil {
+			w.updateMu.Lock()
+			w.updateRunning = false
+			w.updateStage = "error"
+			w.updateError = err.Error()
+			w.updateMu.Unlock()
+			return
+		}
+		if res.AlreadyUpToDate {
+			w.updateMu.Lock()
+			w.updateRunning = false
+			w.updateStage = "upToDate"
+			w.updateVersion = res.LatestVersion
+			w.updateMu.Unlock()
+			return
+		}
+
+		w.updateMu.Lock()
+		w.updateStage = "restarting"
+		w.updateVersion = res.LatestVersion
+		w.updateMu.Unlock()
+
+		// 留出短暂窗口让前端状态轮询收到 restarting 状态后再断开旧桥接并热重启。
+		if grace > 0 {
+			waitContext(w.ctx, grace)
+		}
+		w.beginRestart(res.ExecutablePath)
+	}()
+
+	return bridgeResponse{OK: true, UpdateState: "downloading"}
+}
+
+func (w *sessionWatcher) getSelfUpdateStatus() bridgeResponse {
+	w.updateMu.Lock()
+	defer w.updateMu.Unlock()
+	if w.updateStage == "error" {
+		return bridgeResponse{
+			OK:            true,
+			UpdateState:   "error",
+			LatestVersion: w.updateVersion,
+			Error:         w.updateError,
+		}
+	}
+	return bridgeResponse{
+		OK:            true,
+		UpdateState:   w.updateStage,
+		LatestVersion: w.updateVersion,
+	}
 }
 
 func (w *sessionWatcher) closeBrowserConn() {
@@ -690,7 +825,7 @@ func (w *sessionWatcher) startBridgeSession(target Target) {
 
 		bc := newBridgeConn(conn)
 		readDone := make(chan struct{})
-		deps := defaultBridgeDeps(w.cfg, w.version, w.beginExit)
+		deps := defaultBridgeDeps(w.cfg, w.version, w.beginExit, w.startSelfUpdate, w.getSelfUpdateStatus)
 		// 限制单页桥接并发并串行化入口位置落盘，避免并发洪泛与旧写覆盖新写。
 		actionSem := make(chan struct{}, 4)
 		var actionWG sync.WaitGroup

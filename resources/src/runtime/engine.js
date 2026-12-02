@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.37.0-20261201-r4';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.37.0-20261202-r1';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -1036,6 +1036,15 @@
   }
 
   function showCheckUpdateDialog() {
+    let footerEl = null;
+    let footerApi = null;
+    let pollTimer = null;
+    const clearPoll = () => {
+      if (pollTimer !== null) {
+        clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+    };
     openHansModal('检查汉化更新', (body) => {
       body.textContent = '正在向 GitHub Releases 查询最新稳定版…';
       callBridge('checkUpdate', 10000).then((res) => {
@@ -1046,6 +1055,7 @@
         line1.textContent = '当前版本：' + ver;
         body.appendChild(line1);
 
+        let status = null;
         if (res.staticMode) {
           const note = document.createElement('div');
           note.style.marginTop = '8px';
@@ -1061,11 +1071,22 @@
           const line2 = document.createElement('div');
           line2.style.marginTop = '6px';
           line2.textContent = '最新稳定版：' + (res.latestVersion || '未知');
-          const status = document.createElement('div');
+          status = document.createElement('div');
+          status.setAttribute('data-hans-update-status', '');
           status.style.marginTop = '8px';
           status.style.color = res.hasUpdate ? 'var(--hans-selected)' : 'var(--hans-success)';
-          status.textContent = res.hasUpdate ? '发现新版本，可前往发布页下载更新。' : '当前已是最新稳定版。';
+          status.textContent = res.hasUpdate
+            ? (res.canSelfUpdate ? '发现新版本，可直接更新（无需重启 Antigravity）。' : '发现新版本，可前往发布页下载更新。')
+            : '当前已是最新稳定版。';
           body.append(line2, status);
+          if (res.hasUpdate && !res.canSelfUpdate && res.selfUpdateReason) {
+            const reason = document.createElement('div');
+            reason.style.marginTop = '4px';
+            reason.style.fontSize = '12px';
+            reason.style.color = 'var(--hans-muted)';
+            reason.textContent = res.selfUpdateReason;
+            body.appendChild(reason);
+          }
         }
 
         const linkWrap = document.createElement('div');
@@ -1080,10 +1101,91 @@
         link.style.wordBreak = 'break-all';
         linkWrap.append('发布页：', link);
         body.appendChild(linkWrap);
+
+        if (res.ok && res.hasUpdate && res.canSelfUpdate && footerEl && footerApi && status) {
+          const { makeBtn, close } = footerApi;
+          footerEl.textContent = '';
+          const closeBtn = makeBtn('关闭');
+          closeBtn.addEventListener('click', () => { clearPoll(); close(true); });
+          const updateBtn = makeBtn('立即更新', true);
+          updateBtn.setAttribute('data-hans-update-btn', '');
+
+          const stageLabels = {
+            downloading: { btn: '正在下载更新…', text: '正在从官方 Releases 下载新版程序…' },
+            verifying: { btn: '正在校验文件…', text: '正在校验安装包 SHA-256 与程序身份…' },
+            installing: { btn: '正在替换程序…', text: '正在安全替换本地启动器…' },
+            restarting: { btn: '正在热重启新版本…', text: '更新完成，正在热重启汉化监视器（不会重启 Antigravity）…' },
+          };
+          let lastStage = '';
+          const applyStage = (stage) => {
+            const info = stageLabels[stage] || stageLabels.downloading;
+            lastStage = stage || 'downloading';
+            updateBtn.disabled = true;
+            updateBtn.textContent = info.btn;
+            status.style.color = 'var(--hans-selected)';
+            status.textContent = info.text;
+          };
+          const showUpdateError = (msg) => {
+            clearPoll();
+            updateBtn.disabled = false;
+            updateBtn.textContent = '重试更新';
+            status.style.color = 'var(--hans-danger)';
+            status.textContent = '自动更新失败：' + (msg || '未知错误') + '，可前往下方发布页手动更新。';
+          };
+          const pollStatus = () => {
+            if (cancelled || !body.isConnected) { clearPoll(); return; }
+            callBridge('getUpdateStatus', 10000).then((st) => {
+              if (cancelled || !body.isConnected) { clearPoll(); return; }
+              if (!st.ok) {
+                if (lastStage === 'installing' || lastStage === 'restarting') {
+                  applyStage('restarting');
+                  return;
+                }
+                showUpdateError(st.error);
+                return;
+              }
+              if (st.updateState === 'error') {
+                showUpdateError(st.error);
+                return;
+              }
+              if (st.updateState === 'upToDate') {
+                clearPoll();
+                updateBtn.remove();
+                status.style.color = 'var(--hans-success)';
+                status.textContent = '当前已是最新稳定版。';
+                return;
+              }
+              applyStage(st.updateState);
+              if (st.updateState === 'restarting') {
+                clearPoll();
+                return;
+              }
+              pollTimer = setTimeout(pollStatus, 400);
+            });
+          };
+
+          updateBtn.addEventListener('click', () => {
+            if (updateBtn.disabled) return;
+            clearPoll();
+            applyStage('downloading');
+            callBridge('startUpdate', 15000).then((startRes) => {
+              if (cancelled || !body.isConnected) { clearPoll(); return; }
+              if (!startRes.ok) {
+                showUpdateError(startRes.error);
+                return;
+              }
+              applyStage(startRes.updateState || 'downloading');
+              pollTimer = setTimeout(pollStatus, 400);
+            });
+          });
+          footerEl.append(closeBtn, updateBtn);
+        }
       });
-    }, (footer, { makeBtn, close }) => {
-      const okBtn = makeBtn('关闭', true);
-      okBtn.addEventListener('click', () => close(true));
+    }, (footer, api) => {
+      footerEl = footer;
+      footerApi = api;
+      const okBtn = api.makeBtn('关闭', true);
+      okBtn.addEventListener('click', () => { clearPoll(); api.close(true); });
       footer.appendChild(okBtn);
     });
   }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -35,6 +36,48 @@ func DetectLaunchProxyContext(ctx context.Context) (LaunchProxy, error) {
 		return LaunchProxy{}, err
 	}
 	return proxy, nil
+}
+
+// DetectHTTPProxyContext 返回适用于 net/http.Transport.Proxy 的代理函数。
+// 若检测到可达的系统手动代理或环境变量代理则优先使用（本地回环直连），否则回退为标准环境代理/直连。
+func DetectHTTPProxyContext(ctx context.Context) func(*http.Request) (*url.URL, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	proxy, err := DetectLaunchProxyContext(probeCtx)
+	if err != nil {
+		return http.ProxyFromEnvironment
+	}
+	return proxy.ProxyFunc()
+}
+
+// ProxyFunc 将已校验的代理配置转换为 http.Transport 可用的代理选择器（回环地址始终直连）。
+func (p LaunchProxy) ProxyFunc() func(*http.Request) (*url.URL, error) {
+	return func(req *http.Request) (*url.URL, error) {
+		if req == nil || req.URL == nil {
+			return nil, nil
+		}
+		host := req.URL.Hostname()
+		if strings.EqualFold(host, "localhost") {
+			return nil, nil
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return nil, nil
+		}
+		var raw string
+		switch strings.ToLower(req.URL.Scheme) {
+		case "http":
+			raw = p.http
+		case "https":
+			raw = p.https
+		}
+		if raw == "" {
+			raw = p.all
+		}
+		if raw == "" || strings.HasPrefix(strings.ToLower(raw), "socks4://") {
+			return nil, nil
+		}
+		return url.Parse(raw)
+	}
 }
 
 func (p LaunchProxy) String() string {

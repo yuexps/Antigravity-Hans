@@ -17,6 +17,7 @@ type Options struct {
 	Version              string
 	AttachOnly           bool
 	WithProxy            bool
+	OnUpdateRestart      func(exePath string)
 	PollInterval         time.Duration
 	RecoverPollInterval  time.Duration
 	RecoverWindow        time.Duration
@@ -201,6 +202,12 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 			watchCfg.Port = snap.CDPPort
 			report(PhaseWatching, snap)
 			result := ops.Watch(ctx, watchCfg, overlaySource, opts.Version)
+			if result.UpdateRestart {
+				if opts.OnUpdateRestart != nil {
+					opts.OnUpdateRestart(result.RestartExe)
+				}
+				return
+			}
 			if ctx.Err() != nil {
 				return
 			}

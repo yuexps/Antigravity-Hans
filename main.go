@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"antigravity-hans/internal/daemon"
 	"antigravity-hans/internal/overlay"
 	"antigravity-hans/internal/process"
+	"antigravity-hans/internal/selfupdate"
 	"antigravity-hans/internal/shortcut"
 	"antigravity-hans/internal/tray"
 )
@@ -36,6 +38,8 @@ func main() {
 }
 
 func runMain(ctx context.Context, args []string) int {
+	selfupdate.CleanupStaleBackup(nil)
+
 	background, err := parseBackgroundCLI(args, app.IsWindows)
 	if err != nil {
 		fmt.Printf("[错误] %v\n", err)
@@ -65,14 +69,33 @@ func runMain(ctx context.Context, args []string) int {
 	overlaySource = overlay.CustomTranslationsPrelude(overlay.LoadCustomTranslations(trustCustom)) + overlaySource
 
 	if background.daemon {
+		daemonCtx, daemonCancel := context.WithCancel(ctx)
+		var restartMu sync.Mutex
+		var restartExe string
 		opts := daemon.Options{
-			Version: Version, AttachOnly: background.config.AttachOnly, WithProxy: background.config.WithProxy,
+			Version:    Version,
+			AttachOnly: background.config.AttachOnly,
+			WithProxy:  background.config.WithProxy,
+			OnUpdateRestart: func(exePath string) {
+				restartMu.Lock()
+				if restartExe == "" {
+					restartExe = exePath
+				}
+				restartMu.Unlock()
+				daemonCancel()
+			},
 		}
 		targets := process.MonitorTargets(args)
 		if background.config.NoTray {
-			daemon.Run(ctx, targets, overlaySource, opts)
+			daemon.Run(daemonCtx, targets, overlaySource, opts)
 		} else {
-			runDaemonTray(ctx, targets, overlaySource, opts)
+			runDaemonTray(daemonCtx, targets, overlaySource, opts)
+		}
+		daemonCancel()
+		if restartExe != "" {
+			if err := selfupdate.RestartProcess(restartExe, args); err != nil {
+				fmt.Printf("[警告] 后台守护热重启新版本失败，请手动重启: %v\n", err)
+			}
 		}
 		return 0
 	}
@@ -295,13 +318,37 @@ func dispatchCLI(ctx context.Context, args []string, overlaySource string, inter
 		fmt.Println("[错误] 动态监视模式一次只能指定 --app 或 --ide；如需同时托管两者请使用 --daemon。")
 		return 1
 	}
-	options := cdp.RunOptions{Interactive: interactive, AttachOnly: attachOnly, WithProxy: withProxy, Version: version}
+	trustExternal := slices.Contains(args, "--trust-external-overlay")
 	if isIDE {
-		cdp.RunContext(ctx, app.DefaultIDE(), overlaySource, options, input)
+		cfg := app.DefaultIDE()
+		options := cdp.RunOptions{
+			Interactive: interactive,
+			AttachOnly:  attachOnly,
+			WithProxy:   withProxy,
+			Version:     version,
+			OnUpdateRestart: func(exePath string) {
+				if err := selfupdate.RestartProcess(exePath, selfupdate.StandaloneAttachArgs(cfg, trustExternal, trustCustom)); err != nil {
+					fmt.Printf("[警告] 自动热重启新版本失败，请手动重新启动: %v\n", err)
+				}
+			},
+		}
+		cdp.RunContext(ctx, cfg, overlaySource, options, input)
 		return 0
 	}
 	if isApp {
-		cdp.RunContext(ctx, app.DefaultNormal(), overlaySource, options, input)
+		cfg := app.DefaultNormal()
+		options := cdp.RunOptions{
+			Interactive: interactive,
+			AttachOnly:  attachOnly,
+			WithProxy:   withProxy,
+			Version:     version,
+			OnUpdateRestart: func(exePath string) {
+				if err := selfupdate.RestartProcess(exePath, selfupdate.StandaloneAttachArgs(cfg, trustExternal, trustCustom)); err != nil {
+					fmt.Printf("[警告] 自动热重启新版本失败，请手动重新启动: %v\n", err)
+				}
+			},
+		}
+		cdp.RunContext(ctx, cfg, overlaySource, options, input)
 		return 0
 	}
 

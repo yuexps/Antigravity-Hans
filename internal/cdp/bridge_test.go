@@ -6,11 +6,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 
 	"antigravity-hans/internal/app"
+	"antigravity-hans/internal/selfupdate"
 )
 
 func TestHandleBridgeActionRejectsArbitraryInput(t *testing.T) {
@@ -136,7 +139,7 @@ func TestWatcherBeginExitStopsFutureInjections(t *testing.T) {
 	if !started || otherCount != 1 || restoredCount != 0 {
 		t.Fatalf("unexpected counts: other=%d restored=%d", otherCount, restoredCount)
 	}
-	_, duplicate := handleBridgeAction(context.Background(), `{"id":"exit","action":"exitInjection"}`, "t2", defaultBridgeDeps(w.cfg, w.version, w.beginExit))
+	_, duplicate := handleBridgeAction(context.Background(), `{"id":"exit","action":"exitInjection"}`, "t2", defaultBridgeDeps(w.cfg, w.version, w.beginExit, nil, nil))
 	if duplicate.OK {
 		t.Fatal("a duplicate exit must not finish the running exit operation")
 	}
@@ -170,5 +173,105 @@ func TestEntryPositionSurvivesMonitorRestart(t *testing.T) {
 	ide := bridgeDeps{cfg: app.DefaultIDE(), configDir: dir}
 	if p := ide.loadEntryPosition(); p != "" {
 		t.Fatalf("unexpected IDE position %q", p)
+	}
+}
+
+func TestHandleBridgeSelfUpdateEligibilityAndLifecycle(t *testing.T) {
+	assetName, ok := selfupdate.AssetName(runtime.GOOS, runtime.GOARCH)
+	if !ok {
+		t.Skipf("unsupported test platform %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
+	includeAssets := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		payload := map[string]interface{}{
+			"tag_name": "v0.5.6",
+			"html_url": "https://github.com/yuexps/Antigravity-Hans/releases/tag/v0.5.6",
+		}
+		if includeAssets {
+			payload["assets"] = []map[string]string{
+				{"name": assetName, "browser_download_url": "https://github.com/yuexps/Antigravity-Hans/releases/download/v0.5.6/" + assetName},
+				{"name": "SHA256SUMS", "browser_download_url": "https://github.com/yuexps/Antigravity-Hans/releases/download/v0.5.6/SHA256SUMS"},
+			}
+		}
+		_ = json.NewEncoder(w).Encode(payload)
+	}))
+	defer srv.Close()
+
+	writableExe := filepath.Join(t.TempDir(), "antigravity-hans")
+	deps := bridgeDeps{
+		version:       "v0.5.5",
+		cfg:           app.DefaultNormal(),
+		releaseAPIURL: srv.URL,
+		httpClient:    srv.Client(),
+		executable:    func() (string, error) { return writableExe, nil },
+		onStartUpdate: func() bridgeResponse { return bridgeResponse{OK: true, UpdateState: "downloading"} },
+	}
+	_, resp := handleBridgeAction(context.Background(), `{"id":"c1","action":"checkUpdate"}`, "t1", deps)
+	if !resp.OK || !resp.HasUpdate || !resp.CanSelfUpdate || resp.SelfUpdateReason != "" {
+		t.Fatalf("expected canSelfUpdate=true on writable dir with official assets, got %+v", resp)
+	}
+
+	// 发布页尚未上传对应资产或 SHA256SUMS 时应禁用一键更新并给出原因
+	includeAssets = false
+	_, respNoAssets := handleBridgeAction(context.Background(), `{"id":"c1b","action":"checkUpdate"}`, "t1", deps)
+	if !respNoAssets.OK || !respNoAssets.HasUpdate || respNoAssets.CanSelfUpdate || respNoAssets.SelfUpdateReason == "" {
+		t.Fatalf("expected canSelfUpdate=false when release assets are missing, got %+v", respNoAssets)
+	}
+	includeAssets = true
+
+	// macOS AppTranslocation 路径应禁用一键更新并返回原因
+	deps.executable = func() (string, error) {
+		return "/private/var/folders/x/AppTranslocation/abc/antigravity-hans", nil
+	}
+	_, respRO := handleBridgeAction(context.Background(), `{"id":"c2","action":"checkUpdate"}`, "t1", deps)
+	if !respRO.OK || !respRO.HasUpdate || respRO.CanSelfUpdate || respRO.SelfUpdateReason == "" {
+		t.Fatalf("expected canSelfUpdate=false with reason, got %+v", respRO)
+	}
+
+	// Watcher 自更新状态机：downloading -> verifying -> installing -> restarting 并触发 UpdateRestart（不恢复英文）
+	var mu sync.Mutex
+	w := newSessionWatcher(context.Background(), app.DefaultNormal(), "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
+	w.restartGrace = 0
+	releaseVerify := make(chan struct{})
+	enteredVerify := make(chan struct{})
+	w.performUpdate = func(_ context.Context, opts selfupdate.Options) (selfupdate.Result, error) {
+		opts.OnStage("downloading", "v0.5.6")
+		opts.OnStage("verifying", "v0.5.6")
+		close(enteredVerify)
+		<-releaseVerify
+		opts.OnStage("installing", "v0.5.6")
+		return selfupdate.Result{
+			LatestVersion:  "v0.5.6",
+			ExecutablePath: writableExe,
+		}, nil
+	}
+
+	wDeps := defaultBridgeDeps(w.cfg, w.version, w.beginExit, w.startSelfUpdate, w.getSelfUpdateStatus)
+	_, startResp := handleBridgeAction(context.Background(), `{"id":"s1","action":"startUpdate"}`, "t1", wDeps)
+	if !startResp.OK || startResp.UpdateState != "downloading" {
+		t.Fatalf("unexpected startUpdate resp: %+v", startResp)
+	}
+	<-enteredVerify
+
+	// 重复点击应幂等返回当前阶段，不启动第二次下载
+	_, dupResp := handleBridgeAction(context.Background(), `{"id":"s2","action":"startUpdate"}`, "t1", wDeps)
+	if !dupResp.OK || dupResp.UpdateState != "verifying" || dupResp.LatestVersion != "v0.5.6" {
+		t.Fatalf("unexpected duplicate startUpdate resp: %+v", dupResp)
+	}
+	_, statusResp := handleBridgeAction(context.Background(), `{"id":"st1","action":"getUpdateStatus"}`, "t1", wDeps)
+	if !statusResp.OK || statusResp.UpdateState != "verifying" {
+		t.Fatalf("unexpected getUpdateStatus resp: %+v", statusResp)
+	}
+
+	close(releaseVerify)
+	w.wg.Wait()
+
+	restarting, restartExe := w.restartInfo()
+	if !restarting || restartExe != writableExe || w.isExiting() {
+		t.Fatalf("expected UpdateRestart=true exe=%q exiting=false, got restarting=%v exe=%q exiting=%v", writableExe, restarting, restartExe, w.isExiting())
+	}
+	_, finalStatus := handleBridgeAction(context.Background(), `{"id":"st2","action":"getUpdateStatus"}`, "t1", wDeps)
+	if !finalStatus.OK || finalStatus.UpdateState != "restarting" || finalStatus.LatestVersion != "v0.5.6" {
+		t.Fatalf("unexpected final status: %+v", finalStatus)
 	}
 }

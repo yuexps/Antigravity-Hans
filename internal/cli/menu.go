@@ -12,6 +12,7 @@ import (
 	"antigravity-hans/internal/cdp"
 	"antigravity-hans/internal/daemon"
 	"antigravity-hans/internal/patch"
+	"antigravity-hans/internal/selfupdate"
 	"antigravity-hans/internal/shortcut"
 )
 
@@ -77,7 +78,21 @@ func RunMainMenuContext(ctx context.Context, version, overlaySource string, trus
 				fmt.Println("[错误] 自动代理启动仅支持 Windows。")
 			} else {
 				fmt.Printf("\n正在启动 %s 动态汉化...\n", cfg.Name)
-				cdp.RunContext(ctx, cfg, overlaySource, cdp.RunOptions{Interactive: true, WithProxy: withProxy, Version: version}, reader)
+				restarted := false
+				cdp.RunContext(ctx, cfg, overlaySource, cdp.RunOptions{
+					Interactive: true,
+					WithProxy:   withProxy,
+					Version:     version,
+					OnUpdateRestart: func(exePath string) {
+						restarted = true
+						if err := selfupdate.RestartProcess(exePath, selfupdate.StandaloneAttachArgs(cfg, false, trustCustom)); err != nil {
+							fmt.Printf("[警告] 自动热重启新版本失败，请手动重新启动: %v\n", err)
+						}
+					},
+				}, reader)
+				if restarted {
+					return
+				}
 			}
 			if ctx.Err() != nil {
 				return
