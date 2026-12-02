@@ -79,6 +79,8 @@
     'This Conversation', 'Request Review', 'Default', 'Auto', 'Turbo',
     // 模型推理强度档位
     'Extra High', 'High', 'Medium', 'Low',
+    // 模型选择器选项
+    'Orchestrator',
   ].map((item) => item.toLowerCase()));
   let englishLabels = loadPref(ENGLISH_LABELS_KEY) === '1';
 
@@ -4553,7 +4555,7 @@ const dynamicPatterns = [
   [/^Install (.+)$/g, '安装 $1'],
   [/^More actions for (.+)$/g, '$1 的更多操作'],
   [/Select (Next|Previous) (Conversation|对话)/g, (_m, dir) => `选择${dir === 'Next' ? '下一个' : '上一个'}对话`],
-  [/^Select model, current: (.+)$/g, (_m, name) => '选择模型，当前：' + name.replace(/\b(Extra High|High|Medium|Low)\b/g, (label) => (englishLabels ? label : (phrases.get(label) ?? label)))],
+  [/^Select model, current: (.+)$/g, (_m, name) => '选择模型，当前：' + name.replace(/\b(Orchestrator|Extra High|High|Medium|Low)\b/g, (label) => (englishLabels ? label : (phrases.get(label) ?? label)))],
   [/^Select project, current: (.+)$/g, (_m, name) => '选择项目，当前：' + (matchExactPhrase(name) ?? name)],
   [/^Branch, current: (.+)$/g, (_m, branch) => '分支，当前：' + branch],
   [/^Agent permissions preset selector, current: (.+)$/g, (_m, name) => '智能体权限预设选择器，当前：' + (englishLabels && englishLabelsPreset.has(name.trim().toLowerCase()) ? name : (matchExactPhrase(name) ?? name))],

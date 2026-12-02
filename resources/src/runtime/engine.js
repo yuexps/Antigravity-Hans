@@ -79,6 +79,8 @@
     'This Conversation', 'Request Review', 'Default', 'Auto', 'Turbo',
     // 模型推理强度档位
     'Extra High', 'High', 'Medium', 'Low',
+    // 模型选择器选项
+    'Orchestrator',
   ].map((item) => item.toLowerCase()));
   let englishLabels = loadPref(ENGLISH_LABELS_KEY) === '1';
 
