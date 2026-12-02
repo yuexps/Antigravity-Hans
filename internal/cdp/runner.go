@@ -13,10 +13,12 @@ import (
 
 // RunOptions 配置动态汉化的启动方式。
 type RunOptions struct {
-	Interactive bool
-	AttachOnly  bool
-	WithProxy   bool
-	Version     string
+	Interactive     bool
+	AttachOnly      bool
+	WithProxy       bool
+	Version         string
+	Updater         *UpdateCoordinator
+	OnUpdateRestart func(exePath string)
 }
 
 // Run 启动并监视目标应用。
@@ -41,6 +43,10 @@ func RunContext(ctx context.Context, cfg app.Config, overlaySource string, optio
 
 	injectedSet := make(map[string]bool)
 	var mu sync.Mutex
+	updater := options.Updater
+	if updater == nil {
+		updater = NewUpdateCoordinator()
+	}
 
 	var proxy process.LaunchProxy
 	if options.WithProxy {
@@ -56,7 +62,11 @@ func RunContext(ctx context.Context, cfg app.Config, overlaySource string, optio
 			cfg.Port = port
 			fmt.Printf("检测到 %s 调试端口 %d 已开启，直接进入监视模式...\n", cfg.Name, port)
 			process.FocusRunningNormalApp(cfg)
-			WatchContext(ctx, cfg, overlaySource, options.Version, injectedSet, &mu)
+			res := WatchContext(ctx, cfg, overlaySource, options.Version, injectedSet, &mu, updater)
+			if res.UpdateRestart && options.OnUpdateRestart != nil {
+				release()
+				options.OnUpdateRestart(res.RestartExe)
+			}
 			return
 		}
 		if options.AttachOnly {
@@ -134,7 +144,11 @@ func RunContext(ctx context.Context, cfg app.Config, overlaySource string, optio
 		fmt.Printf("[警告] 等待 %s 调试端口超时，尝试直接连接...\n", detected.Name)
 	}
 
-	WatchContext(ctx, cfg, overlaySource, options.Version, injectedSet, &mu)
+	res := WatchContext(ctx, cfg, overlaySource, options.Version, injectedSet, &mu, updater)
+	if res.UpdateRestart && options.OnUpdateRestart != nil {
+		release()
+		options.OnUpdateRestart(res.RestartExe)
+	}
 }
 
 func reportProxyError(interactive bool, message string) {

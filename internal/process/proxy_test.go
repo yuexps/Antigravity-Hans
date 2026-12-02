@@ -2,6 +2,7 @@ package process
 
 import (
 	"net"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -116,5 +117,46 @@ func TestDebugCommandProxyScope(t *testing.T) {
 	cmd = debugCommand(appPath, 58321, LaunchProxy{}, environ)
 	if !slices.Equal(cmd.Args, wantArgs[:3]) || !slices.Equal(cmd.Env, environ[:5]) {
 		t.Fatalf("default launch changed: args = %q, env = %q", cmd.Args, cmd.Env)
+	}
+}
+
+func TestLaunchProxyFuncRespectsNoProxyAndManualProxy(t *testing.T) {
+	const proxyURL = "http://127.0.0.1:7890"
+	for _, tc := range []struct {
+		noProxy, url string
+		direct       bool
+	}{
+		{"github.com", "https://github.com", true},
+		{"github.com", "https://api.github.com", true},
+		{"github.com", "https://objects.githubusercontent.com/asset", false},
+		{"*.github.com", "https://github.com", false},
+		{"*.github.com", "https://api.github.com", true},
+		{".example.test", "https://example.test", false},
+		{".example.test", "https://sub.example.test", true},
+		{"10.0.0.0/8,.corp.local:8443", "https://10.1.2.3/internal", true},
+		{"10.0.0.0/8,.corp.local:8443", "https://svc.corp.local:8443/api", true},
+		{"10.0.0.0/8,.corp.local:8443", "https://svc.corp.local:443/api", false},
+		{"github.com", "http://127.0.0.1:58321/json/list", true},
+	} {
+		env := map[string]string{"HTTPS_PROXY": proxyURL, "NO_PROXY": tc.noProxy}
+		proxy, err := selectLaunchProxy("", "", func(key string) string { return env[key] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, _ := http.NewRequest(http.MethodGet, tc.url, nil)
+		got, err := proxy.ProxyFunc()(req)
+		if err != nil || (got == nil) != tc.direct || (got != nil && got.String() != proxyURL) {
+			t.Errorf("NO_PROXY=%q, url=%s: got (%v, %v), want direct=%v", tc.noProxy, tc.url, got, err, tc.direct)
+		}
+	}
+
+	manualProxy, err := selectLaunchProxy("127.0.0.1:7897", "", func(string) string { return "" })
+	if err != nil {
+		t.Fatalf("selectLaunchProxy manual failed: %v", err)
+	}
+	req, _ := http.NewRequest(http.MethodGet, "https://api.github.com/repos/yuexps/Antigravity-Hans/releases/latest", nil)
+	got, err := manualProxy.ProxyFunc()(req)
+	if err != nil || got == nil || got.String() != "http://127.0.0.1:7897" {
+		t.Fatalf("expected manual proxy for github, got (%v, %v)", got, err)
 	}
 }

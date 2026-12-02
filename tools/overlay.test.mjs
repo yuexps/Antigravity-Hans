@@ -4470,3 +4470,312 @@ test('IDE 2.9.0 agy extension commands, settings, and notifications are localize
     assert.equal(translate(out), out, `not idempotent for ${input}`);
   }
 });
+
+test('check-update modal renders minimalist native self-update flow without progress bar and falls back cleanly on error or unwritable path', async () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  function createModalEnv(bridgeHandler) {
+    const timers = [];
+    function makeNode(tag) {
+      const attrs = new Map();
+      const listeners = new Map();
+      const el = {
+        tagName: tag.toUpperCase(),
+        nodeType: 1,
+        className: '',
+        disabled: false,
+        style: { setProperty(k, v) { this[k] = v; } },
+        children: [],
+        childNodes: [],
+        parentElement: null,
+        isConnected: true,
+        _text: '',
+        get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); },
+        set textContent(v) {
+          this._text = String(v);
+          if (v === '') {
+            for (const c of this.children) { c.parentElement = null; c.isConnected = false; }
+            this.children = [];
+            this.childNodes = [];
+          }
+        },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.get(k) ?? null; },
+        hasAttribute(k) { return attrs.has(k); },
+        removeAttribute(k) { attrs.delete(k); },
+        append(...items) {
+          for (const item of items) {
+            if (typeof item === 'string') { this._text += item; continue; }
+            item.parentElement = this;
+            const setConn = (n, val) => { n.isConnected = val; for (const c of n.children || []) setConn(c, val); };
+            setConn(item, this.isConnected);
+            this.children.push(item);
+            this.childNodes.push(item);
+          }
+        },
+        appendChild(item) { this.append(item); return item; },
+        remove() {
+          if (this.parentElement) {
+            this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
+            this.parentElement = null;
+          }
+          const disconnect = (n) => { n.isConnected = false; for (const c of n.children || []) disconnect(c); };
+          disconnect(this);
+        },
+        matches(sel) {
+          return sel.split(',').map((s) => s.trim()).some((part) => {
+            const m = part.match(/^\[([^\]]+)\]$/);
+            return m ? attrs.has(m[1]) : false;
+          });
+        },
+        querySelector(sel) {
+          for (const c of this.children) {
+            if (c.matches(sel)) return c;
+            const found = c.querySelector?.(sel);
+            if (found) return found;
+          }
+          return null;
+        },
+        querySelectorAll(sel) {
+          const out = [];
+          for (const c of this.children) {
+            if (c.matches(sel)) out.push(c);
+            out.push(...(c.querySelectorAll?.(sel) ?? []));
+          }
+          return out;
+        },
+        addEventListener(type, fn) {
+          if (!listeners.has(type)) listeners.set(type, []);
+          listeners.get(type).push(fn);
+        },
+        removeEventListener() {},
+        dispatch(type, event = {}) {
+          event.target ??= this;
+          event.preventDefault ??= () => {};
+          event.stopPropagation ??= () => {};
+          for (const fn of [...(listeners.get(type) ?? [])]) fn(event);
+        },
+        focus() {},
+      };
+      return el;
+    }
+
+    const body = makeNode('body');
+    const doc = {
+      nodeType: 9,
+      readyState: 'complete',
+      body,
+      head: makeNode('head'),
+      documentElement: { lang: 'en', dataset: {} },
+      createElement: (tag) => makeNode(tag),
+      createElementNS: (_ns, tag) => makeNode(tag),
+      querySelector: (sel) => body.querySelector(sel),
+      querySelectorAll: (sel) => body.querySelectorAll(sel),
+      createTreeWalker: () => ({ nextNode: () => null }),
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    const winListeners = new Map();
+    const win = {
+      innerWidth: 1280,
+      innerHeight: 800,
+      location: { pathname: '/', href: 'https://127.0.0.1:64728/' },
+      localStorage: { getItem: () => null, setItem() {} },
+      getComputedStyle: () => ({ display: 'block', visibility: 'visible', opacity: '1', getPropertyValue: () => '' }),
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, []);
+        winListeners.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        const arr = winListeners.get(type);
+        if (arr) winListeners.set(type, arr.filter((f) => f !== fn));
+      },
+      dispatchWindow(type) {
+        for (const fn of [...(winListeners.get(type) ?? [])]) fn({ type });
+      },
+      __antigravityHansBridge(raw) {
+        const req = JSON.parse(raw);
+        const resp = bridgeHandler(req.action);
+        queueMicrotask(() => win.__antigravityHansBridgeResolve(req.id, resp));
+      },
+    };
+    win.top = win;
+    const ctx = {
+      window: win,
+      document: doc,
+      getComputedStyle: win.getComputedStyle,
+      Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_NODE: 9 },
+      NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 },
+      MutationObserver: class { observe() {} disconnect() {} },
+      setTimeout(fn, delay) {
+        const entry = { fn, delay, cleared: false };
+        timers.push(entry);
+        return timers.length;
+      },
+      clearTimeout(id) {
+        if (timers[id - 1]) timers[id - 1].cleared = true;
+      },
+      setInterval: () => 1,
+      clearInterval() {},
+    };
+    vm.createContext(ctx);
+    vm.runInContext(
+      source.replace(
+        '  function run() {',
+        '  globalThis.testHooks = { showCheckUpdateDialog };\n  function run() {',
+      ),
+      ctx,
+    );
+    return { ctx, body, timers, win, winListeners };
+  }
+
+  // 1. 可一键更新路径：极简按钮状态流转（无进度条），且同词库指纹热重启收到 bridge-ready 后自动收尾
+  const actions = [];
+  let liveVersion = 'v0.5.5';
+  const stages = [
+    { ok: true, updateState: 'verifying', latestVersion: 'v0.5.6' },
+    { ok: true, updateState: 'installing', latestVersion: 'v0.5.6' },
+    { ok: true, updateState: 'restarting', latestVersion: 'v0.5.6' },
+  ];
+  const env1 = createModalEnv((action) => {
+    if (action === 'getStatus') return { ok: true, mode: 'dynamic', version: liveVersion };
+    actions.push(action);
+    if (action === 'checkUpdate') {
+      return {
+        ok: true,
+        currentVersion: 'v0.5.5',
+        latestVersion: 'v0.5.6',
+        releaseUrl: 'https://github.com/yuexps/Antigravity-Hans/releases/tag/v0.5.6',
+        hasUpdate: true,
+        canSelfUpdate: true,
+      };
+    }
+    if (action === 'startUpdate') return { ok: true, updateState: 'downloading' };
+    if (action === 'getUpdateStatus') return stages.shift() || { ok: true, updateState: 'restarting' };
+    return { ok: false, error: 'unexpected' };
+  });
+  env1.ctx.testHooks.showCheckUpdateDialog();
+  await flush();
+
+  const updateBtn = env1.body.querySelector('[data-hans-update-btn]');
+  const statusEl = env1.body.querySelector('[data-hans-update-status]');
+  assert.ok(updateBtn, 'canSelfUpdate=true 时应显示「立即更新」按钮');
+  assert.equal(updateBtn.textContent, '立即更新');
+  assert.equal(env1.body.querySelector('[role="progressbar"]'), null, '应保持极简原生风格，不渲染进度条');
+
+  updateBtn.dispatch('click');
+  await flush();
+  assert.equal(updateBtn.disabled, true);
+  assert.equal(updateBtn.textContent, '正在下载更新…');
+
+  const runNextPoll = async () => {
+    const t = env1.timers.findLast((item) => item.delay === 400 && !item.cleared);
+    assert.ok(t, '应调度下一次 400ms 状态轮询');
+    t.cleared = true;
+    t.fn();
+    await flush();
+  };
+  await runNextPoll();
+  assert.equal(updateBtn.textContent, '正在校验文件…');
+  await runNextPoll();
+  assert.equal(updateBtn.textContent, '正在替换程序…');
+  await runNextPoll();
+  assert.equal(updateBtn.textContent, '正在热重启新版本…');
+  assert.ok(statusEl.textContent.includes('不会重启 Antigravity'));
+  assert.deepEqual(actions, ['checkUpdate', 'startUpdate', 'getUpdateStatus', 'getUpdateStatus', 'getUpdateStatus']);
+
+  // 模拟新版二进制词库指纹相同、仅重建桥接并派发 bridge-ready：弹窗必须自动识别新版本并结束等待。
+  liveVersion = 'v0.5.6';
+  env1.win.__antigravityHansVersion = 'v0.5.6';
+  env1.win.dispatchWindow('antigravity-hans-bridge-ready');
+  await flush();
+  assert.equal(env1.body.querySelector('[data-hans-update-btn]'), null, '热重启完成后应移除更新按钮');
+  assert.ok(statusEl.textContent.includes('已更新至 v0.5.6'));
+  assert.ok(env1.body.textContent.includes('当前版本：v0.5.6'));
+  assert.equal(env1.timers.some((item) => !item.cleared && (item.delay === 400 || item.delay === 500)), false, '完成后不得遗留轮询定时器');
+
+  // 2. 错过旧进程 restarting 终态、轮询到新进程空状态时，应核对新版本并直接收尾，而非退回 downloading 死循环
+  const envMissed = createModalEnv((action) => {
+    if (action === 'checkUpdate') {
+      return { ok: true, currentVersion: 'v0.5.5', latestVersion: 'v0.5.6', releaseUrl: 'https://github.com/yuexps/Antigravity-Hans/releases/tag/v0.5.6', hasUpdate: true, canSelfUpdate: true };
+    }
+    if (action === 'startUpdate') return { ok: true, updateState: 'downloading' };
+    if (action === 'getUpdateStatus') return { ok: true, updateState: '' };
+    if (action === 'getStatus') return { ok: true, mode: 'dynamic', version: 'v0.5.6' };
+    return { ok: false };
+  });
+  envMissed.ctx.testHooks.showCheckUpdateDialog();
+  await flush();
+  envMissed.body.querySelector('[data-hans-update-btn]').dispatch('click');
+  await flush();
+  const missedPoll = envMissed.timers.findLast((item) => item.delay === 400 && !item.cleared);
+  missedPoll.cleared = true;
+  missedPoll.fn();
+  await flush();
+  await flush();
+  assert.equal(envMissed.body.querySelector('[data-hans-update-btn]'), null);
+  assert.ok(envMissed.body.querySelector('[data-hans-update-status]').textContent.includes('已更新至 v0.5.6'));
+  assert.equal(envMissed.timers.some((item) => !item.cleared && (item.delay === 400 || item.delay === 500)), false);
+
+  // 3. 热重启等待超出有界上限时，必须停止轮询并展示行内错误与重试按钮
+  const envTimeout = createModalEnv((action) => {
+    if (action === 'checkUpdate') {
+      return { ok: true, currentVersion: 'v0.5.5', latestVersion: 'v0.5.6', releaseUrl: 'https://github.com/yuexps/Antigravity-Hans/releases/tag/v0.5.6', hasUpdate: true, canSelfUpdate: true };
+    }
+    if (action === 'startUpdate') return { ok: true, updateState: 'restarting' };
+    if (action === 'getStatus') return { ok: true, mode: 'dynamic', version: 'v0.5.5' };
+    return { ok: false };
+  });
+  envTimeout.ctx.testHooks.showCheckUpdateDialog();
+  await flush();
+  const btnTimeout = envTimeout.body.querySelector('[data-hans-update-btn]');
+  btnTimeout.dispatch('click');
+  await flush();
+  for (let i = 0; i < 30; i++) {
+    const rt = envTimeout.timers.findLast((item) => item.delay === 500 && !item.cleared);
+    assert.ok(rt, `第 ${i + 1} 次重连检测定时器应存在`);
+    rt.cleared = true;
+    rt.fn();
+    await flush();
+  }
+  assert.equal(btnTimeout.disabled, false);
+  assert.equal(btnTimeout.textContent, '重试更新');
+  assert.ok(envTimeout.body.querySelector('[data-hans-update-status]').textContent.includes('超时'));
+  assert.equal(envTimeout.timers.some((item) => !item.cleared && item.delay === 500), false);
+
+  // 4. 更新失败时恢复按钮为「重试更新」并展示错误与发布页兜底
+  const envErr = createModalEnv((action) => {
+    if (action === 'checkUpdate') {
+      return { ok: true, currentVersion: 'v0.5.5', latestVersion: 'v0.5.6', releaseUrl: 'https://github.com/yuexps/Antigravity-Hans/releases/tag/v0.5.6', hasUpdate: true, canSelfUpdate: true };
+    }
+    if (action === 'startUpdate') return { ok: true, updateState: 'downloading' };
+    if (action === 'getUpdateStatus') return { ok: true, updateState: 'error', error: 'SHA-256 校验未通过' };
+    return { ok: false };
+  });
+  envErr.ctx.testHooks.showCheckUpdateDialog();
+  await flush();
+  const btnErr = envErr.body.querySelector('[data-hans-update-btn]');
+  btnErr.dispatch('click');
+  await flush();
+  const errTimer = envErr.timers.findLast((item) => item.delay === 400 && !item.cleared);
+  errTimer.fn();
+  await flush();
+  assert.equal(btnErr.disabled, false);
+  assert.equal(btnErr.textContent, '重试更新');
+  assert.ok(envErr.body.querySelector('[data-hans-update-status]').textContent.includes('SHA-256 校验未通过'));
+
+  // 3. 目录不可写时隐藏一键更新按钮并提示原因
+  const envRO = createModalEnv(() => ({
+    ok: true,
+    currentVersion: 'v0.5.5',
+    latestVersion: 'v0.5.6',
+    releaseUrl: 'https://github.com/yuexps/Antigravity-Hans/releases/tag/v0.5.6',
+    hasUpdate: true,
+    canSelfUpdate: false,
+    selfUpdateReason: '当前程序所在目录无写入权限，请前往发布页手动下载替换',
+  }));
+  envRO.ctx.testHooks.showCheckUpdateDialog();
+  await flush();
+  assert.equal(envRO.body.querySelector('[data-hans-update-btn]'), null);
+  assert.ok(envRO.body.textContent.includes('当前程序所在目录无写入权限'));
+});

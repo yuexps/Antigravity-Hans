@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -14,10 +15,11 @@ import (
 
 // LaunchProxy 保存经过校验的固定代理。零值保留默认启动行为。
 type LaunchProxy struct {
-	source string
-	http   string
-	https  string
-	all    string
+	source  string
+	http    string
+	https   string
+	all     string
+	noProxy string
 }
 
 // DetectLaunchProxy 重新读取当前代理设置，并检查各代理端口能否连接。
@@ -35,6 +37,123 @@ func DetectLaunchProxyContext(ctx context.Context) (LaunchProxy, error) {
 		return LaunchProxy{}, err
 	}
 	return proxy, nil
+}
+
+// DetectHTTPProxyContext 返回适用于 net/http.Transport.Proxy 的代理函数。
+// 若检测到可达的系统手动代理或环境变量代理则优先使用（本地回环直连），否则回退为标准环境代理/直连。
+func DetectHTTPProxyContext(ctx context.Context) func(*http.Request) (*url.URL, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	proxy, err := DetectLaunchProxyContext(probeCtx)
+	if err != nil {
+		return http.ProxyFromEnvironment
+	}
+	return proxy.ProxyFunc()
+}
+
+// ProxyFunc 将已校验的代理配置转换为 http.Transport 可用的代理选择器（回环地址始终直连，环境变量代理遵循 NO_PROXY 绕过规则）。
+func (p LaunchProxy) ProxyFunc() func(*http.Request) (*url.URL, error) {
+	return func(req *http.Request) (*url.URL, error) {
+		if req == nil || req.URL == nil {
+			return nil, nil
+		}
+		host := req.URL.Hostname()
+		if strings.EqualFold(host, "localhost") {
+			return nil, nil
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return nil, nil
+		}
+		if p.noProxy != "" && matchesNoProxy(req.URL, p.noProxy) {
+			return nil, nil
+		}
+		var raw string
+		switch strings.ToLower(req.URL.Scheme) {
+		case "http":
+			raw = p.http
+		case "https":
+			raw = p.https
+		}
+		if raw == "" {
+			raw = p.all
+		}
+		if raw == "" || strings.HasPrefix(strings.ToLower(raw), "socks4://") {
+			return nil, nil
+		}
+		return url.Parse(raw)
+	}
+}
+
+func matchesNoProxy(u *url.URL, rawNoProxy string) bool {
+	if u == nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(u.Hostname()), "."))
+	if host == "" {
+		return false
+	}
+	port := u.Port()
+	if port == "" {
+		switch strings.ToLower(u.Scheme) {
+		case "http":
+			port = "80"
+		case "https":
+			port = "443"
+		}
+	}
+	hostAddr, hostErr := netip.ParseAddr(host)
+	hostIsIP := hostErr == nil
+	for entry := range strings.SplitSeq(rawNoProxy, ",") {
+		entry = strings.ToLower(strings.TrimSpace(entry))
+		if entry == "" {
+			continue
+		}
+		if entry == "*" {
+			return true
+		}
+		if hostIsIP {
+			if prefix, err := netip.ParsePrefix(entry); err == nil {
+				if prefix.Contains(hostAddr) {
+					return true
+				}
+				continue
+			}
+		}
+		entryHost, entryPort := entry, ""
+		if h, p, err := net.SplitHostPort(entry); err == nil {
+			entryHost, entryPort = h, p
+		} else {
+			entryHost = strings.TrimPrefix(strings.TrimSuffix(entry, "]"), "[")
+		}
+		if entryPort != "" && entryPort != port {
+			continue
+		}
+		if hostIsIP {
+			if addr, err := netip.ParseAddr(entryHost); err == nil {
+				if addr == hostAddr {
+					return true
+				}
+				continue
+			}
+		}
+		domain := strings.TrimSuffix(entryHost, ".")
+		if domain == "" {
+			continue
+		}
+		if strings.HasPrefix(domain, "*.") {
+			domain = domain[1:]
+		}
+		if !strings.HasPrefix(domain, ".") {
+			if host == domain {
+				return true
+			}
+			domain = "." + domain
+		}
+		if strings.HasSuffix(host, domain) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p LaunchProxy) String() string {
@@ -67,6 +186,11 @@ func selectLaunchProxy(manual, pac string, getenv func(string) string) (LaunchPr
 		*entry.dst = endpoint
 	}
 	if proxy.http != "" || proxy.https != "" || proxy.all != "" {
+		if np := strings.TrimSpace(getenv("NO_PROXY")); np != "" {
+			proxy.noProxy = np
+		} else {
+			proxy.noProxy = strings.TrimSpace(getenv("no_proxy"))
+		}
 		return proxy, nil
 	}
 	if strings.TrimSpace(pac) != "" {

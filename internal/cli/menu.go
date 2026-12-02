@@ -12,6 +12,7 @@ import (
 	"antigravity-hans/internal/cdp"
 	"antigravity-hans/internal/daemon"
 	"antigravity-hans/internal/patch"
+	"antigravity-hans/internal/selfupdate"
 	"antigravity-hans/internal/shortcut"
 )
 
@@ -29,15 +30,19 @@ func getBanner(version string) string {
 }
 
 // RunMainMenu 启动交互式主菜单。
-func RunMainMenu(version, overlaySource string, trustCustom bool) {
-	RunMainMenuContext(context.Background(), version, overlaySource, trustCustom)
+func RunMainMenu(version, overlaySource string, trustExternal, trustCustom bool) {
+	RunMainMenuContext(context.Background(), version, overlaySource, trustExternal, trustCustom)
 }
 
 // RunMainMenuContext 将取消信号传给动态监视。
-func RunMainMenuContext(ctx context.Context, version, overlaySource string, trustCustom bool) {
+func RunMainMenuContext(ctx context.Context, version, overlaySource string, trustExternal, trustCustom bool) int {
 	reader := bufio.NewReader(os.Stdin)
-
 	patch.CheckAndPromptZhLangPack(reader)
+	return runMainMenu(ctx, version, overlaySource, trustExternal, trustCustom, reader, cdp.RunContext)
+}
+
+func runMainMenu(ctx context.Context, version, overlaySource string, trustExternal, trustCustom bool, reader *bufio.Reader,
+	runMonitor func(context.Context, app.Config, string, cdp.RunOptions, *bufio.Reader)) int {
 	clearScreen()
 
 	for ctx.Err() == nil {
@@ -62,7 +67,7 @@ func RunMainMenuContext(ctx context.Context, version, overlaySource string, trus
 
 		line, err := reader.ReadString('\n')
 		if (err != nil && line == "") || ctx.Err() != nil {
-			return
+			return 0
 		}
 		choice := strings.TrimSpace(line)
 
@@ -77,29 +82,45 @@ func RunMainMenuContext(ctx context.Context, version, overlaySource string, trus
 				fmt.Println("[错误] 自动代理启动仅支持 Windows。")
 			} else {
 				fmt.Printf("\n正在启动 %s 动态汉化...\n", cfg.Name)
-				cdp.RunContext(ctx, cfg, overlaySource, cdp.RunOptions{Interactive: true, WithProxy: withProxy, Version: version}, reader)
+				restarted := false
+				exitCode := 0
+				runMonitor(ctx, cfg, overlaySource, cdp.RunOptions{
+					Interactive: true,
+					WithProxy:   withProxy,
+					Version:     version,
+					OnUpdateRestart: func(exePath string) {
+						restarted = true
+						if err := selfupdate.RestartProcess(exePath, selfupdate.StandaloneAttachArgs(cfg, trustExternal, trustCustom)); err != nil {
+							exitCode = 1
+							fmt.Printf("[警告] 自动热重启新版本失败，请手动重新启动: %v\n", err)
+						}
+					},
+				}, reader)
+				if restarted {
+					return exitCode
+				}
 			}
 			if ctx.Err() != nil {
-				return
+				return 0
 			}
 			pressEnterToContinue(reader)
 		case "3":
 			runPatchMenuWithReader(reader, overlaySource)
 			if ctx.Err() != nil {
-				return
+				return 0
 			}
 			pressEnterToContinue(reader)
 		case "4":
 			runShortcutMenu(ctx, reader, shortcutType, trustCustom)
 			if ctx.Err() != nil {
-				return
+				return 0
 			}
 			pressEnterToContinue(reader)
 		case "5":
 			runServiceMenu(ctx, reader, trustCustom)
 		case "0", "q", "Q", "exit":
 			fmt.Println("\n感谢使用 Antigravity 汉化工具，再见！")
-			return
+			return 0
 		default:
 			if choice != "" {
 				fmt.Println("\n[提示] 无效的选择，请重新输入。")
@@ -108,6 +129,7 @@ func RunMainMenuContext(ctx context.Context, version, overlaySource string, trus
 		}
 		clearScreen()
 	}
+	return 0
 }
 
 func runServiceMenu(ctx context.Context, reader *bufio.Reader, trustCustom bool) {

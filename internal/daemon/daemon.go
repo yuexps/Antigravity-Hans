@@ -17,6 +17,8 @@ type Options struct {
 	Version              string
 	AttachOnly           bool
 	WithProxy            bool
+	Updater              *cdp.UpdateCoordinator
+	OnUpdateRestart      func(exePath string)
 	PollInterval         time.Duration
 	RecoverPollInterval  time.Duration
 	RecoverWindow        time.Duration
@@ -79,19 +81,27 @@ func Run(ctx context.Context, targets []app.Config, overlaySource string, opts O
 }
 
 func run(ctx context.Context, targets []app.Config, overlaySource string, opts Options, controller *Controller) {
+	updater := opts.Updater
+	if updater == nil {
+		updater = cdp.NewUpdateCoordinator()
+	}
+	opts.Updater = updater
 	var wg sync.WaitGroup
 	for _, cfg := range targets {
 		wg.Go(func() {
-			s := Supervisor{Ops: &systemOps{ctx: ctx}, Controller: controller}
+			s := Supervisor{Ops: &systemOps{ctx: ctx, updater: updater}, Controller: controller}
 			s.RunTarget(ctx, cfg, overlaySource, opts)
 		})
 	}
 	wg.Wait()
+	if exe, ok := updater.ConsumeRestartExe(); ok && opts.OnUpdateRestart != nil {
+		opts.OnUpdateRestart(exe)
+	}
 }
 
 // RunTarget 使用实际系统操作监视一个目标。
 func RunTarget(ctx context.Context, cfg app.Config, overlaySource string, opts Options) {
-	s := Supervisor{Ops: &systemOps{ctx: ctx}}
+	s := Supervisor{Ops: &systemOps{ctx: ctx, updater: cdp.NewUpdateCoordinator()}}
 	s.RunTarget(ctx, cfg, overlaySource, opts)
 }
 
@@ -201,6 +211,19 @@ func (s Supervisor) RunTarget(ctx context.Context, cfg app.Config, overlaySource
 			watchCfg.Port = snap.CDPPort
 			report(PhaseWatching, snap)
 			result := ops.Watch(ctx, watchCfg, overlaySource, opts.Version)
+			if result.UpdateRestart {
+				if opts.Updater != nil {
+					opts.Updater.MarkRestarting(result.RestartExe)
+				}
+				if opts.OnUpdateRestart != nil {
+					if opts.Updater == nil {
+						opts.OnUpdateRestart(result.RestartExe)
+					} else if exe, ok := opts.Updater.ConsumeRestartExe(); ok {
+						opts.OnUpdateRestart(exe)
+					}
+				}
+				return
+			}
 			if ctx.Err() != nil {
 				return
 			}
@@ -434,9 +457,10 @@ func (s Supervisor) takeover(ctx context.Context, cfg app.Config, snap ProcSnaps
 	return nil
 }
 
-// 每个目标持有独立的系统操作实例，将退出请求绑定到刚核验的快照。
+// 每个目标持有独立的系统操作实例，将退出请求绑定到刚核验的快照；updater 在同一守护实例的各目标间共享。
 type systemOps struct {
 	ctx      context.Context
+	updater  *cdp.UpdateCoordinator
 	snapshot ProcSnapshot
 	lastExe  string
 }
@@ -449,9 +473,9 @@ func (o *systemOps) Inspect(cfg app.Config) ProcSnapshot {
 	}
 	return o.snapshot
 }
-func (*systemOps) Watch(ctx context.Context, cfg app.Config, source, version string) cdp.WatchResult {
+func (o *systemOps) Watch(ctx context.Context, cfg app.Config, source, version string) cdp.WatchResult {
 	var mu sync.Mutex
-	return cdp.WatchContext(ctx, cfg, source, version, make(map[string]bool), &mu)
+	return cdp.WatchContext(ctx, cfg, source, version, make(map[string]bool), &mu, o.updater)
 }
 func (o *systemOps) GracefulQuit(cfg app.Config) bool {
 	snap := o.snapshot

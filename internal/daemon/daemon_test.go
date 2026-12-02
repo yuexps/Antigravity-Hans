@@ -16,16 +16,17 @@ import (
 )
 
 type fakeOps struct {
-	t          *testing.T
-	cancel     context.CancelFunc
-	snaps      []ProcSnapshot
-	now        time.Time
-	calls      []string
-	lockDenied bool
-	quitFails  bool
-	watchExit  bool
-	watch      func(context.Context)
-	sleep      func(context.Context) bool
+	t               *testing.T
+	cancel          context.CancelFunc
+	snaps           []ProcSnapshot
+	now             time.Time
+	calls           []string
+	lockDenied      bool
+	quitFails       bool
+	watchExit       bool
+	watchRestartExe string
+	watch           func(context.Context)
+	sleep           func(context.Context) bool
 }
 
 func (f *fakeOps) AcquireLock(app.Config) (func(), bool) {
@@ -49,7 +50,11 @@ func (f *fakeOps) Watch(ctx context.Context, cfg app.Config, source, version str
 	if f.watch != nil {
 		f.watch(ctx)
 	}
-	return cdp.WatchResult{UserExited: f.watchExit}
+	return cdp.WatchResult{
+		UserExited:    f.watchExit,
+		UpdateRestart: f.watchRestartExe != "",
+		RestartExe:    f.watchRestartExe,
+	}
 }
 func (f *fakeOps) GracefulQuit(app.Config) bool {
 	f.calls = append(f.calls, "quit")
@@ -481,4 +486,32 @@ func controllerTestTarget(t *testing.T) (app.Config, ProcSnapshot) {
 		t.Fatal(err)
 	}
 	return cfg, ProcSnapshot{Running: true, MainPID: 42, MainExe: exe, StartedAt: time.Unix(10000, 0)}
+}
+
+func TestSupervisorExitsImmediatelyOnUpdateRestart(t *testing.T) {
+	cfg, ready := controllerTestTarget(t)
+	ready.CDPPort = 58002
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ops := &fakeOps{
+		t:               t,
+		cancel:          cancel,
+		snaps:           []ProcSnapshot{ready},
+		now:             ready.StartedAt,
+		watchRestartExe: "/opt/hans/antigravity-hans",
+	}
+	var gotExe string
+	Supervisor{Ops: ops}.RunTarget(ctx, cfg, "overlay", Options{
+		Version: "v-test",
+		OnUpdateRestart: func(exePath string) {
+			gotExe = exePath
+		},
+	})
+	if gotExe != "/opt/hans/antigravity-hans" {
+		t.Fatalf("expected restart callback with new exe, got %q", gotExe)
+	}
+	want := []string{"lock", "watch 58002", "unlock"}
+	if !slices.Equal(ops.calls, want) {
+		t.Fatalf("自更新热重启应立即释放锁退出，得到 %v", ops.calls)
+	}
 }
