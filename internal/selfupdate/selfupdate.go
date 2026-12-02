@@ -547,25 +547,6 @@ func verifyBinaryBuildInfoReader(r io.ReaderAt) error {
 	return nil
 }
 
-// CleanupStaleBackup 通过受限目录句柄清理上次 Windows 热更新遗留的普通 .old 备份文件（不跟随符号链接）。
-func CleanupStaleBackup(exeFn func() (string, error)) {
-	exePath, err := ResolveExecutable(exeFn)
-	if err != nil {
-		return
-	}
-	root, err := safeio.OpenDirectory(filepath.Dir(exePath))
-	if err != nil {
-		return
-	}
-	defer root.Close()
-	backupName := filepath.Base(exePath) + ".old"
-	info, err := root.Lstat(backupName)
-	if err != nil || !info.Mode().IsRegular() {
-		return
-	}
-	_ = root.Remove(backupName)
-}
-
 // StandaloneAttachArgs 构造单次动态监视热重启参数：保持附着现有调试端口、不重启 Antigravity。
 func StandaloneAttachArgs(cfg app.Config, trustExternal, trustCustom bool) []string {
 	flag := "--app"

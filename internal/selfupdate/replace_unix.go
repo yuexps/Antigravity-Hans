@@ -14,3 +14,6 @@ func replaceExecutableInRoot(root *os.Root, newName, targetName string) error {
 	}
 	return nil
 }
+
+// CleanupStaleBackup 在非 Windows 平台为空操作：Unix/macOS 采用原子 rename 替换，不生成 .old 备份，避免误删用户同名文件。
+func CleanupStaleBackup(func() (string, error)) {}

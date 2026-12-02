@@ -230,16 +230,17 @@ func TestHandleBridgeSelfUpdateEligibilityAndLifecycle(t *testing.T) {
 		t.Fatalf("expected canSelfUpdate=false with reason, got %+v", respRO)
 	}
 
-	// Watcher 自更新状态机：跨 watcher 共享进程级互斥（模拟 --daemon 同时监视普通版与 IDE），
-	// 并等待前端轮询读到 restarting 确认后再断开旧桥接。
-	var mu1, mu2 sync.Mutex
-	sharedCoord := newUpdateCoordinator()
-	w := newSessionWatcher(context.Background(), app.DefaultNormal(), "/* overlay */", "v0.5.5", make(map[string]bool), &mu1)
-	w.updater = sharedCoord
+	// Watcher 自更新状态机：同一守护周期共享显式传入的 UpdateCoordinator，独立 watcher 彼此隔离。
+	var mu1, mu2, mu3 sync.Mutex
+	sharedCoord := NewUpdateCoordinator()
+	w := newSessionWatcher(context.Background(), app.DefaultNormal(), "/* overlay */", "v0.5.5", make(map[string]bool), &mu1, sharedCoord)
 	w.restartGrace = 2 * time.Second
-	wIDE := newSessionWatcher(context.Background(), app.DefaultIDE(), "/* overlay */", "v0.5.5", make(map[string]bool), &mu2)
-	wIDE.updater = sharedCoord
+	wIDE := newSessionWatcher(context.Background(), app.DefaultIDE(), "/* overlay */", "v0.5.5", make(map[string]bool), &mu2, sharedCoord)
 	wIDE.restartGrace = 2 * time.Second
+	wIsolated := newSessionWatcher(context.Background(), app.DefaultNormal(), "/* overlay */", "v0.5.5", make(map[string]bool), &mu3)
+	if wIsolated.updater == sharedCoord {
+		t.Fatal("independent watcher must have its own UpdateCoordinator lifecycle")
+	}
 
 	var performCalls atomic.Int32
 	releaseVerify := make(chan struct{})

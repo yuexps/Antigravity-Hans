@@ -40,9 +40,9 @@ type bridgeSession struct {
 	cancel context.CancelFunc
 }
 
-// updateCoordinator 在整个进程内串行化所有 watcher 的自更新请求，
+// UpdateCoordinator 串行化同一生命周期内多个 watcher 的自更新请求，
 // 防止后台守护同时监视普通版与 IDE 时两个窗口并发下载替换同一二进制文件。
-type updateCoordinator struct {
+type UpdateCoordinator struct {
 	mu              sync.Mutex
 	running         bool
 	stage           string
@@ -52,11 +52,10 @@ type updateCoordinator struct {
 	restartingAcked bool
 }
 
-func newUpdateCoordinator() *updateCoordinator {
-	return &updateCoordinator{}
+// NewUpdateCoordinator 创建一个新的自更新协调器，由调用方按监视/守护生命周期持有并共享。
+func NewUpdateCoordinator() *UpdateCoordinator {
+	return &UpdateCoordinator{}
 }
-
-var defaultUpdateCoordinator = newUpdateCoordinator()
 
 type sessionWatcher struct {
 	cfg                 app.Config
@@ -72,7 +71,7 @@ type sessionWatcher struct {
 	exiting             bool
 	restarting          bool
 	restartExe          string
-	updater             *updateCoordinator
+	updater             *UpdateCoordinator
 	performUpdate       func(context.Context, selfupdate.Options) (selfupdate.Result, error)
 	restartGrace        time.Duration
 	injectedSet         map[string]bool
@@ -84,8 +83,14 @@ type sessionWatcher struct {
 	knownSubTargets     map[string]Target
 }
 
-func newSessionWatcher(parentCtx context.Context, cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex) *sessionWatcher {
+func newSessionWatcher(parentCtx context.Context, cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex, updater ...*UpdateCoordinator) *sessionWatcher {
 	ctx, cancel := context.WithCancel(parentCtx)
+	var coord *UpdateCoordinator
+	if len(updater) > 0 && updater[0] != nil {
+		coord = updater[0]
+	} else {
+		coord = NewUpdateCoordinator()
+	}
 	return &sessionWatcher{
 		cfg:                 cfg,
 		overlaySource:       overlaySource,
@@ -93,7 +98,7 @@ func newSessionWatcher(parentCtx context.Context, cfg app.Config, overlaySource,
 		mu:                  mu,
 		ctx:                 ctx,
 		cancel:              cancel,
-		updater:             defaultUpdateCoordinator,
+		updater:             coord,
 		performUpdate:       selfupdate.Perform,
 		restartGrace:        1500 * time.Millisecond,
 		injectedSet:         injectedSet,
@@ -134,8 +139,9 @@ type WatchResult struct {
 }
 
 // WatchContext 维持汉化注入，直到应用断开、用户退出监视、自更新热重启或调用方取消。
-func WatchContext(ctx context.Context, cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex) WatchResult {
-	w := newSessionWatcher(ctx, cfg, overlaySource, version, injectedSet, mu)
+// 可选传入共享的 *UpdateCoordinator（如后台守护跨目标串行化自更新）；未传时为本次监视创建独立实例。
+func WatchContext(ctx context.Context, cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex, updater ...*UpdateCoordinator) WatchResult {
+	w := newSessionWatcher(ctx, cfg, overlaySource, version, injectedSet, mu, updater...)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -681,6 +687,15 @@ func (w *sessionWatcher) beginRestart(exePath string) {
 	w.closeBrowserConn()
 }
 
+func (w *sessionWatcher) updateCoord() *UpdateCoordinator {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.updater == nil {
+		w.updater = NewUpdateCoordinator()
+	}
+	return w.updater
+}
+
 func (w *sessionWatcher) startSelfUpdate() bridgeResponse {
 	w.mu.Lock()
 	exitingOrRestarting := w.exiting || w.restarting
@@ -689,10 +704,7 @@ func (w *sessionWatcher) startSelfUpdate() bridgeResponse {
 		return bridgeResponse{OK: false, Error: "当前正在退出或重启汉化监视"}
 	}
 
-	coord := w.updater
-	if coord == nil {
-		coord = defaultUpdateCoordinator
-	}
+	coord := w.updateCoord()
 
 	coord.mu.Lock()
 	if coord.running {
@@ -780,10 +792,7 @@ func (w *sessionWatcher) startSelfUpdate() bridgeResponse {
 }
 
 func (w *sessionWatcher) getSelfUpdateStatus() bridgeResponse {
-	coord := w.updater
-	if coord == nil {
-		coord = defaultUpdateCoordinator
-	}
+	coord := w.updateCoord()
 	coord.mu.Lock()
 	stage := coord.stage
 	ver := coord.version

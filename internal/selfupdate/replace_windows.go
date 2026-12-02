@@ -5,6 +5,9 @@ package selfupdate
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+
+	"antigravity-hans/internal/safeio"
 )
 
 // replaceExecutableInRoot 在受限目录句柄内替换 Windows 可执行文件：
@@ -37,4 +40,23 @@ func replaceExecutableInRootWith(root *os.Root, newName, targetName string, rena
 		return fmt.Errorf("写入新程序失败（已回滚恢复旧程序）: %w", err)
 	}
 	return nil
+}
+
+// CleanupStaleBackup 通过受限目录句柄清理上次 Windows 热更新遗留的普通 .old 备份文件（不跟随符号链接）。
+func CleanupStaleBackup(exeFn func() (string, error)) {
+	exePath, err := ResolveExecutable(exeFn)
+	if err != nil {
+		return
+	}
+	root, err := safeio.OpenDirectory(filepath.Dir(exePath))
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	backupName := filepath.Base(exePath) + ".old"
+	info, err := root.Lstat(backupName)
+	if err != nil || !info.Mode().IsRegular() {
+		return
+	}
+	_ = root.Remove(backupName)
 }
