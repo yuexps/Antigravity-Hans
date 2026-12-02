@@ -18,6 +18,7 @@ import (
 	procnet "github.com/shirou/gopsutil/v4/net"
 
 	"antigravity-hans/internal/app"
+	"antigravity-hans/internal/safeio"
 	"antigravity-hans/resources"
 )
 
@@ -573,5 +574,181 @@ for (const [source, location, root, expected] of [
 	cmd.Stdin = strings.NewReader(string(sources))
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("renderer guard failed: %v\n%s", err, output)
+	}
+}
+
+func TestNormalAppPagePortParsing(t *testing.T) {
+	tests := []struct {
+		name     string
+		typ, url string
+		wantPort int
+		wantOK   bool
+	}{
+		{"internal https loopback with port", "page", "https://127.0.0.1:64728/c/abc", 64728, true},
+		{"localhost http dev server", "page", "http://localhost:8000/", 8000, true},
+		{"ipv6 loopback with port", "page", "http://[::1]:5173/app", 5173, true},
+		{"default https port", "page", "https://127.0.0.1/app", 443, true},
+		{"default http port", "page", "http://localhost/", 80, true},
+		{"empty target type allowed", "", "https://127.0.0.1:64728/", 64728, true},
+		{"splash data url has no tcp port", "page", "data:text/html,<html></html>", 0, false},
+		{"iframe rejected", "iframe", "https://127.0.0.1:64728/", 0, false},
+		{"other loopback rejected", "page", "http://127.0.0.2:8000/", 0, false},
+		{"external host rejected", "page", "https://github.com/yuexps/Antigravity-Hans", 0, false},
+		{"credentials rejected", "page", "http://user@127.0.0.1:8000/", 0, false},
+		{"invalid port rejected", "page", "http://127.0.0.1:70000/", 0, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			port, ok := normalAppPagePort(Target{Type: tt.typ, URL: tt.url})
+			if ok != tt.wantOK || port != tt.wantPort {
+				t.Fatalf("normalAppPagePort(%q, %q) = (%d, %v), want (%d, %v)", tt.typ, tt.url, port, ok, tt.wantPort, tt.wantOK)
+			}
+		})
+	}
+}
+
+func TestNormalAppListenerRequiresBundledProcessAncestry(t *testing.T) {
+	root := t.TempDir()
+	cfg := app.DefaultNormal()
+	var mainExe, serverExe string
+	if app.IsMac {
+		mainExe = filepath.Join(root, "Antigravity.app", "Contents", "MacOS", cfg.Exe)
+		serverExe = filepath.Join(root, "Antigravity.app", "Contents", "Resources", "bin", "language_server")
+	} else {
+		mainExe = filepath.Join(root, "Antigravity", cfg.Exe)
+		serverName := "language_server"
+		if app.IsWindows {
+			serverName += ".exe"
+		}
+		serverExe = filepath.Join(root, "Antigravity", "resources", "bin", serverName)
+	}
+	nodeExe := filepath.Join(root, "nodejs", "node.exe")
+	siblingExe := filepath.Join(root, "Antigravity-Evil", "server.exe")
+	agyName := "agy"
+	if app.IsWindows {
+		agyName += ".exe"
+	}
+	agyExe := filepath.Join(root, ".gemini", "bin", agyName)
+	for _, p := range []string{mainExe, serverExe, nodeExe, siblingExe, agyExe} {
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("test executable"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const debugPort, pagePort = 58321, 64728
+	baseConnections := []procnet.ConnectionStat{
+		{Status: "LISTEN", Laddr: procnet.Addr{IP: "127.0.0.1", Port: debugPort}, Pid: 100},
+		{Status: "LISTEN", Laddr: procnet.Addr{IP: "127.0.0.1", Port: pagePort}, Pid: 300},
+	}
+	baseProcesses := map[int32]ideAgentProcess{
+		100: {name: cfg.Exe, exe: mainExe},
+		200: {parent: 100, name: cfg.Exe, exe: mainExe},
+		300: {parent: 100, name: filepath.Base(serverExe), exe: serverExe},
+	}
+
+	tests := []struct {
+		name   string
+		change func([]procnet.ConnectionStat, map[int32]ideAgentProcess)
+		want   bool
+	}{
+		{"bundled language_server child of Antigravity", nil, true},
+		{"bundled language_server grandchild via helper", func(_ []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+			p := ps[300]
+			p.parent = 200
+			ps[300] = p
+		}, true},
+		{"main Antigravity process listening directly", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) {
+			cs[1].Pid = 100
+		}, true},
+		{"ipv6 loopback listener", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) {
+			cs[1].Laddr.IP = "::1"
+		}, true},
+		{"ipv4-mapped ipv6 loopback listener", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) {
+			cs[1].Laddr.IP = "::ffff:127.0.0.1"
+		}, true},
+		{"extra allowed agy child", func(_ []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+			ps[300] = ideAgentProcess{parent: 100, name: agyName, exe: agyExe}
+		}, true},
+		{"external local dev server (unrelated node.exe)", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+			ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+			cs[1].Pid = 400
+		}, false},
+		{"dev server spawned inside Antigravity terminal rejected by install root", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+			ps[400] = ideAgentProcess{parent: 300, name: "node.exe", exe: nodeExe}
+			cs[1].Pid = 400
+		}, false},
+		{"sibling prefix-collision directory rejected", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+			ps[400] = ideAgentProcess{parent: 100, name: "server.exe", exe: siblingExe}
+			cs[1].Pid = 400
+		}, false},
+		{"other Antigravity instance language_server rejected", func(_ []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+			p := ps[300]
+			p.parent = 999
+			ps[300] = p
+		}, false},
+		{"non-loopback 0.0.0.0 listener rejected", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) {
+			cs[1].Laddr.IP = "0.0.0.0"
+		}, false},
+		{"other loopback 127.0.0.2 listener rejected", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) {
+			cs[1].Laddr.IP = "127.0.0.2"
+		}, false},
+		{"non-LISTEN socket rejected", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) {
+			cs[1].Status = "ESTABLISHED"
+		}, false},
+		{"cyclic ancestry rejected", func(_ []procnet.ConnectionStat, ps map[int32]ideAgentProcess) {
+			ps[200] = ideAgentProcess{parent: 300, name: cfg.Exe, exe: mainExe}
+			ps[300] = ideAgentProcess{parent: 200, name: filepath.Base(serverExe), exe: serverExe}
+		}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			connections := append([]procnet.ConnectionStat(nil), baseConnections...)
+			processes := make(map[int32]ideAgentProcess, len(baseProcesses))
+			for pid, p := range baseProcesses {
+				processes[pid] = p
+			}
+			if tt.change != nil {
+				tt.change(connections, processes)
+			}
+			lookup := func(pid int32) (ideAgentProcess, bool) { p, ok := processes[pid]; return p, ok }
+			if got := trustedNormalAppPageOwner(connections, pagePort, debugPort, agyExe, cfg, lookup); got != tt.want {
+				t.Fatalf("trustedNormalAppPageOwner = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNormalAppInstallRootAndPathWithinDir(t *testing.T) {
+	root := t.TempDir()
+	macBundleContents := filepath.Join(root, "Antigravity.app", "Contents")
+	macMain := filepath.Join(macBundleContents, "MacOS", "Antigravity")
+	macServer := filepath.Join(macBundleContents, "Resources", "bin", "language_server")
+	if got := normalAppInstallRoot(macMain); !safeio.SamePath(got, macBundleContents) {
+		t.Fatalf("macOS installRoot = %q, want %q", got, macBundleContents)
+	}
+	if !pathWithinDir(macServer, macBundleContents) {
+		t.Fatalf("bundled macOS language_server should be within %q", macBundleContents)
+	}
+	if pathWithinDir(filepath.Join(root, "usr", "local", "bin", "node"), macBundleContents) {
+		t.Fatal("external binary must not match macOS installRoot")
+	}
+
+	flatRoot := filepath.Join(root, "Antigravity")
+	flatMain := filepath.Join(flatRoot, "antigravity")
+	if got := normalAppInstallRoot(flatMain + " (deleted)"); !safeio.SamePath(got, flatRoot) {
+		t.Fatalf("flat installRoot with (deleted) = %q, want %q", got, flatRoot)
+	}
+	if !pathWithinDir(filepath.Join(flatRoot, "resources", "bin", "language_server"), flatRoot) {
+		t.Fatal("bundled language_server should be within flatRoot")
+	}
+	if pathWithinDir(filepath.Join(root, "Antigravity-Other", "node"), flatRoot) {
+		t.Fatal("prefix-colliding sibling dir must not match flatRoot")
+	}
+	if pathWithinDir(flatRoot, flatRoot) {
+		t.Fatal("root directory itself must not match as a child file")
 	}
 }

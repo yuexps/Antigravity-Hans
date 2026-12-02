@@ -259,6 +259,9 @@ func (w *sessionWatcher) executeInjection(target Target, rawURL, triggerType str
 		if agentPort > 0 && !isTrustedIDEAgentFrameContext(w.ctx, target, w.cfg, agentPort) {
 			return
 		}
+		if agentPort == 0 && !isTrustedNormalAppPageContext(w.ctx, target, w.cfg) {
+			return
+		}
 		injected, isPermanent, err := ensureTargetInjectedContext(w.ctx, target, w.overlaySource, agentPort)
 		if injected {
 			w.mu.Lock()
@@ -384,7 +387,7 @@ func (w *sessionWatcher) inspectTargets() {
 		}
 		w.mu.Unlock()
 
-		if needBridge {
+		if needBridge && isTrustedNormalAppPageContext(w.ctx, t, w.cfg) {
 			w.startBridgeSession(t)
 		}
 		if !alreadyInjected && !isPending {
@@ -413,6 +416,18 @@ func (w *sessionWatcher) verifyInjectedTarget(target Target, agentPort int) {
 		delete(w.injectedSet, target.ID)
 		delete(w.knownSubTargets, target.ID)
 		w.mu.Unlock()
+		return
+	}
+	if agentPort == 0 && !isTrustedNormalAppPageContext(w.ctx, target, w.cfg) {
+		w.mu.Lock()
+		delete(w.injectedSet, target.ID)
+		delete(w.knownTopTargets, target.ID)
+		sess := w.bridgeSessions[target.ID]
+		delete(w.bridgeSessions, target.ID)
+		w.mu.Unlock()
+		if sess != nil {
+			sess.cancel()
+		}
 		return
 	}
 	fingerprint := overlay.Fingerprint(w.overlaySource)

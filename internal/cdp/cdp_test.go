@@ -1,6 +1,7 @@
 package cdp
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -294,11 +295,15 @@ func TestRunningNormalAppEndpoint(t *testing.T) {
 	matched := false
 	for _, target := range targets {
 		if isTargetPage(target.URL, normal.Name) {
-			matched = true
+			trusted := isTrustedNormalAppPageContext(context.Background(), target, normal)
+			t.Logf("target=%q url=%q trusted=%v", target.Title, target.URL, trusted)
+			if trusted && !strings.HasPrefix(strings.ToLower(target.URL), "data:") {
+				matched = true
+			}
 		}
 	}
 	if !matched {
-		t.Fatal("normal app has no matching application page")
+		t.Fatal("normal app has no trusted application page")
 	}
 	t.Logf("verified owned ordinary-app CDP endpoint on port %d", port)
 }
