@@ -105,22 +105,42 @@ func normalAppInstallRoot(mainExe string) string {
 	return dir
 }
 
-// pathWithinDir 判断 candidatePath 是否位于 rootDir 目录内部（防止前缀碰撞与父目录逃逸）。
+// pathWithinDir 基于文件系统目录身份（os.SameFile）判断 candidatePath 是否位于 rootDir 内部，
+// 防止字符串前缀碰撞、父目录逃逸以及 Windows NTFS 大小写敏感目录下的兄弟目录混淆。
 func pathWithinDir(candidatePath, rootDir string) bool {
+	return pathWithinDirWith(candidatePath, rootDir, os.Stat, os.SameFile)
+}
+
+func pathWithinDirWith(
+	candidatePath, rootDir string,
+	statFn func(string) (os.FileInfo, error),
+	sameFileFn func(os.FileInfo, os.FileInfo) bool,
+) bool {
 	candidate := cleanProcessExePath(candidatePath)
 	root := cleanProcessExePath(rootDir)
 	if candidate == "" || root == "" {
 		return false
 	}
-	if app.IsWindows {
-		candidate = strings.ToLower(candidate)
-		root = strings.ToLower(root)
-	}
-	rel, err := filepath.Rel(root, candidate)
-	if err != nil || rel == "" || rel == "." || rel == ".." {
+	rootInfo, err := statFn(root)
+	if err != nil || !rootInfo.IsDir() {
 		return false
 	}
-	return !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	candInfo, err := statFn(candidate)
+	if err != nil || sameFileFn(candInfo, rootInfo) {
+		return false
+	}
+	dir := filepath.Dir(candidate)
+	for depth := 0; depth < 128 && dir != ""; depth++ {
+		if dirInfo, err := statFn(dir); err == nil && sameFileFn(dirInfo, rootInfo) {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return false
 }
 
 type listenAddrKind int
@@ -162,7 +182,7 @@ type pageListener struct {
 }
 
 // trustedNormalAppPageOwner 校验桌面版回环页面的监听地址族与端口归属是否属于当前被调试的 Antigravity 实例自身
-// （主进程或其安装目录内派生的内部服务，如 language_server），拒绝内置浏览器中打开的本地开发预览页与跨地址族碰撞。
+// （主进程或其安装目录内派生的内部服务，如 language_server），拒绝内置浏览器中打开的本地开发预览页、跨地址族碰撞与通配监听冲突。
 func trustedNormalAppPageOwner(
 	connections []procnet.ConnectionStat,
 	endpoint normalAppEndpoint,
@@ -178,7 +198,7 @@ func trustedNormalAppPageOwner(
 	if host != "127.0.0.1" && host != "::1" && host != "localhost" {
 		return false
 	}
-	debugOwnerRoots := make(map[int32]string)
+	var debugListeners []pageListener
 	var pageListeners []pageListener
 	for _, conn := range connections {
 		if conn.Status != "LISTEN" {
@@ -190,22 +210,44 @@ func trustedNormalAppPageOwner(
 		}
 		switch int(conn.Laddr.Port) {
 		case debugPort:
-			if (kind != listenAddrLoopbackV4 && kind != listenAddrLoopbackV6) || conn.Pid <= 0 {
-				continue
-			}
-			p, ok := lookup(conn.Pid)
-			if ok && app.IsProcessMatch(p.name, p.exe, cfg) && app.IsExpectedExecutable(p.exe, cfg) && (!app.IsMac || app.IsMacMainExe(p.exe, cfg)) {
-				if root := normalAppInstallRoot(p.exe); root != "" {
-					debugOwnerRoots[conn.Pid] = root
-				}
+			// CDP 传输固定连接 127.0.0.1:<debugPort>，收集所有可能承接 IPv4 回环调试连接的监听项，
+			// 排除同号端口上不相关的 ::1 监听；若存在多个不同属主或未知属主的冲突监听则拒绝授权。
+			if kind == listenAddrLoopbackV4 || kind == listenAddrWildcardV4 || kind == listenAddrWildcardV6 {
+				debugListeners = append(debugListeners, pageListener{kind: kind, pid: conn.Pid})
 			}
 		case endpoint.port:
 			pageListeners = append(pageListeners, pageListener{kind: kind, pid: conn.Pid})
 		}
 	}
-	if len(debugOwnerRoots) == 0 {
+
+	var debugOwnerPID int32
+	var debugInstallRoot string
+	hasCanonicalDebugV4 := false
+	for _, ln := range debugListeners {
+		if ln.pid <= 0 {
+			return false
+		}
+		p, ok := lookup(ln.pid)
+		if !ok || !app.IsProcessMatch(p.name, p.exe, cfg) || !app.IsExpectedExecutable(p.exe, cfg) || (app.IsMac && !app.IsMacMainExe(p.exe, cfg)) {
+			return false
+		}
+		root := normalAppInstallRoot(p.exe)
+		if root == "" {
+			return false
+		}
+		if debugOwnerPID != 0 && debugOwnerPID != ln.pid {
+			return false
+		}
+		debugOwnerPID = ln.pid
+		debugInstallRoot = root
+		if ln.kind == listenAddrLoopbackV4 {
+			hasCanonicalDebugV4 = true
+		}
+	}
+	if !hasCanonicalDebugV4 || debugOwnerPID <= 0 || debugInstallRoot == "" {
 		return false
 	}
+
 	isTrustedPID := func(ownerPID int32) bool {
 		if ownerPID <= 0 {
 			return false
@@ -217,8 +259,8 @@ func trustedNormalAppPageOwner(
 		pid := ownerPID
 		seen := make(map[int32]bool)
 		for depth := 0; depth < 32 && pid > 0 && !seen[pid]; depth++ {
-			if installRoot, matched := debugOwnerRoots[pid]; matched {
-				return pathWithinDir(leaf.exe, installRoot) ||
+			if pid == debugOwnerPID {
+				return pathWithinDir(leaf.exe, debugInstallRoot) ||
 					(extraAllowedExe != "" && safeio.SamePath(leaf.exe, extraAllowedExe))
 			}
 			seen[pid] = true
@@ -233,27 +275,39 @@ func trustedNormalAppPageOwner(
 
 	switch host {
 	case "127.0.0.1":
+		// 除精确 IPv4 回环外，0.0.0.0 与双栈 :: 通配监听同样可能承接或干扰 127.0.0.1 连接；
+		// 仅与 127.0.0.1 互不重叠的纯 ::1 监听可安全忽略。
 		matched := 0
 		for _, ln := range pageListeners {
-			if ln.kind != listenAddrLoopbackV4 {
-				continue
+			switch ln.kind {
+			case listenAddrLoopbackV4:
+				if !isTrustedPID(ln.pid) {
+					return false
+				}
+				matched++
+			case listenAddrWildcardV4, listenAddrWildcardV6:
+				if !isTrustedPID(ln.pid) {
+					return false
+				}
 			}
-			if !isTrustedPID(ln.pid) {
-				return false
-			}
-			matched++
 		}
 		return matched > 0
 	case "::1":
+		// 除精确 ::1 回环外，:: 通配监听同样可能承接或干扰 ::1 连接；
+		// 仅与 ::1 互不重叠的 IPv4（127.0.0.1 / 0.0.0.0）监听可安全忽略。
 		matched := 0
 		for _, ln := range pageListeners {
-			if ln.kind != listenAddrLoopbackV6 {
-				continue
+			switch ln.kind {
+			case listenAddrLoopbackV6:
+				if !isTrustedPID(ln.pid) {
+					return false
+				}
+				matched++
+			case listenAddrWildcardV6:
+				if !isTrustedPID(ln.pid) {
+					return false
+				}
 			}
-			if !isTrustedPID(ln.pid) {
-				return false
-			}
-			matched++
 		}
 		return matched > 0
 	case "localhost":
@@ -261,8 +315,7 @@ func trustedNormalAppPageOwner(
 		// 要求至少存在一个受信任的标准回环监听，且同端口不存在任何不可信的回环/通配监听。
 		matchedCanonical := 0
 		for _, ln := range pageListeners {
-			trusted := isTrustedPID(ln.pid)
-			if !trusted {
+			if !isTrustedPID(ln.pid) {
 				return false
 			}
 			if ln.kind == listenAddrLoopbackV4 || ln.kind == listenAddrLoopbackV6 {

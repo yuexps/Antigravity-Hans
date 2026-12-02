@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 	procnet "github.com/shirou/gopsutil/v4/net"
@@ -738,6 +739,50 @@ func TestNormalAppListenerRequiresBundledProcessAncestry(t *testing.T) {
 			ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
 			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "::1", Port: pagePort}, Pid: 400})
 		}, true},
+		{"trusted ipv4 plus untrusted 0.0.0.0 wildcard rejected for 127.0.0.1 url", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "0.0.0.0", Port: pagePort}, Pid: 400})
+		}, false},
+		{"trusted ipv4 plus untrusted :: wildcard rejected for 127.0.0.1 url", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "::", Port: pagePort}, Pid: 400})
+		}, false},
+		{"trusted ipv4 plus unknown pid 0.0.0.0 wildcard rejected for 127.0.0.1 url", "127.0.0.1", func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "0.0.0.0", Port: pagePort}, Pid: 0})
+		}, false},
+		{"trusted ::1 plus untrusted 127.0.0.1 listener still allows explicit ::1 url", "::1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			cs[1].Laddr.IP = "::1"
+			ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "127.0.0.1", Port: pagePort}, Pid: 400})
+		}, true},
+		{"trusted ::1 plus untrusted 0.0.0.0 wildcard still allows explicit ::1 url", "::1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			cs[1].Laddr.IP = "::1"
+			ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "0.0.0.0", Port: pagePort}, Pid: 400})
+		}, true},
+		{"trusted ::1 plus untrusted :: wildcard rejected for ::1 url", "::1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			cs[1].Laddr.IP = "::1"
+			ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "::", Port: pagePort}, Pid: 400})
+		}, false},
+		{"second Antigravity instance on ::1 debug port not trusted as current IPv4 debug owner", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			ps[500] = ideAgentProcess{name: cfg.Exe, exe: mainExe}
+			ps[501] = ideAgentProcess{parent: 500, name: filepath.Base(serverExe), exe: serverExe}
+			cs[1].Pid = 501
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "::1", Port: debugPort}, Pid: 500})
+		}, false},
+		{"current IPv4 debug owner still trusted when second instance binds ::1 debug port", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			ps[500] = ideAgentProcess{name: cfg.Exe, exe: mainExe}
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "::1", Port: debugPort}, Pid: 500})
+		}, true},
+		{"ambiguous two instances on 127.0.0.1 debug port rejected", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			ps[500] = ideAgentProcess{name: cfg.Exe, exe: mainExe}
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "127.0.0.1", Port: debugPort}, Pid: 500})
+		}, false},
+		{"ambiguous wildcard listener on debug port rejected", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+			ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+			return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "0.0.0.0", Port: debugPort}, Pid: 400})
+		}, false},
 		{"single trusted ipv4 listener allows localhost url", "localhost", nil, true},
 		{"extra allowed agy child", "127.0.0.1", func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
 			ps[300] = ideAgentProcess{parent: 100, name: agyName, exe: agyExe}
@@ -802,41 +847,130 @@ func TestNormalAppListenerRequiresBundledProcessAncestry(t *testing.T) {
 	}
 }
 
+type fakeDirFileInfo struct {
+	name  string
+	isDir bool
+	id    string
+}
+
+func (f fakeDirFileInfo) Name() string { return f.name }
+func (f fakeDirFileInfo) Size() int64  { return 0 }
+func (f fakeDirFileInfo) Mode() os.FileMode {
+	if f.isDir {
+		return os.ModeDir | 0o755
+	}
+	return 0o644
+}
+func (f fakeDirFileInfo) ModTime() time.Time { return time.Time{} }
+func (f fakeDirFileInfo) IsDir() bool        { return f.isDir }
+func (f fakeDirFileInfo) Sys() interface{}   { return f.id }
+
 func TestNormalAppInstallRootAndPathWithinDir(t *testing.T) {
 	root := t.TempDir()
 	macBundleContents := filepath.Join(root, "Antigravity.app", "Contents")
 	macMain := filepath.Join(macBundleContents, "MacOS", "Antigravity")
 	macServer := filepath.Join(macBundleContents, "Resources", "bin", "language_server")
+	extNode := filepath.Join(root, "usr", "local", "bin", "node")
+	flatRoot := filepath.Join(root, "Antigravity")
+	flatMain := filepath.Join(flatRoot, "antigravity")
+	flatServer := filepath.Join(flatRoot, "resources", "bin", "language_server")
+	siblingNode := filepath.Join(root, "Antigravity-Other", "node")
+	for _, f := range []string{macMain, macServer, extNode, flatMain, flatServer, siblingNode} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("bin"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	if got := normalAppInstallRoot(macMain); !safeio.SamePath(got, macBundleContents) {
 		t.Fatalf("macOS installRoot = %q, want %q", got, macBundleContents)
 	}
 	if !pathWithinDir(macServer, macBundleContents) {
 		t.Fatalf("bundled macOS language_server should be within %q", macBundleContents)
 	}
-	if pathWithinDir(filepath.Join(root, "usr", "local", "bin", "node"), macBundleContents) {
+	if pathWithinDir(extNode, macBundleContents) {
 		t.Fatal("external binary must not match macOS installRoot")
 	}
 
-	flatRoot := filepath.Join(root, "Antigravity")
-	flatMain := filepath.Join(flatRoot, "antigravity")
 	if got := normalAppInstallRoot(flatMain + " (deleted)"); !safeio.SamePath(got, flatRoot) {
 		t.Fatalf("flat installRoot with (deleted) = %q, want %q", got, flatRoot)
 	}
-	if !pathWithinDir(filepath.Join(flatRoot, "resources", "bin", "language_server"), flatRoot) {
+	if !pathWithinDir(flatServer, flatRoot) {
 		t.Fatal("bundled language_server should be within flatRoot")
 	}
-	if pathWithinDir(filepath.Join(root, "Antigravity-Other", "node"), flatRoot) {
+	if pathWithinDir(siblingNode, flatRoot) {
 		t.Fatal("prefix-colliding sibling dir must not match flatRoot")
 	}
 	if pathWithinDir(flatRoot, flatRoot) {
 		t.Fatal("root directory itself must not match as a child file")
 	}
+
+	// 大小写敏感目录场景（通过文件系统身份比对）：仅大小写不同的兄弟目录必须被拒绝。
+	caseParent := filepath.Join(root, "case-parent")
+	upperDir := filepath.Join(caseParent, "Antigravity")
+	lowerDir := filepath.Join(caseParent, "antigravity")
+	lowerExe := filepath.Join(lowerDir, "server.exe")
+	upperExe := filepath.Join(upperDir, "resources", "language_server.exe")
+	nodes := map[string]fakeDirFileInfo{
+		filepath.Clean(caseParent):             {name: "case-parent", isDir: true, id: "id-parent"},
+		filepath.Clean(upperDir):               {name: "Antigravity", isDir: true, id: "id-upper"},
+		filepath.Clean(filepath.Dir(upperExe)): {name: "resources", isDir: true, id: "id-upper-res"},
+		filepath.Clean(upperExe):               {name: "language_server.exe", isDir: false, id: "id-upper-exe"},
+		filepath.Clean(lowerDir):               {name: "antigravity", isDir: true, id: "id-lower"},
+		filepath.Clean(lowerExe):               {name: "server.exe", isDir: false, id: "id-lower-exe"},
+	}
+	fakeStat := func(p string) (os.FileInfo, error) {
+		info, ok := nodes[filepath.Clean(p)]
+		if !ok {
+			return nil, os.ErrNotExist
+		}
+		return info, nil
+	}
+	fakeSame := func(a, b os.FileInfo) bool {
+		return a.Sys() == b.Sys()
+	}
+	if !pathWithinDirWith(upperExe, upperDir, fakeStat, fakeSame) {
+		t.Fatal("expected binary inside matching-identity install root accepted")
+	}
+	if pathWithinDirWith(lowerExe, upperDir, fakeStat, fakeSame) {
+		t.Fatal("case-different sibling directory with distinct filesystem identity must be rejected")
+	}
+
+	// 在原生支持大小写敏感目录的真实文件系统（Linux，或开启了 NTFS 大小写敏感的 Windows）上再做实盘验证。
+	realCaseParent := filepath.Join(root, "real-case-parent")
+	if err := os.MkdirAll(realCaseParent, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if app.IsWindows {
+		_ = exec.Command("fsutil", "file", "setCaseSensitiveInfo", realCaseParent, "enable").Run()
+	}
+	realUpper := filepath.Join(realCaseParent, "Antigravity")
+	realLower := filepath.Join(realCaseParent, "antigravity")
+	if err := os.MkdirAll(realUpper, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(realLower, 0o700)
+	uInfo, uErr := os.Stat(realUpper)
+	lInfo, lErr := os.Stat(realLower)
+	if uErr == nil && lErr == nil && !os.SameFile(uInfo, lInfo) {
+		realLowerExe := filepath.Join(realLower, "evil")
+		if err := os.WriteFile(realLowerExe, []byte("evil"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if pathWithinDir(realLowerExe, realUpper) {
+			t.Fatal("real case-sensitive sibling directory must not pass pathWithinDir")
+		}
+	}
 }
 
-func TestWatcherRevokesBridgeAndScriptsWhenTargetBecomesNonCandidateOrUntrusted(t *testing.T) {
-	var removedScriptsMu sync.Mutex
-	var removedScripts []string
+func TestWatcherRevokesBridgeAndRestoresWithoutSessionScopedNewDocScripts(t *testing.T) {
+	var sessionCount atomic.Int32
+	var addNewDocCount atomic.Int32
 	var restored atomic.Bool
+	var installed atomic.Bool
+
 	upgrader := websocket.Upgrader{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := upgrader.Upgrade(w, r, nil)
@@ -844,6 +978,10 @@ func TestWatcherRevokesBridgeAndScriptsWhenTargetBecomesNonCandidateOrUntrusted(
 			return
 		}
 		defer conn.Close()
+		sessionCount.Add(1)
+		// 每个 CDP WebSocket 会话维护独立的新文档脚本注册表，模拟 Chromium PageHandler 语义。
+		sessionScripts := make(map[string]bool)
+		nextID := 0
 		for {
 			var cmd struct {
 				ID     int64                  `json:"id"`
@@ -856,23 +994,29 @@ func TestWatcherRevokesBridgeAndScriptsWhenTargetBecomesNonCandidateOrUntrusted(
 			result := map[string]interface{}{}
 			switch cmd.Method {
 			case "Page.addScriptToEvaluateOnNewDocument":
-				result["identifier"] = "script-42"
+				addNewDocCount.Add(1)
+				nextID++
+				id := fmt.Sprintf("sess-%d", nextID)
+				sessionScripts[id] = true
+				result["identifier"] = id
 			case "Page.removeScriptToEvaluateOnNewDocument":
 				if id, ok := cmd.Params["identifier"].(string); ok {
-					removedScriptsMu.Lock()
-					removedScripts = append(removedScripts, id)
-					removedScriptsMu.Unlock()
+					delete(sessionScripts, id)
 				}
 			case "Runtime.evaluate":
 				expr, _ := cmd.Params["expression"].(string)
-				if strings.Contains(expr, "__antigravityZhExitAndRestore") {
+				switch {
+				case strings.Contains(expr, "__antigravityZhExitAndRestore"):
 					restored.Store(true)
-					result["result"] = map[string]interface{}{"value": true}
-				} else if cmd.Params["returnByValue"] == true {
-					value := !strings.Contains(expr, "Cleanup") && restored.Load()
+					installed.Store(false)
+					result["result"] = map[string]interface{}{"value": "restored"}
+				case strings.Contains(expr, "location.href") && cmd.Params["returnByValue"] == true:
+					result["result"] = map[string]interface{}{"value": "https://127.0.0.1:64728/c/abc"}
+				case cmd.Params["returnByValue"] == true:
+					value := !strings.Contains(expr, "Cleanup") && installed.Load()
 					result["result"] = map[string]interface{}{"value": value}
-				} else {
-					restored.Store(true)
+				default:
+					installed.Store(true)
 				}
 			}
 			if conn.WriteJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
@@ -891,20 +1035,23 @@ func TestWatcherRevokesBridgeAndScriptsWhenTargetBecomesNonCandidateOrUntrusted(
 		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t1", debugPort),
 	}
 
-	// 1. 确认 ensureTargetInjectedContext 返回注册的 script identifier
-	injected, _, scriptIDs, err := ensureTargetInjectedContext(context.Background(), target, "/* overlay */", 0)
-	if err != nil || !injected || len(scriptIDs) != 1 || scriptIDs[0] != "script-42" {
-		t.Fatalf("expected scriptIDs=[script-42], got injected=%v scriptIDs=%v err=%v", injected, scriptIDs, err)
+	// 1. 桌面回环页绝不应在短连接上注册 Page.addScriptToEvaluateOnNewDocument（防止跨会话不可撤销残留）
+	res, err := ensureTargetInjectedWithOptions(context.Background(), target, "/* overlay */", injectOptions{persistNewDoc: false})
+	if err != nil || !res.injected {
+		t.Fatalf("ensureTargetInjectedWithOptions failed: res=%+v err=%v", res, err)
+	}
+	if addNewDocCount.Load() != 0 {
+		t.Fatalf("expected 0 Page.addScriptToEvaluateOnNewDocument registrations for watcher injection, got %d", addNewDocCount.Load())
 	}
 
-	// 2. 目标导航到非候选外部网站时，Target.targetInfoChanged 必须立即取消桥接、清空状态、移除新文档脚本并恢复原文
+	// 2. 目标导航到非候选外部网站时，Target.targetInfoChanged 必须立即取消桥接、清空状态并恢复原文
 	var mu sync.Mutex
 	w := newSessionWatcher(context.Background(), app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}, "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
 	sessCtx, sessCancel := context.WithCancel(context.Background())
 	w.injectedSet["t1"] = true
 	w.knownTopTargets["t1"] = target
-	w.bridgeSessions["t1"] = &bridgeSession{cancel: sessCancel}
-	w.newDocScripts["t1"] = []string{"script-42"}
+	w.latestTargets["t1"] = target
+	w.bridgeSessions["t1"] = &bridgeSession{cancel: sessCancel, authorizedOrigin: "https://127.0.0.1:64728"}
 	restored.Store(false)
 
 	notifPayload, _ := json.Marshal(map[string]interface{}{
@@ -924,58 +1071,483 @@ func TestWatcherRevokesBridgeAndScriptsWhenTargetBecomesNonCandidateOrUntrusted(
 	if sessCtx.Err() == nil {
 		t.Fatal("existing bridge session must be cancelled when target navigates to non-candidate URL")
 	}
-	if w.injectedSet["t1"] || w.knownTopTargets["t1"].ID != "" || w.bridgeSessions["t1"] != nil || len(w.newDocScripts["t1"]) != 0 {
-		t.Fatal("tracked target state must be cleared on non-candidate navigation")
-	}
-	removedScriptsMu.Lock()
-	gotRemoved := append([]string(nil), removedScripts...)
-	removedScriptsMu.Unlock()
-	if len(gotRemoved) != 1 || gotRemoved[0] != "script-42" {
-		t.Fatalf("expected Page.removeScriptToEvaluateOnNewDocument(script-42), got %v", gotRemoved)
+	if w.injectedSet["t1"] || w.knownTopTargets["t1"].ID != "" || w.bridgeSessions["t1"] != nil || len(w.pendingRestores) != 0 {
+		t.Fatalf("tracked target state and pending restores must be cleared after confirmed restore: injected=%v knownTop=%+v bridge=%v pending=%+v restored=%v sessions=%d",
+			w.injectedSet["t1"], w.knownTopTargets["t1"], w.bridgeSessions["t1"] != nil, w.pendingRestores, restored.Load(), sessionCount.Load())
 	}
 	if !restored.Load() {
 		t.Fatal("expected restoreTargetExpression evaluated on revoked target")
 	}
 
-	// 3. 目标仍为回环 URL 但端口失去信任时，verifyInjectedTarget 必须撤销桥接、移除脚本并恢复原文
+	// 3. 目标仍为回环 URL 但端口失去信任时，verifyInjectedTarget 必须撤销桥接并恢复原文
 	sessCtx2, sessCancel2 := context.WithCancel(context.Background())
-	w.injectedSet["t1"] = true
-	w.knownTopTargets["t1"] = target
-	w.bridgeSessions["t1"] = &bridgeSession{cancel: sessCancel2}
-	w.newDocScripts["t1"] = []string{"script-99"}
-	restored.Store(false)
-	removedScriptsMu.Lock()
-	removedScripts = nil
-	removedScriptsMu.Unlock()
-
 	untrusted := target
 	untrusted.URL = "http://127.0.0.1:1/"
-	w.verifyInjectedTarget(untrusted, 0)
+	w.injectedSet["t1"] = true
+	w.knownTopTargets["t1"] = untrusted
+	w.latestTargets["t1"] = untrusted
+	w.bridgeSessions["t1"] = &bridgeSession{cancel: sessCancel2, authorizedOrigin: "http://127.0.0.1:1"}
+	seq := w.targetSeq["t1"]
+	restored.Store(false)
+
+	w.verifyInjectedTarget(untrusted, 0, seq)
 
 	if sessCtx2.Err() == nil {
 		t.Fatal("bridge session must be cancelled when trust is revoked in verifyInjectedTarget")
 	}
-	if w.injectedSet["t1"] || w.knownTopTargets["t1"].ID != "" || w.bridgeSessions["t1"] != nil || len(w.newDocScripts["t1"]) != 0 {
+	if w.injectedSet["t1"] || w.knownTopTargets["t1"].ID != "" || w.bridgeSessions["t1"] != nil {
 		t.Fatal("tracked target state must be cleared when trust is revoked")
-	}
-	removedScriptsMu.Lock()
-	gotRemoved2 := append([]string(nil), removedScripts...)
-	removedScriptsMu.Unlock()
-	if len(gotRemoved2) != 1 || gotRemoved2[0] != "script-99" {
-		t.Fatalf("expected Page.removeScriptToEvaluateOnNewDocument(script-99), got %v", gotRemoved2)
 	}
 	if !restored.Load() {
 		t.Fatal("expected restoreTargetExpression evaluated when trust is revoked")
 	}
 }
 
-func TestWatcherRecoversHistoricalNewDocScriptsAcrossRestart(t *testing.T) {
-	var removedMu sync.Mutex
-	var removed []string
+func TestBridgeSessionScopedToVerifiedExecutionContextAndRevokedOnDataNav(t *testing.T) {
+	var bindingCtxIDsMu sync.Mutex
+	var bindingCtxIDs []int64
+	var resolvedCtxIDsMu sync.Mutex
+	var resolvedCtxIDs []int64
+	var resolvedReqIDs []string
+	var installedInCtx2 atomic.Bool
+
+	bridgeAuthorized1 := make(chan struct{})
+	bridgeAuthorized2 := make(chan struct{})
+	var auth1Once, auth2Once sync.Once
+	triggerFrameNav := make(chan struct{})
+	triggerReloadCtx2 := make(chan struct{})
+	sendUnauthorizedBinding := make(chan struct{})
+	sendAuthorizedBinding := make(chan struct{})
+	sendStaleBindingAfterNav := make(chan struct{})
+	var currentHref atomic.Value
+	currentHref.Store("https://127.0.0.1:64728/c/1")
+
+	upgrader := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		var writeMu sync.Mutex
+		writeJSON := func(v interface{}) error {
+			writeMu.Lock()
+			defer writeMu.Unlock()
+			return conn.WriteJSON(v)
+		}
+
+		go func() {
+			select {
+			case <-sendUnauthorizedBinding:
+				// 模拟 iframe / 未授权上下文 (ctx 99) 调用桥接
+				_ = writeJSON(map[string]interface{}{
+					"method": "Runtime.bindingCalled",
+					"params": map[string]interface{}{
+						"name":               bridgeBindingName,
+						"payload":            `{"id":"unauth-1","action":"getStatus"}`,
+						"executionContextId": 99,
+					},
+				})
+			case <-r.Context().Done():
+				return
+			}
+			select {
+			case <-sendAuthorizedBinding:
+				_ = writeJSON(map[string]interface{}{
+					"method": "Runtime.bindingCalled",
+					"params": map[string]interface{}{
+						"name":               bridgeBindingName,
+						"payload":            `{"id":"auth-1","action":"getStatus"}`,
+						"executionContextId": 1,
+					},
+				})
+			case <-r.Context().Done():
+				return
+			}
+			select {
+			case <-triggerFrameNav:
+				_ = writeJSON(map[string]interface{}{
+					"method": "Page.frameNavigated",
+					"params": map[string]interface{}{
+						"frame": map[string]interface{}{"id": "MAIN-FRAME", "url": "https://127.0.0.1:64728/c/2"},
+					},
+				})
+			case <-r.Context().Done():
+				return
+			}
+			select {
+			case <-sendStaleBindingAfterNav:
+				_ = writeJSON(map[string]interface{}{
+					"method": "Runtime.bindingCalled",
+					"params": map[string]interface{}{
+						"name":               bridgeBindingName,
+						"payload":            `{"id":"stale-after-nav","action":"getStatus"}`,
+						"executionContextId": 1,
+					},
+				})
+			case <-r.Context().Done():
+				return
+			}
+			select {
+			case <-triggerReloadCtx2:
+				currentHref.Store("https://127.0.0.1:64728/c/2")
+				_ = writeJSON(map[string]interface{}{
+					"method": "Runtime.executionContextsCleared",
+					"params": map[string]interface{}{},
+				})
+				_ = writeJSON(map[string]interface{}{
+					"method": "Runtime.executionContextCreated",
+					"params": map[string]interface{}{
+						"context": map[string]interface{}{
+							"id":      2,
+							"origin":  "https://127.0.0.1:64728",
+							"auxData": map[string]interface{}{"isDefault": true, "frameId": "MAIN-FRAME"},
+						},
+					},
+				})
+			case <-r.Context().Done():
+				return
+			}
+		}()
+
+		for {
+			var cmd struct {
+				ID     int64                  `json:"id"`
+				Method string                 `json:"method"`
+				Params map[string]interface{} `json:"params"`
+			}
+			if conn.ReadJSON(&cmd) != nil {
+				return
+			}
+			result := map[string]interface{}{}
+			switch cmd.Method {
+			case "Page.getFrameTree":
+				result["frameTree"] = map[string]interface{}{
+					"frame": map[string]interface{}{"id": "MAIN-FRAME", "url": currentHref.Load().(string)},
+				}
+			case "Runtime.enable":
+				// 模拟真实 Chromium：同步回放主帧默认上下文与一个子 iframe 上下文
+				_ = writeJSON(map[string]interface{}{
+					"method": "Runtime.executionContextCreated",
+					"params": map[string]interface{}{
+						"context": map[string]interface{}{
+							"id":      99,
+							"origin":  "http://127.0.0.1:8000",
+							"auxData": map[string]interface{}{"isDefault": true, "frameId": "IFRAME-99"},
+						},
+					},
+				})
+				_ = writeJSON(map[string]interface{}{
+					"method": "Runtime.executionContextCreated",
+					"params": map[string]interface{}{
+						"context": map[string]interface{}{
+							"id":      1,
+							"origin":  "https://127.0.0.1:64728",
+							"auxData": map[string]interface{}{"isDefault": true, "frameId": "MAIN-FRAME"},
+						},
+					},
+				})
+			case "Runtime.addBinding":
+				if id, ok := parseCDPInt64(cmd.Params["executionContextId"]); ok {
+					bindingCtxIDsMu.Lock()
+					bindingCtxIDs = append(bindingCtxIDs, id)
+					bindingCtxIDsMu.Unlock()
+				}
+			case "Runtime.evaluate":
+				expr, _ := cmd.Params["expression"].(string)
+				ctxID, _ := parseCDPInt64(cmd.Params["contextId"])
+				switch {
+				case strings.Contains(expr, "location.href"):
+					result["result"] = map[string]interface{}{"value": currentHref.Load().(string)}
+				case strings.Contains(expr, "__antigravityHansBridgeAvailable"):
+					if ctxID == 1 {
+						auth1Once.Do(func() { close(bridgeAuthorized1) })
+					} else if ctxID == 2 {
+						auth2Once.Do(func() { close(bridgeAuthorized2) })
+					}
+				case strings.Contains(expr, "__antigravityHansBridgeResolve"):
+					resolvedCtxIDsMu.Lock()
+					resolvedCtxIDs = append(resolvedCtxIDs, ctxID)
+					resolvedReqIDs = append(resolvedReqIDs, expr)
+					resolvedCtxIDsMu.Unlock()
+				case cmd.Params["returnByValue"] == true:
+					val := ctxID == 1 || (ctxID == 2 && installedInCtx2.Load())
+					result["result"] = map[string]interface{}{"value": val}
+				default:
+					if ctxID == 2 {
+						installedInCtx2.Store(true)
+					}
+				}
+			}
+			if writeJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	debugPort := serverPort(srv)
+	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
+	var mu sync.Mutex
+	w := newSessionWatcher(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
+	defer func() {
+		w.cancel()
+		w.wg.Wait()
+	}()
+	w.trustNormalPage = func(_ context.Context, target Target, _ app.Config) bool {
+		return strings.Contains(target.URL, ":64728/")
+	}
+	target := Target{
+		ID:                   "t-bridge",
+		Type:                 "page",
+		URL:                  "https://127.0.0.1:64728/c/1",
+		DebugPort:            debugPort,
+		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t-bridge", debugPort),
+	}
+	w.injectedSet["t-bridge"] = true
+	w.latestTargets["t-bridge"] = target
+	w.startBridgeSession(target, 0)
+
+	select {
+	case <-bridgeAuthorized1:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for bridge authorization on context 1")
+	}
+
+	// 发送未授权 iframe 上下文 (ctx 99) 请求，随后发送已授权上下文 (ctx 1) 请求
+	close(sendUnauthorizedBinding)
+	close(sendAuthorizedBinding)
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		resolvedCtxIDsMu.Lock()
+		n := len(resolvedReqIDs)
+		resolvedCtxIDsMu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	resolvedCtxIDsMu.Lock()
+	if len(resolvedReqIDs) != 1 || resolvedCtxIDs[0] != 1 || !strings.Contains(resolvedReqIDs[0], `"auth-1"`) {
+		t.Fatalf("expected only authorized ctx 1 resolved, got ctxs=%v exprs=%v", resolvedCtxIDs, resolvedReqIDs)
+	}
+	resolvedCtxIDsMu.Unlock()
+
+	// 触发主帧导航 -> 立即吊销 ctx 1 授权 -> 之后来自 ctx 1 的请求必须被忽略
+	close(triggerFrameNav)
+	time.Sleep(30 * time.Millisecond)
+	close(sendStaleBindingAfterNav)
+	time.Sleep(30 * time.Millisecond)
+
+	// 模拟同源可信刷新产生新上下文 ctx 2 -> 应自动在新上下文重新核验、重新注入并授权 ctx 2
+	close(triggerReloadCtx2)
+	select {
+	case <-bridgeAuthorized2:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for re-injection & re-authorization on reloaded context 2")
+	}
+	if !installedInCtx2.Load() {
+		t.Fatal("expected overlay re-injected into reloaded trusted context 2")
+	}
+	resolvedCtxIDsMu.Lock()
+	for _, expr := range resolvedReqIDs {
+		if strings.Contains(expr, "unauth-1") || strings.Contains(expr, "stale-after-nav") {
+			t.Fatalf("unauthorized or post-navigation binding was erroneously resolved: %s", expr)
+		}
+	}
+	resolvedCtxIDsMu.Unlock()
+
+	bindingCtxIDsMu.Lock()
+	if len(bindingCtxIDs) < 2 || bindingCtxIDs[0] != 1 || bindingCtxIDs[1] != 2 {
+		t.Fatalf("expected Runtime.addBinding scoped to [1, 2], got %v", bindingCtxIDs)
+	}
+	bindingCtxIDsMu.Unlock()
+
+	// 主窗口导航到 data:text/html 时必须立即同步吊销桥接会话
+	w.mu.Lock()
+	sessBeforeData := w.bridgeSessions["t-bridge"]
+	w.mu.Unlock()
+	if sessBeforeData == nil {
+		t.Fatal("expected active bridge session before data: navigation")
+	}
+	dataNav, _ := json.Marshal(map[string]interface{}{
+		"method": "Target.targetInfoChanged",
+		"params": map[string]interface{}{
+			"targetInfo": map[string]interface{}{
+				"targetId": "t-bridge",
+				"type":     "page",
+				"title":    "Splash",
+				"url":      "data:text/html,<html></html>",
+			},
+		},
+	})
+	w.handleNotification(dataNav)
+	w.mu.Lock()
+	sessAfterData := w.bridgeSessions["t-bridge"]
+	w.mu.Unlock()
+	if sessAfterData != nil || sessBeforeData.isAuthorized(2) {
+		t.Fatal("bridge session must be immediately revoked and removed when navigating to data:text/html")
+	}
+}
+
+func TestWatcherIgnoresStaleAsyncNavCallbacksAndStaleInspectSnapshots(t *testing.T) {
+	nav1Entered := make(chan struct{})
+	releaseNav1 := make(chan struct{})
+	var nav1Once sync.Once
+
 	var restored atomic.Bool
+	var injectedURLsMu sync.Mutex
+	var injectedURLs []string
+	var listEntered = make(chan struct{})
+	var releaseList = make(chan struct{})
+	var listOnce sync.Once
+
+	upgrader := websocket.Upgrader{}
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/json/list" {
+			listOnce.Do(func() { close(listEntered) })
+			select {
+			case <-releaseList:
+			case <-r.Context().Done():
+				return
+			}
+			_ = json.NewEncoder(w).Encode([]Target{{
+				ID:                   "t-snap",
+				Type:                 "page",
+				URL:                  "https://127.0.0.1:64728/old-snapshot",
+				WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t-snap", serverPort(srv)),
+			}})
+			return
+		}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			var cmd struct {
+				ID     int64                  `json:"id"`
+				Method string                 `json:"method"`
+				Params map[string]interface{} `json:"params"`
+			}
+			if conn.ReadJSON(&cmd) != nil {
+				return
+			}
+			result := map[string]interface{}{}
+			if cmd.Method == "Runtime.evaluate" {
+				expr, _ := cmd.Params["expression"].(string)
+				if strings.Contains(expr, "__antigravityZhExitAndRestore") {
+					restored.Store(true)
+					result["result"] = map[string]interface{}{"value": "restored"}
+				} else if cmd.Params["returnByValue"] == true {
+					result["result"] = map[string]interface{}{"value": false}
+				} else {
+					injectedURLsMu.Lock()
+					injectedURLs = append(injectedURLs, r.URL.Path)
+					injectedURLsMu.Unlock()
+				}
+			}
+			if conn.WriteJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	var relNav1Once, relListOnce sync.Once
+	defer func() {
+		relNav1Once.Do(func() { close(releaseNav1) })
+		relListOnce.Do(func() { close(releaseList) })
+	}()
+
+	debugPort := serverPort(srv)
+	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
+	var mu sync.Mutex
+	w := newSessionWatcher(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
+	w.trustNormalPage = func(_ context.Context, target Target, _ app.Config) bool {
+		if strings.Contains(target.URL, ":8000/") {
+			nav1Once.Do(func() { close(nav1Entered) })
+			<-releaseNav1
+			return false
+		}
+		return strings.Contains(target.URL, ":64728/")
+	}
+
+	// A. 过期异步回调不得覆盖较新导航或误撤销新目标
+	w.injectedSet["t-nav"] = true
+	w.latestTargets["t-nav"] = Target{ID: "t-nav", Type: "page", URL: "https://127.0.0.1:64728/c/init", DebugPort: debugPort}
+	nav1, _ := json.Marshal(map[string]interface{}{
+		"method": "Target.targetInfoChanged",
+		"params": map[string]interface{}{"targetInfo": map[string]interface{}{"targetId": "t-nav", "type": "page", "url": "http://127.0.0.1:8000/stale"}},
+	})
+	w.handleNotification(nav1)
+
+	select {
+	case <-nav1Entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for nav1 trust check")
+	}
+
+	// 在 nav1 异步检查返回之前，目标已切回新的可信导航 nav2 并处于已注入状态
+	nav2, _ := json.Marshal(map[string]interface{}{
+		"method": "Target.targetInfoChanged",
+		"params": map[string]interface{}{"targetInfo": map[string]interface{}{"targetId": "t-nav", "type": "page", "url": "https://127.0.0.1:64728/c/newer"}},
+	})
+	w.handleNotification(nav2)
+	w.mu.Lock()
+	w.injectedSet["t-nav"] = true
+	w.mu.Unlock()
+
+	relNav1Once.Do(func() { close(releaseNav1) })
+	w.wg.Wait()
+
+	w.mu.Lock()
+	gotLatest := w.latestTargets["t-nav"].URL
+	stillInjected := w.injectedSet["t-nav"]
+	w.mu.Unlock()
+	if gotLatest != "https://127.0.0.1:64728/c/newer" || !stillInjected || restored.Load() {
+		t.Fatalf("stale nav1 callback corrupted newer nav2: latest=%q injected=%v restored=%v", gotLatest, stillInjected, restored.Load())
+	}
+
+	// B. inspectTargets 快照抓取期间若收到新事件，旧快照不得覆盖 latestTargets
+	inspectDone := make(chan struct{})
+	go func() {
+		defer close(inspectDone)
+		w.inspectTargets()
+	}()
+	select {
+	case <-listEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for /json/list in inspectTargets")
+	}
+
+	newerEvent, _ := json.Marshal(map[string]interface{}{
+		"method": "Target.targetInfoChanged",
+		"params": map[string]interface{}{"targetInfo": map[string]interface{}{"targetId": "t-snap", "type": "page", "url": "https://127.0.0.1:64728/newer-event"}},
+	})
+	w.handleNotification(newerEvent)
+	relListOnce.Do(func() { close(releaseList) })
+	select {
+	case <-inspectDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for inspectTargets")
+	}
+	w.wg.Wait()
+
+	w.mu.Lock()
+	snapLatest := w.latestTargets["t-snap"].URL
+	w.mu.Unlock()
+	if snapLatest != "https://127.0.0.1:64728/newer-event" {
+		t.Fatalf("stale inspectTargets snapshot overwrote newer event: got %q", snapLatest)
+	}
+}
+
+func TestWatcherRechecksOwnershipAfterInjectionWhenURLUnchanged(t *testing.T) {
+	var trustCalls atomic.Int32
 	var installed atomic.Bool
-	var storedScriptsMu sync.Mutex
-	var storedScripts []string
+	var restored atomic.Bool
+	var bridgeBindingAdded atomic.Bool
 
 	upgrader := websocket.Upgrader{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -995,42 +1567,21 @@ func TestWatcherRecoversHistoricalNewDocScriptsAcrossRestart(t *testing.T) {
 			}
 			result := map[string]interface{}{}
 			switch cmd.Method {
-			case "Page.addScriptToEvaluateOnNewDocument":
-				result["identifier"] = "script-persisted-1"
-			case "Page.removeScriptToEvaluateOnNewDocument":
-				if id, ok := cmd.Params["identifier"].(string); ok {
-					removedMu.Lock()
-					removed = append(removed, id)
-					removedMu.Unlock()
-				}
+			case "Runtime.addBinding":
+				bridgeBindingAdded.Store(true)
 			case "Runtime.evaluate":
 				expr, _ := cmd.Params["expression"].(string)
 				switch {
 				case strings.Contains(expr, "__antigravityZhExitAndRestore"):
 					restored.Store(true)
 					installed.Store(false)
-					storedScriptsMu.Lock()
-					storedScripts = nil
-					storedScriptsMu.Unlock()
-					result["result"] = map[string]interface{}{"value": true}
-				case strings.Contains(expr, "Array.isArray(window.__antigravityZhNewDocScripts)") && cmd.Params["returnByValue"] == true:
-					storedScriptsMu.Lock()
-					vals := make([]interface{}, len(storedScripts))
-					for i, s := range storedScripts {
-						vals[i] = s
-					}
-					storedScriptsMu.Unlock()
-					result["result"] = map[string]interface{}{"value": vals}
+					result["result"] = map[string]interface{}{"value": "restored"}
+				case strings.Contains(expr, "location.href") && cmd.Params["returnByValue"] == true:
+					result["result"] = map[string]interface{}{"value": "https://127.0.0.1:64728/c/same"}
 				case cmd.Params["returnByValue"] == true:
-					val := installed.Load() && !strings.Contains(expr, "Cleanup")
-					result["result"] = map[string]interface{}{"value": val}
+					result["result"] = map[string]interface{}{"value": installed.Load() && !strings.Contains(expr, "Cleanup")}
 				default:
 					installed.Store(true)
-					if strings.Contains(expr, "script-persisted-1") {
-						storedScriptsMu.Lock()
-						storedScripts = append(storedScripts, "script-persisted-1")
-						storedScriptsMu.Unlock()
-					}
 				}
 			}
 			if conn.WriteJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
@@ -1041,76 +1592,53 @@ func TestWatcherRecoversHistoricalNewDocScriptsAcrossRestart(t *testing.T) {
 	defer srv.Close()
 
 	debugPort := serverPort(srv)
-	target := Target{
-		ID:                   "t-restart",
-		Type:                 "page",
-		URL:                  "https://127.0.0.1:64728/c/abc",
-		DebugPort:            debugPort,
-		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t-restart", debugPort),
-	}
-
-	// A. 首次注入后，页面处于“已注入”状态；模拟工具重启后再次检测已注入页面，应从页面读回历史 script ID。
-	installed.Store(true)
-	storedScripts = []string{"script-from-page"}
-	injected, _, recoveredIDs, err := ensureTargetInjectedContext(context.Background(), target, "/* overlay */", 0)
-	if err != nil || !injected || len(recoveredIDs) != 1 || recoveredIDs[0] != "script-from-page" {
-		t.Fatalf("expected historical script ID recovered from already-injected page, got injected=%v ids=%v err=%v", injected, recoveredIDs, err)
-	}
-
-	// B. 持久化恢复：Watcher 1 登记并落盘 script ID；Watcher 2 重启加载后，即便页面已刷新清空 window 变量并导航至不可信回环页，仍能移除旧脚本。
-	configDir := t.TempDir()
 	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
-	var mu1 sync.Mutex
-	w1 := newSessionWatcherWithConfigDir(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu1, configDir)
-	w1.mu.Lock()
-	w1.recordNewDocScriptsLocked("t-restart", "script-persisted-1")
-	w1.mu.Unlock()
-	w1.syncPersistedNewDocScripts()
-
-	// 模拟页面刷新清空内存变量后工具重启，且此时目标已经导航至不可信回环端口
-	storedScriptsMu.Lock()
-	storedScripts = nil
-	storedScriptsMu.Unlock()
-	restored.Store(false)
-
-	var mu2 sync.Mutex
-	w2 := newSessionWatcherWithConfigDir(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu2, configDir)
-	w2.trustNormalPage = func(_ context.Context, _ Target, _ app.Config) bool { return false }
-	if ids := w2.newDocScripts["t-restart"]; len(ids) != 1 || ids[0] != "script-persisted-1" {
-		t.Fatalf("expected persisted script IDs loaded on restart, got %v", ids)
+	var mu sync.Mutex
+	w := newSessionWatcher(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
+	// URL 完全不变，但第二次（注入后复核）端口属主已变化为不可信。
+	w.trustNormalPage = func(_ context.Context, _ Target, _ app.Config) bool {
+		return trustCalls.Add(1) == 1
 	}
 
-	untrustedTarget := target
-	untrustedTarget.URL = "http://127.0.0.1:8000/"
-	w2.injectIfMatch(untrustedTarget, untrustedTarget.URL, "主动初检")
-	w2.wg.Wait()
+	target := Target{
+		ID:                   "t-same-url",
+		Type:                 "page",
+		URL:                  "https://127.0.0.1:64728/c/same",
+		DebugPort:            debugPort,
+		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t-same-url", debugPort),
+	}
+	w.injectIfMatch(target, target.URL, "事件驱动")
+	w.wg.Wait()
 
-	removedMu.Lock()
-	gotRemoved := append([]string(nil), removed...)
-	removedMu.Unlock()
-	if len(gotRemoved) != 1 || gotRemoved[0] != "script-persisted-1" {
-		t.Fatalf("expected persisted script removed after restart when target is untrusted, got %v", gotRemoved)
+	if trustCalls.Load() < 2 {
+		t.Fatalf("expected post-injection trust recheck even when URL unchanged, got %d trust calls", trustCalls.Load())
+	}
+	if w.injectedSet["t-same-url"] || w.bridgeSessions["t-same-url"] != nil || bridgeBindingAdded.Load() {
+		t.Fatal("target whose port owner changed during injection must not stay injected or start bridge")
 	}
 	if !restored.Load() {
-		t.Fatal("expected page restored after restart when target is untrusted")
-	}
-
-	// 再次重启 Watcher 3，确认已清理的脚本不会再次出现
-	var mu3 sync.Mutex
-	w3 := newSessionWatcherWithConfigDir(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu3, configDir)
-	if len(w3.newDocScripts["t-restart"]) != 0 {
-		t.Fatalf("expected cleared scripts persisted to disk, got %v", w3.newDocScripts["t-restart"])
+		t.Fatal("expected DOM restored when post-injection ownership recheck fails")
 	}
 }
 
-func TestWatcherBeginExitRemovesNewDocScriptsAndDataTargets(t *testing.T) {
-	var eventsMu sync.Mutex
-	removedByTarget := make(map[string][]string)
-	restoredTargets := make(map[string]bool)
+func TestInspectTargetsDoesNotLeakVerificationPendingOnBridgeTrustFailure(t *testing.T) {
+	var trusted atomic.Bool
+	var installed atomic.Bool
+	var restored atomic.Bool
+	var injectCount atomic.Int32
 
 	upgrader := websocket.Upgrader{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		targetID := strings.TrimPrefix(r.URL.Path, "/devtools/page/")
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/json/list" {
+			_ = json.NewEncoder(w).Encode([]Target{{
+				ID:                   "t-vp",
+				Type:                 "page",
+				URL:                  "https://127.0.0.1:64728/c/vp",
+				WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t-vp", serverPort(srv)),
+			}})
+			return
+		}
 		conn, err := upgrader.Upgrade(w, r, nil)
 		if err != nil {
 			return
@@ -1127,19 +1655,20 @@ func TestWatcherBeginExitRemovesNewDocScriptsAndDataTargets(t *testing.T) {
 			}
 			result := map[string]interface{}{}
 			switch cmd.Method {
-			case "Page.removeScriptToEvaluateOnNewDocument":
-				if id, ok := cmd.Params["identifier"].(string); ok {
-					eventsMu.Lock()
-					removedByTarget[targetID] = append(removedByTarget[targetID], id)
-					eventsMu.Unlock()
-				}
 			case "Runtime.evaluate":
 				expr, _ := cmd.Params["expression"].(string)
-				if strings.Contains(expr, "__antigravityZhExitAndRestore") {
-					eventsMu.Lock()
-					restoredTargets[targetID] = true
-					eventsMu.Unlock()
-					result["result"] = map[string]interface{}{"value": true}
+				switch {
+				case strings.Contains(expr, "__antigravityZhExitAndRestore"):
+					restored.Store(true)
+					installed.Store(false)
+					result["result"] = map[string]interface{}{"value": "restored"}
+				case strings.Contains(expr, "location.href") && cmd.Params["returnByValue"] == true:
+					result["result"] = map[string]interface{}{"value": "https://127.0.0.1:64728/c/vp"}
+				case cmd.Params["returnByValue"] == true:
+					result["result"] = map[string]interface{}{"value": installed.Load() && !strings.Contains(expr, "Cleanup")}
+				default:
+					injectCount.Add(1)
+					installed.Store(true)
 				}
 			}
 			if conn.WriteJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
@@ -1150,67 +1679,238 @@ func TestWatcherBeginExitRemovesNewDocScriptsAndDataTargets(t *testing.T) {
 	defer srv.Close()
 
 	debugPort := serverPort(srv)
-	mkTarget := func(id, rawURL string) Target {
-		return Target{
-			ID:                   id,
-			Type:                 "page",
-			URL:                  rawURL,
-			DebugPort:            debugPort,
-			WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/%s", debugPort, id),
-		}
-	}
-
-	configDir := t.TempDir()
 	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
 	var mu sync.Mutex
-	w := newSessionWatcherWithConfigDir(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu, configDir)
-	w.knownTopTargets["caller"] = mkTarget("caller", "https://127.0.0.1:64728/c/1")
-	w.knownTopTargets["other"] = mkTarget("other", "https://127.0.0.1:64728/c/2")
-	w.knownOtherTargets["splash"] = mkTarget("splash", "data:text/html,<html></html>")
-	w.newDocScripts["caller"] = []string{"s-caller"}
-	w.newDocScripts["other"] = []string{"s-other"}
-	w.newDocScripts["splash"] = []string{"s-splash"}
-	w.newDocScripts["stray"] = []string{"s-stray"}
-	w.syncPersistedNewDocScripts()
+	w := newSessionWatcher(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
+	w.trustNormalPage = func(_ context.Context, _ Target, _ app.Config) bool { return trusted.Load() }
 
-	otherCount, restoredCount, started := w.beginExit("caller")
-	if !started || otherCount != 1 || restoredCount != 1 {
-		t.Fatalf("beginExit = (%d, %d, %v), want (1, 1, true)", otherCount, restoredCount, started)
+	// 第 1 次巡检：已注入但桥接丢失，且属主查询失败 -> 必须撤销目标且不泄漏 verificationPending
+	w.injectedSet["t-vp"] = true
+	installed.Store(true)
+	trusted.Store(false)
+	w.inspectTargets()
+	w.wg.Wait()
+
+	if w.verificationPending["t-vp"] {
+		t.Fatal("verificationPending must not be leaked after needBridge trust failure")
+	}
+	if !restored.Load() || w.injectedSet["t-vp"] {
+		t.Fatal("target must be revoked when needBridge trust check fails")
 	}
 
-	eventsMu.Lock()
-	defer eventsMu.Unlock()
-	for id, wantScript := range map[string]string{
-		"caller": "s-caller",
-		"other":  "s-other",
-		"splash": "s-splash",
-		"stray":  "s-stray",
-	} {
-		got := removedByTarget[id]
-		if len(got) != 1 || got[0] != wantScript {
-			t.Fatalf("target %s removed scripts = %v, want [%s]", id, got, wantScript)
+	// 第 2 次巡检：目标恢复可信、处于已注入状态但文档已丢失补丁 -> 应能正常派发 verifyInjectedTarget 并自愈重新注入
+	trusted.Store(true)
+	w.injectedSet["t-vp"] = true
+	w.bridgeSessions["t-vp"] = &bridgeSession{cancel: func() {}}
+	installed.Store(false)
+	w.inspectTargets()
+	w.wg.Wait()
+
+	if injectCount.Load() == 0 || !installed.Load() {
+		t.Fatalf("expected verifyInjectedTarget self-heal after prior trust failure, injectCount=%d installed=%v", injectCount.Load(), installed.Load())
+	}
+}
+
+func TestWatcherRetainsPendingRestoreAcrossTransientCDPFailure(t *testing.T) {
+	var failRestore atomic.Bool
+	failRestore.Store(true)
+	var restored atomic.Bool
+
+	upgrader := websocket.Upgrader{}
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/json/list" {
+			_ = json.NewEncoder(w).Encode([]Target{{
+				ID:                   "t-retry",
+				Type:                 "page",
+				URL:                  "http://127.0.0.1:8000/",
+				WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t-retry", serverPort(srv)),
+			}})
+			return
+		}
+		if failRestore.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			var cmd struct {
+				ID     int64                  `json:"id"`
+				Method string                 `json:"method"`
+				Params map[string]interface{} `json:"params"`
+			}
+			if conn.ReadJSON(&cmd) != nil {
+				return
+			}
+			result := map[string]interface{}{}
+			if cmd.Method == "Runtime.evaluate" {
+				expr, _ := cmd.Params["expression"].(string)
+				if strings.Contains(expr, "__antigravityZhExitAndRestore") {
+					restored.Store(true)
+					result["result"] = map[string]interface{}{"value": "restored"}
+				}
+			}
+			if conn.WriteJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	debugPort := serverPort(srv)
+	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
+	var mu sync.Mutex
+	w := newSessionWatcher(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
+	w.trustNormalPage = func(_ context.Context, _ Target, _ app.Config) bool { return false }
+
+	sessCtx, sessCancel := context.WithCancel(context.Background())
+	target := Target{
+		ID:                   "t-retry",
+		Type:                 "page",
+		URL:                  "http://127.0.0.1:8000/",
+		DebugPort:            debugPort,
+		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/t-retry", debugPort),
+	}
+	w.injectedSet["t-retry"] = true
+	w.knownTopTargets["t-retry"] = target
+	w.bridgeSessions["t-retry"] = &bridgeSession{cancel: sessCancel}
+
+	// 第 1 次撤销：CDP 暂时返回 503 -> 桥接立即终止，但 pendingRestores 必须保留
+	w.revokeTarget(target, 0)
+	if sessCtx.Err() == nil {
+		t.Fatal("bridge session must be cancelled immediately even if CDP restore fails")
+	}
+	if _, pending := w.pendingRestores["t-retry"]; !pending {
+		t.Fatal("pendingRestores must be retained when CDP restore fails")
+	}
+	if restored.Load() {
+		t.Fatal("restore should not have succeeded while CDP returned 503")
+	}
+
+	// 第 2 次巡检：CDP 恢复正常 -> 重试恢复成功并清除 pendingRestores
+	failRestore.Store(false)
+	w.inspectTargets()
+	w.wg.Wait()
+
+	if !restored.Load() {
+		t.Fatal("expected pending restore retried and succeeded on subsequent inspectTargets")
+	}
+	if _, pending := w.pendingRestores["t-retry"]; pending {
+		t.Fatal("pendingRestores must be cleared after confirmed clean restore")
+	}
+}
+
+func TestWatcherBeginExitRestoresInFlightMutatedDataTargetWithoutScriptID(t *testing.T) {
+	evalEntered := make(chan struct{})
+	releaseEval := make(chan struct{})
+	var enteredOnce, releaseOnce sync.Once
+	var restored atomic.Bool
+
+	upgrader := websocket.Upgrader{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			var cmd struct {
+				ID     int64                  `json:"id"`
+				Method string                 `json:"method"`
+				Params map[string]interface{} `json:"params"`
+			}
+			if conn.ReadJSON(&cmd) != nil {
+				return
+			}
+			result := map[string]interface{}{}
+			if cmd.Method == "Runtime.evaluate" {
+				expr, _ := cmd.Params["expression"].(string)
+				switch {
+				case strings.Contains(expr, "__antigravityZhExitAndRestore"):
+					restored.Store(true)
+					result["result"] = map[string]interface{}{"value": "restored"}
+				case cmd.Params["returnByValue"] == true:
+					result["result"] = map[string]interface{}{"value": false}
+				default:
+					enteredOnce.Do(func() { close(evalEntered) })
+					select {
+					case <-releaseEval:
+					case <-r.Context().Done():
+						return
+					}
+				}
+			}
+			if conn.WriteJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	defer releaseOnce.Do(func() { close(releaseEval) })
+
+	debugPort := serverPort(srv)
+	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
+	var mu sync.Mutex
+	w := newSessionWatcher(context.Background(), cfg, "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
+
+	splash := Target{
+		ID:                   "splash-1",
+		Type:                 "page",
+		URL:                  "data:text/html,<html></html>",
+		DebugPort:            debugPort,
+		WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/splash-1", debugPort),
+	}
+	w.injectIfMatch(splash, splash.URL, "事件驱动")
+
+	// 等待 data: 闪屏页发出 Runtime.evaluate（但尚未收到确认），同时监听提前退出避免死等
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+splashWait:
+	for {
+		select {
+		case <-evalEntered:
+			break splashWait
+		case <-deadline.C:
+			t.Fatal("timed out waiting for data: splash target to enter Runtime.evaluate")
+		case <-poll.C:
+			w.mu.Lock()
+			stillPending := w.injectionPending["splash-1"]
+			w.mu.Unlock()
+			if !stillPending {
+				select {
+				case <-evalEntered:
+					break splashWait
+				default:
+					t.Fatal("executeInjection for data: splash exited early before Runtime.evaluate")
+				}
+			}
 		}
 	}
-	if restoredTargets["caller"] {
-		t.Fatal("caller target DOM should be restored by frontend after receiving exit ack, not prematurely via backend")
+
+	// 退出在确认前取消在途注入，beginExit + 清理路径仍必须恢复该 data: 文档 DOM
+	_, _, started := w.beginExit("caller")
+	if !started {
+		t.Fatal("expected beginExit to start")
 	}
-	for _, id := range []string{"other", "splash", "stray"} {
-		if !restoredTargets[id] {
-			t.Fatalf("expected target %s restored during beginExit", id)
-		}
-	}
-	if len(w.newDocScripts) != 0 {
-		t.Fatalf("expected all newDocScripts cleared on exit, got %v", w.newDocScripts)
+	releaseOnce.Do(func() { close(releaseEval) })
+	w.wg.Wait()
+
+	if !restored.Load() {
+		t.Fatal("expected mutated in-flight data: target restored on beginExit even without script ID")
 	}
 }
 
 func TestWatcherRevokesInFlightInjectionWhenTargetNavigatesToUntrusted(t *testing.T) {
 	inFlightEntered := make(chan struct{})
 	releaseInFlight := make(chan struct{})
-	var enteredOnce sync.Once
+	var enteredOnce, releaseOnce sync.Once
 
-	var removedMu sync.Mutex
-	var removed []string
 	var restored atomic.Bool
 	var installed atomic.Bool
 	var bridgeBindingAdded atomic.Bool
@@ -1235,30 +1935,26 @@ func TestWatcherRevokesInFlightInjectionWhenTargetNavigatesToUntrusted(t *testin
 			switch cmd.Method {
 			case "Runtime.addBinding":
 				bridgeBindingAdded.Store(true)
-			case "Page.addScriptToEvaluateOnNewDocument":
-				result["identifier"] = "script-race"
-			case "Page.removeScriptToEvaluateOnNewDocument":
-				if id, ok := cmd.Params["identifier"].(string); ok {
-					removedMu.Lock()
-					removed = append(removed, id)
-					removedMu.Unlock()
-				}
 			case "Runtime.evaluate":
 				expr, _ := cmd.Params["expression"].(string)
 				switch {
 				case strings.Contains(expr, "__antigravityZhExitAndRestore"):
 					restored.Store(true)
 					installed.Store(false)
-					result["result"] = map[string]interface{}{"value": true}
-				case strings.Contains(expr, "Array.isArray(window.__antigravityZhNewDocScripts)") && cmd.Params["returnByValue"] == true:
-					result["result"] = map[string]interface{}{"value": []interface{}{"script-race"}}
+					result["result"] = map[string]interface{}{"value": "restored"}
+				case strings.Contains(expr, "location.href") && cmd.Params["returnByValue"] == true:
+					result["result"] = map[string]interface{}{"value": "http://127.0.0.1:8000/"}
 				case cmd.Params["returnByValue"] == true:
 					val := installed.Load() && !strings.Contains(expr, "Cleanup")
 					result["result"] = map[string]interface{}{"value": val}
 				default:
 					// 模拟注入 CDP 调用在途阻塞，等待并发导航事件到达后再返回成功。
 					enteredOnce.Do(func() { close(inFlightEntered) })
-					<-releaseInFlight
+					select {
+					case <-releaseInFlight:
+					case <-r.Context().Done():
+						return
+					}
 					installed.Store(true)
 				}
 			}
@@ -1268,6 +1964,7 @@ func TestWatcherRevokesInFlightInjectionWhenTargetNavigatesToUntrusted(t *testin
 		}
 	}))
 	defer srv.Close()
+	defer releaseOnce.Do(func() { close(releaseInFlight) })
 
 	debugPort := serverPort(srv)
 	cfg := app.Config{Kind: app.KindNormal, Name: app.DefaultNormal().Name, Exe: app.DefaultNormal().Exe, Port: debugPort}
@@ -1286,11 +1983,34 @@ func TestWatcherRevokesInFlightInjectionWhenTargetNavigatesToUntrusted(t *testin
 	}
 	w.injectIfMatch(trustedTarget, trustedTarget.URL, "事件驱动")
 
-	// 等待 ensureTargetInjectedContext 进入 Runtime.evaluate 在途阶段
-	<-inFlightEntered
+	// 等待 ensureTargetInjectedWithOptions 进入 Runtime.evaluate；同时监听提前退出或超时，避免异常时挂起整个测试包。
+	waitTimer := time.NewTimer(5 * time.Second)
+	defer waitTimer.Stop()
+	pollTicker := time.NewTicker(20 * time.Millisecond)
+	defer pollTicker.Stop()
+waitLoop:
+	for {
+		select {
+		case <-inFlightEntered:
+			break waitLoop
+		case <-waitTimer.C:
+			t.Fatal("timed out waiting for in-flight injection to enter Runtime.evaluate")
+		case <-pollTicker.C:
+			w.mu.Lock()
+			stillPending := w.injectionPending["t-race"]
+			w.mu.Unlock()
+			if !stillPending {
+				select {
+				case <-inFlightEntered:
+					break waitLoop
+				default:
+					t.Fatal("executeInjection exited early before reaching Runtime.evaluate")
+				}
+			}
+		}
+	}
 
 	// 在注入完成前，目标导航到不可信的本地开发页（http://127.0.0.1:8000/）
-	// 此时故意不阻塞在 Target.targetInfoChanged 的异步信任检查上，先放行注入模拟“注入恰在失信瞬间完成”的极端竞态。
 	w.mu.Lock()
 	w.latestTargets["t-race"] = Target{
 		ID:                   "t-race",
@@ -1302,21 +2022,15 @@ func TestWatcherRevokesInFlightInjectionWhenTargetNavigatesToUntrusted(t *testin
 	w.targetSeq["t-race"]++
 	w.mu.Unlock()
 
-	close(releaseInFlight)
+	releaseOnce.Do(func() { close(releaseInFlight) })
 	w.wg.Wait()
 
-	if w.injectedSet["t-race"] || w.bridgeSessions["t-race"] != nil || len(w.newDocScripts["t-race"]) != 0 {
-		t.Fatalf("in-flight raced target must not stay injected or keep bridge/scripts: injected=%v bridge=%v scripts=%v",
-			w.injectedSet["t-race"], w.bridgeSessions["t-race"] != nil, w.newDocScripts["t-race"])
+	if w.injectedSet["t-race"] || w.bridgeSessions["t-race"] != nil {
+		t.Fatalf("in-flight raced target must not stay injected or keep bridge: injected=%v bridge=%v",
+			w.injectedSet["t-race"], w.bridgeSessions["t-race"] != nil)
 	}
 	if bridgeBindingAdded.Load() {
 		t.Fatal("bridge binding must never be installed after target navigated to untrusted page mid-injection")
-	}
-	removedMu.Lock()
-	gotRemoved := append([]string(nil), removed...)
-	removedMu.Unlock()
-	if len(gotRemoved) != 1 || gotRemoved[0] != "script-race" {
-		t.Fatalf("expected raced new-document script removed, got %v", gotRemoved)
 	}
 	if !restored.Load() {
 		t.Fatal("expected raced page restored after post-injection revalidation failed")

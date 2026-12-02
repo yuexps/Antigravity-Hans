@@ -5,17 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
 
 	"antigravity-hans/internal/app"
 	"antigravity-hans/internal/overlay"
-	"antigravity-hans/internal/safeio"
 	"antigravity-hans/resources"
 )
 
@@ -40,24 +38,108 @@ type targetNotification struct {
 
 type bridgeSession struct {
 	cancel context.CancelFunc
+
+	authMu           sync.Mutex
+	mainFrameID      string
+	latestMainCtxID  int64
+	authorizedCtxID  int64
+	authorizedOrigin string
+}
+
+func (s *bridgeSession) setMainFrameID(id string) {
+	s.authMu.Lock()
+	s.mainFrameID = id
+	s.authMu.Unlock()
+}
+
+func (s *bridgeSession) mainFrame() string {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	return s.mainFrameID
+}
+
+func (s *bridgeSession) noteMainContextCreated(ctxID int64) {
+	s.authMu.Lock()
+	if s.authorizedCtxID != ctxID {
+		s.authorizedCtxID = 0
+	}
+	s.latestMainCtxID = ctxID
+	s.authMu.Unlock()
+}
+
+func (s *bridgeSession) noteContextDestroyed(ctxID int64) {
+	s.authMu.Lock()
+	if s.authorizedCtxID == ctxID {
+		s.authorizedCtxID = 0
+	}
+	if s.latestMainCtxID == ctxID {
+		s.latestMainCtxID = 0
+	}
+	s.authMu.Unlock()
+}
+
+func (s *bridgeSession) clearContexts() {
+	s.authMu.Lock()
+	s.authorizedCtxID = 0
+	s.latestMainCtxID = 0
+	s.authMu.Unlock()
+}
+
+func (s *bridgeSession) revokeAuth() {
+	s.authMu.Lock()
+	s.authorizedCtxID = 0
+	s.authMu.Unlock()
+}
+
+func (s *bridgeSession) isLatestMain(ctxID int64) bool {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	return ctxID > 0 && s.latestMainCtxID == ctxID
+}
+
+func (s *bridgeSession) latestMain() int64 {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	return s.latestMainCtxID
+}
+
+func (s *bridgeSession) setAuthorized(ctxID int64, origin string) bool {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	if ctxID <= 0 || s.latestMainCtxID != ctxID {
+		return false
+	}
+	s.authorizedCtxID = ctxID
+	s.authorizedOrigin = origin
+	return true
+}
+
+func (s *bridgeSession) isAuthorized(ctxID int64) bool {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	return ctxID > 0 && s.authorizedCtxID == ctxID
+}
+
+func (s *bridgeSession) origin() string {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	return s.authorizedOrigin
 }
 
 type pendingInjection struct {
+	seq    uint64
 	cancel context.CancelFunc
 }
 
-type persistedNewDocScripts struct {
-	Port    int                 `json:"port"`
-	Scripts map[string][]string `json:"scripts"`
+type pendingRestoreEntry struct {
+	target Target
+	seq    uint64
 }
-
-const maxPersistedScriptsSize = 64 << 10
 
 type sessionWatcher struct {
 	cfg                 app.Config
 	overlaySource       string
 	version             string
-	configDir           string
 	mu                  *sync.Mutex
 	ctx                 context.Context
 	cancel              context.CancelFunc
@@ -65,123 +147,77 @@ type sessionWatcher struct {
 	browserConnMu       sync.Mutex
 	browserConn         *websocket.Conn
 	entryPosMu          sync.Mutex
-	scriptStoreMu       sync.Mutex
 	exiting             bool
+	eventEpoch          uint64
+	targetEpoch         map[string]uint64
+	targetSeq           map[string]uint64
 	injectedSet         map[string]bool
 	injectionPending    map[string]bool
 	inFlightInject      map[string]*pendingInjection
 	verificationPending map[string]bool
 	permanentWarnings   map[string]bool
 	bridgeSessions      map[string]*bridgeSession
-	newDocScripts       map[string][]string
 	knownTopTargets     map[string]Target
 	knownSubTargets     map[string]Target
 	knownOtherTargets   map[string]Target
+	dirtyTargets        map[string]Target
+	pendingRestores     map[string]pendingRestoreEntry
 	latestTargets       map[string]Target
-	targetSeq           map[string]uint64
 	trustNormalPage     func(context.Context, Target, app.Config) bool
 	trustIDEFrame       func(context.Context, Target, app.Config, int) bool
 }
 
 func newSessionWatcher(parentCtx context.Context, cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex) *sessionWatcher {
-	return newSessionWatcherWithConfigDir(parentCtx, cfg, overlaySource, version, injectedSet, mu, "")
-}
-
-func newSessionWatcherWithConfigDir(parentCtx context.Context, cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex, configDir string) *sessionWatcher {
 	ctx, cancel := context.WithCancel(parentCtx)
-	w := &sessionWatcher{
+	return &sessionWatcher{
 		cfg:                 cfg,
 		overlaySource:       overlaySource,
 		version:             version,
-		configDir:           configDir,
 		mu:                  mu,
 		ctx:                 ctx,
 		cancel:              cancel,
+		targetEpoch:         make(map[string]uint64),
+		targetSeq:           make(map[string]uint64),
 		injectedSet:         injectedSet,
 		injectionPending:    make(map[string]bool),
 		inFlightInject:      make(map[string]*pendingInjection),
 		verificationPending: make(map[string]bool),
 		permanentWarnings:   make(map[string]bool),
 		bridgeSessions:      make(map[string]*bridgeSession),
-		newDocScripts:       make(map[string][]string),
 		knownTopTargets:     make(map[string]Target),
 		knownSubTargets:     make(map[string]Target),
 		knownOtherTargets:   make(map[string]Target),
+		dirtyTargets:        make(map[string]Target),
+		pendingRestores:     make(map[string]pendingRestoreEntry),
 		latestTargets:       make(map[string]Target),
-		targetSeq:           make(map[string]uint64),
 		trustNormalPage:     isTrustedNormalAppPageContext,
 		trustIDEFrame:       isTrustedIDEAgentFrameContext,
 	}
-	w.loadPersistedNewDocScripts()
-	return w
 }
 
-func (w *sessionWatcher) persistedScriptsFile() string {
-	name := "new-doc-scripts.json"
-	if w.cfg.IsIDE() {
-		name = "ide-new-doc-scripts.json"
-	}
-	return filepath.Join("antigravity-hans", name)
+func isDataURL(rawURL string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawURL)), "data:")
 }
 
-func (w *sessionWatcher) loadPersistedNewDocScripts() {
-	if w.configDir == "" || w.cfg.Port <= 0 {
-		return
-	}
-	root, err := os.OpenRoot(w.configDir)
-	if err != nil {
-		return
-	}
-	defer root.Close()
-	data, _, err := safeio.ReadRootRegularFile(root, w.persistedScriptsFile(), maxPersistedScriptsSize)
-	if err != nil || len(data) == 0 {
-		return
-	}
-	var stored persistedNewDocScripts
-	if err := json.Unmarshal(data, &stored); err != nil || stored.Port != w.cfg.Port || len(stored.Scripts) == 0 {
-		return
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	for targetID, ids := range stored.Scripts {
-		if targetID == "" {
-			continue
-		}
-		if merged := mergeScriptIDs(w.newDocScripts[targetID], ids...); len(merged) > 0 {
-			w.newDocScripts[targetID] = merged
-		}
-	}
+func isTopBridgePageURL(rawURL string) bool {
+	return strings.TrimSpace(rawURL) != "" && !isDataURL(rawURL)
 }
 
-func (w *sessionWatcher) syncPersistedNewDocScripts() {
-	if w.configDir == "" || w.cfg.Port <= 0 {
-		return
+func targetOrigin(target Target) string {
+	if origin, ok := normalAppPageOrigin(target); ok {
+		return origin
 	}
-	w.scriptStoreMu.Lock()
-	defer w.scriptStoreMu.Unlock()
-
-	w.mu.Lock()
-	snapshot := make(map[string][]string, len(w.newDocScripts))
-	for targetID, ids := range w.newDocScripts {
-		if targetID != "" && len(ids) > 0 {
-			snapshot[targetID] = append([]string(nil), ids...)
-		}
+	u, err := url.Parse(strings.TrimSpace(target.URL))
+	if err != nil || u.Scheme == "" {
+		return ""
 	}
-	w.mu.Unlock()
-
-	root, err := safeio.OpenOrCreateDirectory(w.configDir)
-	if err != nil {
-		return
+	if strings.EqualFold(u.Scheme, "data") {
+		return "data:"
 	}
-	defer root.Close()
-	payload, err := json.Marshal(persistedNewDocScripts{
-		Port:    w.cfg.Port,
-		Scripts: snapshot,
-	})
-	if err != nil {
-		return
+	if strings.EqualFold(u.Scheme, "file") {
+		return "file://"
 	}
-	_ = safeio.WriteRootFileAtomic(root, w.persistedScriptsFile(), payload, 0600)
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
 }
 
 func (w *sessionWatcher) isTargetTrusted(ctx context.Context, target Target, agentPort int) bool {
@@ -198,6 +234,27 @@ func (w *sessionWatcher) isTargetTrusted(ctx context.Context, target Target, age
 		return isTrustedNormalAppPageContext(ctx, target, w.cfg)
 	}
 	return true
+}
+
+func (w *sessionWatcher) currentEventEpoch() uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.eventEpoch
+}
+
+func (w *sessionWatcher) isSeqCurrent(targetID string, seq uint64) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.targetSeq[targetID] == seq
+}
+
+func (w *sessionWatcher) markDirtyTarget(target Target) {
+	if target.ID == "" {
+		return
+	}
+	w.mu.Lock()
+	w.dirtyTargets[target.ID] = target
+	w.mu.Unlock()
 }
 
 func getBrowserWSURL(port int) (string, error) {
@@ -227,8 +284,7 @@ type WatchResult struct {
 
 // WatchContext 维持汉化注入，直到应用断开、用户退出监视或调用方取消。
 func WatchContext(ctx context.Context, cfg app.Config, overlaySource, version string, injectedSet map[string]bool, mu *sync.Mutex) WatchResult {
-	configDir, _ := os.UserConfigDir()
-	w := newSessionWatcherWithConfigDir(ctx, cfg, overlaySource, version, injectedSet, mu, configDir)
+	w := newSessionWatcher(ctx, cfg, overlaySource, version, injectedSet, mu)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -338,7 +394,7 @@ func waitContext(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
-func (w *sessionWatcher) pruneInactiveTargets(targets []Target) {
+func (w *sessionWatcher) pruneInactiveTargets(targets []Target, snapEpoch uint64) {
 	if len(targets) == 0 {
 		return
 	}
@@ -349,58 +405,55 @@ func (w *sessionWatcher) pruneInactiveTargets(targets []Target) {
 		}
 	}
 	var cancelled []*bridgeSession
-	scriptsChanged := false
-	// 清理重连或漏收事件期间已关闭的幽灵目标，避免退出时误报残留窗口。
+	// 清理重连或漏收事件期间已关闭的幽灵目标，避免退出时误报残留窗口；
+	// 跳过快照抓取期间收到过新事件的目标，避免覆盖新事件状态。
 	w.mu.Lock()
+	shouldPrune := func(id string) bool {
+		return !active[id] && w.targetEpoch[id] <= snapEpoch
+	}
 	for id := range w.knownTopTargets {
-		if !active[id] {
+		if shouldPrune(id) {
 			delete(w.knownTopTargets, id)
 			delete(w.injectedSet, id)
 			delete(w.permanentWarnings, id)
-			if len(w.newDocScripts[id]) > 0 {
-				scriptsChanged = true
-			}
-			delete(w.newDocScripts, id)
 		}
 	}
 	for id := range w.knownSubTargets {
-		if !active[id] {
+		if shouldPrune(id) {
 			delete(w.knownSubTargets, id)
 			delete(w.injectedSet, id)
 			delete(w.permanentWarnings, id)
-			if len(w.newDocScripts[id]) > 0 {
-				scriptsChanged = true
-			}
-			delete(w.newDocScripts, id)
 		}
 	}
 	for id := range w.knownOtherTargets {
-		if !active[id] {
+		if shouldPrune(id) {
 			delete(w.knownOtherTargets, id)
 			delete(w.injectedSet, id)
 			delete(w.permanentWarnings, id)
-			if len(w.newDocScripts[id]) > 0 {
-				scriptsChanged = true
-			}
-			delete(w.newDocScripts, id)
 		}
 	}
-	for id := range w.newDocScripts {
-		if !active[id] {
-			delete(w.newDocScripts, id)
-			scriptsChanged = true
+	for id := range w.dirtyTargets {
+		if shouldPrune(id) {
+			delete(w.dirtyTargets, id)
+		}
+	}
+	for id := range w.pendingRestores {
+		if shouldPrune(id) {
+			delete(w.pendingRestores, id)
 		}
 	}
 	for id := range w.latestTargets {
-		if !active[id] {
+		if shouldPrune(id) {
 			delete(w.latestTargets, id)
 			delete(w.targetSeq, id)
+			delete(w.targetEpoch, id)
 		}
 	}
 	for id, sess := range w.bridgeSessions {
-		if !active[id] {
+		if shouldPrune(id) {
 			delete(w.bridgeSessions, id)
 			if sess != nil {
+				sess.revokeAuth()
 				cancelled = append(cancelled, sess)
 			}
 		}
@@ -409,24 +462,31 @@ func (w *sessionWatcher) pruneInactiveTargets(targets []Target) {
 	for _, sess := range cancelled {
 		sess.cancel()
 	}
-	if scriptsChanged {
-		w.syncPersistedNewDocScripts()
-	}
 }
 
 func (w *sessionWatcher) scanInitial(triggerType string) {
+	snapEpoch := w.currentEventEpoch()
 	targets := checkPortContext(w.ctx, w.cfg.Port)
-	w.pruneInactiveTargets(targets)
+	w.pruneInactiveTargets(targets, snapEpoch)
 	for _, target := range targets {
 		w.mu.Lock()
-		w.latestTargets[target.ID] = target
-		w.mu.Unlock()
-		candidate, _ := candidateTarget(target, w.cfg)
-		if !candidate {
-			w.revokeTargetAsync(target)
+		if w.targetEpoch[target.ID] > snapEpoch {
+			w.mu.Unlock()
 			continue
 		}
-		w.injectIfMatch(target, target.URL, triggerType)
+		if prev, ok := w.latestTargets[target.ID]; ok && prev.URL != target.URL {
+			w.targetSeq[target.ID]++
+		}
+		w.latestTargets[target.ID] = target
+		seq := w.targetSeq[target.ID]
+		w.mu.Unlock()
+
+		candidate, _ := candidateTarget(target, w.cfg)
+		if !candidate {
+			w.revokeTargetAsync(target, seq)
+			continue
+		}
+		w.injectIfMatchSeq(target, target.URL, triggerType, seq)
 	}
 }
 
@@ -442,20 +502,32 @@ func (w *sessionWatcher) cancelInFlightLocked(targetID string) {
 }
 
 func (w *sessionWatcher) injectIfMatch(target Target, rawURL, triggerType string) {
+	if target.ID == "" {
+		return
+	}
+	w.mu.Lock()
+	if prev, ok := w.latestTargets[target.ID]; ok && prev.URL != target.URL {
+		w.targetSeq[target.ID]++
+	}
+	w.latestTargets[target.ID] = target
+	seq := w.targetSeq[target.ID]
+	w.mu.Unlock()
+	w.injectIfMatchSeq(target, rawURL, triggerType, seq)
+}
+
+func (w *sessionWatcher) injectIfMatchSeq(target Target, rawURL, triggerType string, expectedSeq uint64) {
 	candidate, agentPort := candidateTarget(target, w.cfg)
 	if target.ID == "" || !candidate {
 		return
 	}
 
 	w.mu.Lock()
-	w.latestTargets[target.ID] = target
-	if w.ctx.Err() != nil || w.exiting || w.injectedSet[target.ID] || w.injectionPending[target.ID] {
+	if w.ctx.Err() != nil || w.exiting || w.targetSeq[target.ID] != expectedSeq || w.injectedSet[target.ID] || w.injectionPending[target.ID] {
 		w.mu.Unlock()
 		return
 	}
-	seq := w.targetSeq[target.ID]
 	injCtx, injCancel := context.WithCancel(w.ctx)
-	pending := &pendingInjection{cancel: injCancel}
+	pending := &pendingInjection{seq: expectedSeq, cancel: injCancel}
 	w.injectionPending[target.ID] = true
 	w.inFlightInject[target.ID] = pending
 	w.mu.Unlock()
@@ -463,11 +535,11 @@ func (w *sessionWatcher) injectIfMatch(target Target, rawURL, triggerType string
 	w.wg.Add(1)
 	go func() {
 		defer w.wg.Done()
-		w.executeInjection(injCtx, pending, seq, target, rawURL, triggerType, agentPort)
+		w.executeInjection(injCtx, pending, target, rawURL, triggerType, agentPort)
 	}()
 }
 
-func (w *sessionWatcher) executeInjection(injCtx context.Context, pending *pendingInjection, seq uint64, target Target, rawURL, triggerType string, agentPort int) {
+func (w *sessionWatcher) executeInjection(injCtx context.Context, pending *pendingInjection, target Target, rawURL, triggerType string, agentPort int) {
 	defer func() {
 		pending.cancel()
 		w.mu.Lock()
@@ -478,72 +550,88 @@ func (w *sessionWatcher) executeInjection(injCtx context.Context, pending *pendi
 		w.mu.Unlock()
 	}()
 
+	seq := pending.seq
+	var mutated atomic.Bool
+	onBeforeMutate := func() {
+		mutated.Store(true)
+		w.markDirtyTarget(target)
+	}
+
 	const maxAttempts = 3
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		if injCtx.Err() != nil || w.ctx.Err() != nil || w.isExiting() {
+		if injCtx.Err() != nil || w.ctx.Err() != nil || w.isExiting() || !w.isSeqCurrent(target.ID, seq) {
+			if mutated.Load() {
+				w.restoreMutatedTarget(target, seq)
+			}
 			return
 		}
 		if !w.isTargetTrusted(injCtx, target, agentPort) {
-			w.revokeTarget(target)
+			if w.isSeqCurrent(target.ID, seq) {
+				w.revokeTarget(target, seq)
+			}
 			return
 		}
-		injected, isPermanent, scriptIDs, err := ensureTargetInjectedContext(injCtx, target, w.overlaySource, agentPort)
-		if len(scriptIDs) > 0 {
-			w.mu.Lock()
-			changed := w.recordNewDocScriptsLocked(target.ID, scriptIDs...)
-			w.mu.Unlock()
-			if changed {
-				w.syncPersistedNewDocScripts()
+		res, err := ensureTargetInjectedWithOptions(injCtx, target, w.overlaySource, injectOptions{
+			agentPort:      agentPort,
+			persistNewDoc:  false,
+			onBeforeMutate: onBeforeMutate,
+		})
+		if res.injected {
+			effectiveTarget := target
+			if res.liveURL != "" {
+				effectiveTarget.URL = res.liveURL
 			}
-		}
-		if injected {
+
 			w.mu.Lock()
 			exiting := w.exiting || w.ctx.Err() != nil
 			cancelled := injCtx.Err() != nil
-			curSeq := w.targetSeq[target.ID]
-			latest, hasLatest := w.latestTargets[target.ID]
+			seqMatches := w.targetSeq[target.ID] == seq
+			if res.liveURL == "" {
+				if latest, ok := w.latestTargets[target.ID]; ok && latest.ID == target.ID && latest.URL != "" {
+					effectiveTarget = latest
+				}
+			}
 			w.mu.Unlock()
 
-			effectiveTarget := target
-			if hasLatest && latest.ID == target.ID && latest.URL != "" {
-				effectiveTarget = latest
-			}
 			effectiveURL := effectiveTarget.URL
 			if effectiveURL == "" {
 				effectiveURL = rawURL
 			}
 
-			stillValid := !exiting && !cancelled
+			stillValid := !exiting && !cancelled && seqMatches
 			if stillValid {
 				cand, latestAgentPort := candidateTarget(effectiveTarget, w.cfg)
 				if !cand || latestAgentPort != agentPort {
 					stillValid = false
-				} else if curSeq != seq || effectiveTarget.URL != target.URL {
-					// 注入在途期间目标发生导航，按最新目标复核源一致性与端口归属，避免向失信页挂接桥接。
-					origOrigin, origHasOrigin := normalAppPageOrigin(target)
-					newOrigin, newHasOrigin := normalAppPageOrigin(effectiveTarget)
-					if agentPort == 0 && origHasOrigin && (!newHasOrigin || newOrigin != origOrigin) {
-						stillValid = false
-					} else if !w.isTargetTrusted(w.ctx, effectiveTarget, latestAgentPort) {
-						stillValid = false
+				} else if agentPort == 0 {
+					if origOrigin, ok := normalAppPageOrigin(target); ok {
+						if newOrigin, ok2 := normalAppPageOrigin(effectiveTarget); !ok2 || newOrigin != origOrigin {
+							stillValid = false
+						}
 					}
+				}
+				// 即使 URL 与序号未变化，也在提交前无条件复核端口与进程归属，防止监听属主在注入期间变更。
+				if stillValid && !w.isTargetTrusted(w.ctx, effectiveTarget, latestAgentPort) {
+					stillValid = false
 				}
 			}
 
 			if !stillValid {
-				w.revokeInjectedTarget(effectiveTarget)
+				w.restoreMutatedTarget(effectiveTarget, seq)
 				return
 			}
 
 			w.mu.Lock()
-			if w.exiting || w.ctx.Err() != nil || injCtx.Err() != nil || w.targetSeq[target.ID] != curSeq {
+			if w.exiting || w.ctx.Err() != nil || injCtx.Err() != nil || w.targetSeq[target.ID] != seq {
 				w.mu.Unlock()
-				w.revokeInjectedTarget(effectiveTarget)
+				w.restoreMutatedTarget(effectiveTarget, seq)
 				return
 			}
 			w.injectedSet[target.ID] = true
-			isTopBridgePage := agentPort == 0 && !strings.HasPrefix(strings.ToLower(effectiveURL), "data:")
+			delete(w.dirtyTargets, target.ID)
+			delete(w.pendingRestores, target.ID)
+			isTopBridgePage := agentPort == 0 && isTopBridgePageURL(effectiveURL)
 			if isTopBridgePage {
 				w.knownTopTargets[target.ID] = effectiveTarget
 				delete(w.knownOtherTargets, target.ID)
@@ -553,26 +641,36 @@ func (w *sessionWatcher) executeInjection(injCtx context.Context, pending *pendi
 				w.knownOtherTargets[target.ID] = effectiveTarget
 			}
 			w.mu.Unlock()
+
 			if isTopBridgePage {
-				w.startBridgeSession(effectiveTarget)
+				w.startBridgeSession(effectiveTarget, seq)
 			}
 			fmt.Printf("[%s] 捕获到目标页面，成功注入汉化: %s (ID: %s)\n", triggerType, formatTargetLabel(effectiveTarget, effectiveURL, agentPort), target.ID)
 			return
 		}
-		if injCtx.Err() != nil || w.isExiting() {
-			if len(scriptIDs) > 0 {
-				w.revokeTarget(target)
+		if injCtx.Err() != nil || w.isExiting() || !w.isSeqCurrent(target.ID, seq) {
+			if mutated.Load() {
+				w.restoreMutatedTarget(target, seq)
 			}
 			return
 		}
-		if isPermanent {
+		if res.permanent {
+			if mutated.Load() {
+				w.restoreMutatedTarget(target, seq)
+			}
 			w.warnOnce(target.ID, err)
 			return
 		}
 		lastErr = err
 		if attempt < maxAttempts && !waitContext(injCtx, time.Duration(attempt)*200*time.Millisecond) {
+			if mutated.Load() {
+				w.restoreMutatedTarget(target, seq)
+			}
 			return
 		}
+	}
+	if mutated.Load() {
+		w.restoreMutatedTarget(target, seq)
 	}
 	if lastErr != nil && w.ctx.Err() == nil && injCtx.Err() == nil && !w.isExiting() {
 		fmt.Printf("[警告] 页面注入失败（已重试 %d 次，后续页面事件或后台巡检将自动补刀）: %v (ID: %s)\n", maxAttempts, lastErr, target.ID)
@@ -622,74 +720,120 @@ func (w *sessionWatcher) runWatchdog(stop <-chan struct{}) {
 }
 
 func (w *sessionWatcher) inspectTargets() {
+	snapEpoch := w.currentEventEpoch()
 	targets := checkPortContext(w.ctx, w.cfg.Port)
-	w.pruneInactiveTargets(targets)
+	w.pruneInactiveTargets(targets, snapEpoch)
 
 	for _, t := range targets {
 		w.mu.Lock()
+		if w.targetEpoch[t.ID] > snapEpoch {
+			w.mu.Unlock()
+			continue
+		}
 		prev, hadPrev := w.latestTargets[t.ID]
 		w.latestTargets[t.ID] = t
 		if hadPrev && prev.URL != t.URL {
 			w.targetSeq[t.ID]++
 		}
+		seq := w.targetSeq[t.ID]
+		_, hasPendingRestore := w.pendingRestores[t.ID]
+		alreadyInjected := w.injectedSet[t.ID]
+		isPending := w.injectionPending[t.ID] || w.verificationPending[t.ID]
 		w.mu.Unlock()
 
 		candidate, agentPort := candidateTarget(t, w.cfg)
 		if !candidate {
 			w.mu.Lock()
-			w.cancelInFlightLocked(t.ID)
-			w.mu.Unlock()
-			w.revokeTargetAsync(t)
+			if w.targetSeq[t.ID] == seq {
+				w.cancelInFlightLocked(t.ID)
+				revokeSeq := w.targetSeq[t.ID]
+				w.mu.Unlock()
+				w.revokeTargetAsync(t, revokeSeq)
+			} else {
+				w.mu.Unlock()
+			}
 			continue
 		}
 
-		isTopBridgePage := agentPort == 0 && !strings.HasPrefix(strings.ToLower(t.URL), "data:")
-		w.mu.Lock()
-		alreadyInjected := w.injectedSet[t.ID]
-		isPending := w.injectionPending[t.ID] || w.verificationPending[t.ID]
-		needBridge := alreadyInjected && isTopBridgePage && w.bridgeSessions[t.ID] == nil
-		if alreadyInjected && !isPending {
-			w.verificationPending[t.ID] = true
+		// 若上次恢复失败遗留了 pendingRestore 且目标当前仍不可信，继续重试恢复直到确认页面干净。
+		if hasPendingRestore && !alreadyInjected && !isPending {
+			if !w.isTargetTrusted(w.ctx, t, agentPort) {
+				if w.isSeqCurrent(t.ID, seq) {
+					w.revokeTargetAsync(t, seq)
+				}
+				continue
+			}
 		}
+
+		isTopBridgePage := agentPort == 0 && isTopBridgePageURL(t.URL)
+		w.mu.Lock()
+		if w.targetSeq[t.ID] != seq {
+			w.mu.Unlock()
+			continue
+		}
+		alreadyInjected = w.injectedSet[t.ID]
+		isPending = w.injectionPending[t.ID] || w.verificationPending[t.ID]
+		needBridge := alreadyInjected && isTopBridgePage && w.bridgeSessions[t.ID] == nil
 		w.mu.Unlock()
 
 		if needBridge {
 			if w.isTargetTrusted(w.ctx, t, agentPort) {
-				w.startBridgeSession(t)
+				if w.isSeqCurrent(t.ID, seq) {
+					w.startBridgeSession(t, seq)
+				}
 			} else {
 				w.mu.Lock()
-				w.cancelInFlightLocked(t.ID)
-				w.mu.Unlock()
-				w.revokeTargetAsync(t)
+				if w.targetSeq[t.ID] == seq {
+					w.cancelInFlightLocked(t.ID)
+					revokeSeq := w.targetSeq[t.ID]
+					w.mu.Unlock()
+					w.revokeTargetAsync(t, revokeSeq)
+				} else {
+					w.mu.Unlock()
+				}
 				continue
 			}
 		}
+
 		if !alreadyInjected && !isPending {
-			w.injectIfMatch(t, t.URL, "巡检自愈")
+			w.injectIfMatchSeq(t, t.URL, "巡检自愈", seq)
 		} else if alreadyInjected && !isPending {
-			w.wg.Add(1)
-			go func(target Target, port int) {
-				defer w.wg.Done()
-				w.verifyInjectedTarget(target, port)
-			}(t, agentPort)
+			// 仅在真正派发 verifyInjectedTarget 时登记 verificationPending，避免提前 continue 永久泄漏该标记。
+			w.mu.Lock()
+			if !w.exiting && w.injectedSet[t.ID] && !w.injectionPending[t.ID] && !w.verificationPending[t.ID] && w.targetSeq[t.ID] == seq {
+				w.verificationPending[t.ID] = true
+				w.mu.Unlock()
+				w.wg.Add(1)
+				go func(target Target, port int, expectedSeq uint64) {
+					defer w.wg.Done()
+					w.verifyInjectedTarget(target, port, expectedSeq)
+				}(t, agentPort, seq)
+			} else {
+				w.mu.Unlock()
+			}
 		}
 	}
 }
 
-func (w *sessionWatcher) verifyInjectedTarget(target Target, agentPort int) {
+func (w *sessionWatcher) verifyInjectedTarget(target Target, agentPort int, expectedSeq uint64) {
 	defer func() {
 		w.mu.Lock()
 		delete(w.verificationPending, target.ID)
 		w.mu.Unlock()
 	}()
-	if w.ctx.Err() != nil || w.isExiting() {
+	if w.ctx.Err() != nil || w.isExiting() || !w.isSeqCurrent(target.ID, expectedSeq) {
 		return
 	}
 	if !w.isTargetTrusted(w.ctx, target, agentPort) {
 		w.mu.Lock()
+		if w.targetSeq[target.ID] != expectedSeq {
+			w.mu.Unlock()
+			return
+		}
 		w.cancelInFlightLocked(target.ID)
+		revokeSeq := w.targetSeq[target.ID]
 		w.mu.Unlock()
-		w.revokeTarget(target)
+		w.revokeTarget(target, revokeSeq)
 		return
 	}
 	fingerprint := overlay.Fingerprint(w.overlaySource)
@@ -698,95 +842,130 @@ func (w *sessionWatcher) verifyInjectedTarget(target Target, agentPort int) {
 	}
 	if !isTargetInjectedContext(w.ctx, target, fingerprint) {
 		w.mu.Lock()
+		if w.targetSeq[target.ID] != expectedSeq {
+			w.mu.Unlock()
+			return
+		}
 		delete(w.injectedSet, target.ID)
 		w.mu.Unlock()
-		w.injectIfMatch(target, target.URL, "巡检自愈")
+		w.injectIfMatchSeq(target, target.URL, "巡检自愈", expectedSeq)
 	}
 }
 
-func (w *sessionWatcher) recordNewDocScriptsLocked(targetID string, scriptIDs ...string) bool {
-	if targetID == "" || len(scriptIDs) == 0 {
-		return false
-	}
-	before := len(w.newDocScripts[targetID])
-	merged := mergeScriptIDs(w.newDocScripts[targetID], scriptIDs...)
-	if len(merged) == before {
-		return false
-	}
-	w.newDocScripts[targetID] = merged
-	return true
-}
-
-func (w *sessionWatcher) takeTrackedState(targetID string) (sess *bridgeSession, scriptIDs []string, tracked bool) {
-	if targetID == "" {
-		return nil, nil, false
+// prepareRevokeLocked 立即吊销桥接与已注入状态，并登记待恢复记录；
+// 仅在后续 CDP 恢复明确返回 confirmedClean 时才清除 pendingRestores，防止单次恢复失败丢失清理任务。
+func (w *sessionWatcher) prepareRevoke(target Target, expectedSeq uint64, force bool) (sess *bridgeSession, restoreSeq uint64, shouldRestore bool) {
+	if target.ID == "" {
+		return nil, 0, false
 	}
 	w.mu.Lock()
-	tracked = w.injectedSet[targetID] ||
-		w.knownTopTargets[targetID].ID != "" ||
-		w.knownSubTargets[targetID].ID != "" ||
-		w.knownOtherTargets[targetID].ID != "" ||
-		w.bridgeSessions[targetID] != nil ||
-		len(w.newDocScripts[targetID]) > 0
-	if !tracked {
+	defer w.mu.Unlock()
+
+	curSeq := w.targetSeq[target.ID]
+	if !force && curSeq != expectedSeq {
+		return nil, 0, false
+	}
+	_, hasPendingRestore := w.pendingRestores[target.ID]
+	tracked := w.injectedSet[target.ID] ||
+		w.knownTopTargets[target.ID].ID != "" ||
+		w.knownSubTargets[target.ID].ID != "" ||
+		w.knownOtherTargets[target.ID].ID != "" ||
+		w.dirtyTargets[target.ID].ID != "" ||
+		w.bridgeSessions[target.ID] != nil ||
+		hasPendingRestore
+	if !tracked && !force {
+		return nil, 0, false
+	}
+	delete(w.injectedSet, target.ID)
+	delete(w.knownTopTargets, target.ID)
+	delete(w.knownSubTargets, target.ID)
+	delete(w.knownOtherTargets, target.ID)
+	delete(w.dirtyTargets, target.ID)
+	delete(w.permanentWarnings, target.ID)
+	sess = w.bridgeSessions[target.ID]
+	delete(w.bridgeSessions, target.ID)
+	if sess != nil {
+		sess.revokeAuth()
+	}
+	w.pendingRestores[target.ID] = pendingRestoreEntry{target: target, seq: curSeq}
+	return sess, curSeq, true
+}
+
+func (w *sessionWatcher) completeRestoreAttempt(target Target, restoreSeq uint64) bool {
+	restoreCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	restored, confirmedClean := restoreTargetViaCDPWithStatus(restoreCtx, target)
+	if confirmedClean {
+		w.mu.Lock()
+		if entry, ok := w.pendingRestores[target.ID]; ok && entry.seq == restoreSeq {
+			delete(w.pendingRestores, target.ID)
+		}
 		w.mu.Unlock()
-		return nil, nil, false
 	}
-	delete(w.injectedSet, targetID)
-	delete(w.knownTopTargets, targetID)
-	delete(w.knownSubTargets, targetID)
-	delete(w.knownOtherTargets, targetID)
-	delete(w.permanentWarnings, targetID)
-	sess = w.bridgeSessions[targetID]
-	delete(w.bridgeSessions, targetID)
-	scriptIDs = w.newDocScripts[targetID]
-	delete(w.newDocScripts, targetID)
-	w.mu.Unlock()
-	if len(scriptIDs) > 0 {
-		w.syncPersistedNewDocScripts()
-	}
-	return sess, scriptIDs, true
+	return restored
 }
 
-func (w *sessionWatcher) revokeTarget(target Target) {
-	sess, scriptIDs, tracked := w.takeTrackedState(target.ID)
-	if !tracked {
+func (w *sessionWatcher) revokeTarget(target Target, expectedSeq uint64) {
+	sess, restoreSeq, shouldRestore := w.prepareRevoke(target, expectedSeq, false)
+	if sess != nil {
+		sess.cancel()
+	}
+	if !shouldRestore {
 		return
 	}
+	w.completeRestoreAttempt(target, restoreSeq)
+}
+
+func (w *sessionWatcher) revokeTargetAsync(target Target, expectedSeq uint64) {
+	sess, restoreSeq, shouldRestore := w.prepareRevoke(target, expectedSeq, false)
 	if sess != nil {
 		sess.cancel()
 	}
-	restoreCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	revokeTargetViaCDPContext(restoreCtx, target, scriptIDs)
-}
-
-// revokeInjectedTarget 用于刚完成注入但在途失信/退出的场景：无论状态是否已被并发清理，均强制移除脚本并恢复文档。
-func (w *sessionWatcher) revokeInjectedTarget(target Target) {
-	sess, scriptIDs, _ := w.takeTrackedState(target.ID)
-	if sess != nil {
-		sess.cancel()
-	}
-	restoreCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	revokeTargetViaCDPContext(restoreCtx, target, scriptIDs)
-}
-
-func (w *sessionWatcher) revokeTargetAsync(target Target) {
-	sess, scriptIDs, tracked := w.takeTrackedState(target.ID)
-	if !tracked {
+	if !shouldRestore {
 		return
-	}
-	if sess != nil {
-		sess.cancel()
 	}
 	w.wg.Add(1)
 	go func() {
 		defer w.wg.Done()
-		restoreCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		revokeTargetViaCDPContext(restoreCtx, target, scriptIDs)
+		w.completeRestoreAttempt(target, restoreSeq)
 	}()
+}
+
+// restoreMutatedTarget 用于已向页面发出修改但在途失信、取消或退出的场景：
+// 若当前仍是同一代目标或正在退出，完整撤销状态并恢复 DOM；若更新一代可信目标已接管，则不干扰新目标。
+func (w *sessionWatcher) restoreMutatedTarget(target Target, origSeq uint64) {
+	if target.ID == "" {
+		return
+	}
+	w.mu.Lock()
+	exiting := w.exiting || w.ctx.Err() != nil
+	curSeq := w.targetSeq[target.ID]
+	sameGen := curSeq == origSeq
+	newerTrustedActive := !sameGen && (w.injectedSet[target.ID] || w.bridgeSessions[target.ID] != nil)
+	if newerTrustedActive && !exiting {
+		delete(w.dirtyTargets, target.ID)
+		w.mu.Unlock()
+		return
+	}
+	w.mu.Unlock()
+
+	if sameGen || exiting {
+		sess, restoreSeq, shouldRestore := w.prepareRevoke(target, curSeq, true)
+		if sess != nil {
+			sess.cancel()
+		}
+		if shouldRestore {
+			w.completeRestoreAttempt(target, restoreSeq)
+		}
+		return
+	}
+
+	// 新一代导航尚未完成且并非已激活的可信目标：登记待恢复记录并尝试清理旧文档，避免遗留汉化。
+	w.mu.Lock()
+	delete(w.dirtyTargets, target.ID)
+	w.pendingRestores[target.ID] = pendingRestoreEntry{target: target, seq: curSeq}
+	w.mu.Unlock()
+	w.completeRestoreAttempt(target, curSeq)
 }
 
 func (w *sessionWatcher) handleNotification(msg []byte) {
@@ -798,24 +977,26 @@ func (w *sessionWatcher) handleNotification(msg []byte) {
 	if notif.Method == "Target.targetDestroyed" {
 		if targetID := notif.Params.TargetID; targetID != "" {
 			w.mu.Lock()
+			w.eventEpoch++
+			w.targetEpoch[targetID] = w.eventEpoch
 			w.cancelInFlightLocked(targetID)
 			delete(w.injectedSet, targetID)
 			delete(w.permanentWarnings, targetID)
 			delete(w.knownTopTargets, targetID)
 			delete(w.knownSubTargets, targetID)
 			delete(w.knownOtherTargets, targetID)
+			delete(w.dirtyTargets, targetID)
+			delete(w.pendingRestores, targetID)
 			delete(w.latestTargets, targetID)
 			delete(w.targetSeq, targetID)
-			hadScripts := len(w.newDocScripts[targetID]) > 0
-			delete(w.newDocScripts, targetID)
 			sess := w.bridgeSessions[targetID]
 			delete(w.bridgeSessions, targetID)
+			if sess != nil {
+				sess.revokeAuth()
+			}
 			w.mu.Unlock()
 			if sess != nil {
 				sess.cancel()
-			}
-			if hadScripts {
-				w.syncPersistedNewDocScripts()
 			}
 		}
 		return
@@ -836,48 +1017,95 @@ func (w *sessionWatcher) handleNotification(msg []byte) {
 		}
 		candidate, agentPort := candidateTarget(t, w.cfg)
 
+		var cancelledBridge *bridgeSession
 		w.mu.Lock()
+		w.eventEpoch++
+		w.targetEpoch[t.ID] = w.eventEpoch
 		prev, hadPrev := w.latestTargets[t.ID]
 		w.latestTargets[t.ID] = t
 		urlChanged := !hadPrev || prev.URL != t.URL
 		if notif.Method == "Target.targetInfoChanged" && urlChanged {
 			w.targetSeq[t.ID]++
 		}
+		seq := w.targetSeq[t.ID]
+
 		if !candidate {
 			w.cancelInFlightLocked(t.ID)
+			revokeSeq := w.targetSeq[t.ID]
+			if sess := w.bridgeSessions[t.ID]; sess != nil {
+				sess.revokeAuth()
+				cancelledBridge = sess
+				delete(w.bridgeSessions, t.ID)
+				w.pendingRestores[t.ID] = pendingRestoreEntry{target: t, seq: revokeSeq}
+			}
 			w.mu.Unlock()
-			w.revokeTargetAsync(t)
+			if cancelledBridge != nil {
+				cancelledBridge.cancel()
+			}
+			w.revokeTargetAsync(t, revokeSeq)
 			return
 		}
+
+		// 导航切换至 data: 闪屏或不同源时，立即同步吊销旧桥接授权，禁止旧会话在异步核验期间继续响应请求。
+		newOrigin := targetOrigin(t)
+		originChanged := hadPrev && targetOrigin(prev) != newOrigin
+		wasTracked := w.injectedSet[t.ID] ||
+			w.knownTopTargets[t.ID].ID != "" ||
+			w.knownOtherTargets[t.ID].ID != "" ||
+			w.bridgeSessions[t.ID] != nil ||
+			w.dirtyTargets[t.ID].ID != ""
+		if notif.Method == "Target.targetInfoChanged" && urlChanged {
+			if sess := w.bridgeSessions[t.ID]; sess != nil {
+				if agentPort != 0 || !isTopBridgePageURL(t.URL) || (sess.origin() != "" && sess.origin() != newOrigin) {
+					sess.revokeAuth()
+					cancelledBridge = sess
+					delete(w.bridgeSessions, t.ID)
+				}
+			}
+			if originChanged {
+				delete(w.knownTopTargets, t.ID)
+				delete(w.knownOtherTargets, t.ID)
+				delete(w.injectedSet, t.ID)
+				if wasTracked {
+					w.pendingRestores[t.ID] = pendingRestoreEntry{target: t, seq: seq}
+				}
+			}
+		}
+
+		_, hasPendingRestore := w.pendingRestores[t.ID]
 		trackedOrPending := w.injectedSet[t.ID] ||
 			w.bridgeSessions[t.ID] != nil ||
-			len(w.newDocScripts[t.ID]) > 0 ||
-			w.injectionPending[t.ID]
-		leftSplash := hadPrev && strings.HasPrefix(strings.ToLower(prev.URL), "data:") && !strings.HasPrefix(strings.ToLower(t.URL), "data:")
+			cancelledBridge != nil ||
+			w.injectionPending[t.ID] ||
+			w.dirtyTargets[t.ID].ID != "" ||
+			hasPendingRestore
 		w.mu.Unlock()
+
+		if cancelledBridge != nil {
+			cancelledBridge.cancel()
+		}
 
 		if notif.Method == "Target.targetInfoChanged" && trackedOrPending {
 			w.wg.Add(1)
-			go func(target Target, port int, clearOldInjected bool) {
+			go func(target Target, port int, expectedSeq uint64) {
 				defer w.wg.Done()
 				if !w.isTargetTrusted(w.ctx, target, port) {
 					w.mu.Lock()
+					if w.targetSeq[target.ID] != expectedSeq {
+						w.mu.Unlock()
+						return
+					}
 					w.cancelInFlightLocked(target.ID)
+					revokeSeq := w.targetSeq[target.ID]
 					w.mu.Unlock()
-					w.revokeTarget(target)
+					w.revokeTarget(target, revokeSeq)
 					return
 				}
-				if clearOldInjected {
-					w.mu.Lock()
-					delete(w.injectedSet, target.ID)
-					delete(w.knownOtherTargets, target.ID)
-					w.mu.Unlock()
-				}
-				w.injectIfMatch(target, target.URL, "事件驱动")
-			}(t, agentPort, leftSplash)
+				w.injectIfMatchSeq(target, target.URL, "事件驱动", expectedSeq)
+			}(t, agentPort, seq)
 			return
 		}
-		w.injectIfMatch(t, info.URL, "事件驱动")
+		w.injectIfMatchSeq(t, info.URL, "事件驱动", seq)
 	}
 }
 
@@ -989,32 +1217,9 @@ func (w *sessionWatcher) isExiting() bool {
 	return w.exiting
 }
 
-type exitRevokeItem struct {
-	target    Target
-	scriptIDs []string
-}
-
-func (w *sessionWatcher) resolveTargetLocked(id string) Target {
-	if t, ok := w.knownTopTargets[id]; ok && t.WebSocketDebuggerURL != "" {
-		return t
-	}
-	if t, ok := w.knownOtherTargets[id]; ok && t.WebSocketDebuggerURL != "" {
-		return t
-	}
-	if t, ok := w.knownSubTargets[id]; ok && t.WebSocketDebuggerURL != "" {
-		return t
-	}
-	if t, ok := w.latestTargets[id]; ok && t.WebSocketDebuggerURL != "" {
-		return t
-	}
-	if w.cfg.Port > 0 && id != "" {
-		return Target{
-			ID:                   id,
-			WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/%s", w.cfg.Port, id),
-			DebugPort:            w.cfg.Port,
-		}
-	}
-	return Target{ID: id}
+type exitRestoreItem struct {
+	target Target
+	seq    uint64
 }
 
 func (w *sessionWatcher) beginExit(callerTargetID string) (otherCount, restoredCount int, started bool) {
@@ -1030,62 +1235,75 @@ func (w *sessionWatcher) beginExit(callerTargetID string) (otherCount, restoredC
 		}
 		delete(w.inFlightInject, id)
 	}
-
-	popScripts := func(id string) []string {
-		ids := w.newDocScripts[id]
-		delete(w.newDocScripts, id)
-		return ids
-	}
-
-	var callerItem *exitRevokeItem
-	if callerTargetID != "" {
-		if ids := popScripts(callerTargetID); len(ids) > 0 {
-			callerItem = &exitRevokeItem{
-				target:    w.resolveTargetLocked(callerTargetID),
-				scriptIDs: ids,
-			}
+	var cancelledBridges []*bridgeSession
+	for id, sess := range w.bridgeSessions {
+		if id == callerTargetID {
+			continue
+		}
+		delete(w.bridgeSessions, id)
+		if sess != nil {
+			sess.revokeAuth()
+			cancelledBridges = append(cancelledBridges, sess)
 		}
 	}
 
 	handled := make(map[string]bool)
 	if callerTargetID != "" {
 		handled[callerTargetID] = true
+		delete(w.dirtyTargets, callerTargetID)
+		delete(w.pendingRestores, callerTargetID)
 	}
 
-	var others []exitRevokeItem
+	recordExitItem := func(t Target) exitRestoreItem {
+		seq := w.targetSeq[t.ID]
+		w.pendingRestores[t.ID] = pendingRestoreEntry{target: t, seq: seq}
+		delete(w.dirtyTargets, t.ID)
+		return exitRestoreItem{target: t, seq: seq}
+	}
+
+	var others []exitRestoreItem
 	for id, t := range w.knownTopTargets {
-		if id != callerTargetID {
-			handled[id] = true
-			others = append(others, exitRevokeItem{target: t, scriptIDs: popScripts(id)})
+		if handled[id] {
+			continue
 		}
-	}
-	var subs []exitRevokeItem
-	for id, t := range w.knownSubTargets {
 		handled[id] = true
-		subs = append(subs, exitRevokeItem{target: t, scriptIDs: popScripts(id)})
+		others = append(others, recordExitItem(t))
 	}
-	var extras []exitRevokeItem
+	var subs []exitRestoreItem
+	for id, t := range w.knownSubTargets {
+		if handled[id] {
+			continue
+		}
+		handled[id] = true
+		subs = append(subs, recordExitItem(t))
+	}
+	var extras []exitRestoreItem
 	for id, t := range w.knownOtherTargets {
 		if handled[id] {
 			continue
 		}
 		handled[id] = true
-		extras = append(extras, exitRevokeItem{target: t, scriptIDs: popScripts(id)})
+		extras = append(extras, recordExitItem(t))
 	}
-	for id, ids := range w.newDocScripts {
-		if handled[id] || len(ids) == 0 {
-			delete(w.newDocScripts, id)
+	// 包含已发出文档修改但在途尚未确认的闪屏页与子帧，避免退出时漏恢复。
+	for id, t := range w.dirtyTargets {
+		if handled[id] {
 			continue
 		}
 		handled[id] = true
-		extras = append(extras, exitRevokeItem{target: w.resolveTargetLocked(id), scriptIDs: ids})
-		delete(w.newDocScripts, id)
+		extras = append(extras, recordExitItem(t))
 	}
-	hadPersistedScripts := callerItem != nil || len(others) > 0 || len(subs) > 0 || len(extras) > 0
+	for id, entry := range w.pendingRestores {
+		if handled[id] {
+			continue
+		}
+		handled[id] = true
+		extras = append(extras, exitRestoreItem{target: entry.target, seq: entry.seq})
+	}
 	w.mu.Unlock()
 
-	if hadPersistedScripts {
-		w.syncPersistedNewDocScripts()
+	for _, sess := range cancelledBridges {
+		sess.cancel()
 	}
 
 	restoreCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1095,39 +1313,34 @@ func (w *sessionWatcher) beginExit(callerTargetID string) (otherCount, restoredC
 	var restoreMu sync.Mutex
 	var wg sync.WaitGroup
 
-	// 调用退出动作的当前窗口由前端自行还原 DOM，但仍需由后端移除其持久新文档脚本，避免刷新复活。
-	if callerItem != nil {
-		wg.Add(1)
-		go func(item exitRevokeItem) {
-			defer wg.Done()
-			removeNewDocScriptsViaCDPContext(restoreCtx, item.target, item.scriptIDs)
-		}(*callerItem)
+	runRestore := func(item exitRestoreItem, countRestored bool) {
+		defer wg.Done()
+		ok, confirmedClean := restoreTargetViaCDPWithStatus(restoreCtx, item.target)
+		if confirmedClean {
+			w.mu.Lock()
+			if entry, exists := w.pendingRestores[item.target.ID]; exists && entry.seq == item.seq {
+				delete(w.pendingRestores, item.target.ID)
+			}
+			w.mu.Unlock()
+		}
+		if countRestored && ok {
+			restoreMu.Lock()
+			restored++
+			restoreMu.Unlock()
+		}
 	}
+
 	for _, item := range others {
 		wg.Add(1)
-		go func(it exitRevokeItem) {
-			defer wg.Done()
-			if revokeTargetViaCDPContext(restoreCtx, it.target, it.scriptIDs) {
-				restoreMu.Lock()
-				restored++
-				restoreMu.Unlock()
-			}
-		}(item)
+		go runRestore(item, true)
 	}
-	// 同步恢复所有已注入的 IDE 智能体、Swarm 子帧以及闪屏页等其他已登记目标，避免残留中文或刷新复活。
 	for _, item := range subs {
 		wg.Add(1)
-		go func(it exitRevokeItem) {
-			defer wg.Done()
-			revokeTargetViaCDPContext(restoreCtx, it.target, it.scriptIDs)
-		}(item)
+		go runRestore(item, false)
 	}
 	for _, item := range extras {
 		wg.Add(1)
-		go func(it exitRevokeItem) {
-			defer wg.Done()
-			revokeTargetViaCDPContext(restoreCtx, it.target, it.scriptIDs)
-		}(item)
+		go runRestore(item, false)
 	}
 	wg.Wait()
 	return len(others), restored, true
@@ -1156,8 +1369,31 @@ func marshalJSString(s string) string {
 	return string(data)
 }
 
-func (w *sessionWatcher) startBridgeSession(target Target) {
-	if target.ID == "" || target.WebSocketDebuggerURL == "" {
+func extractMainFrameID(resp map[string]interface{}) string {
+	result, _ := resp["result"].(map[string]interface{})
+	frameTree, _ := result["frameTree"].(map[string]interface{})
+	frame, _ := frameTree["frame"].(map[string]interface{})
+	id, _ := frame["id"].(string)
+	return id
+}
+
+func readContextHref(ctx context.Context, bc *bridgeConn, ctxID int64) (string, error) {
+	resp, err := bc.call(ctx, "Runtime.evaluate", map[string]interface{}{
+		"contextId":     ctxID,
+		"expression":    "typeof location !== 'undefined' && typeof location.href === 'string' ? location.href : ''",
+		"returnByValue": true,
+	})
+	if err != nil {
+		return "", err
+	}
+	result, _ := resp["result"].(map[string]interface{})
+	valObj, _ := result["result"].(map[string]interface{})
+	href, _ := valObj["value"].(string)
+	return strings.TrimSpace(href), nil
+}
+
+func (w *sessionWatcher) startBridgeSession(target Target, expectedSeq uint64) {
+	if target.ID == "" || target.WebSocketDebuggerURL == "" || !isTopBridgePageURL(target.URL) {
 		return
 	}
 	w.mu.Lock()
@@ -1165,8 +1401,15 @@ func (w *sessionWatcher) startBridgeSession(target Target) {
 		w.mu.Unlock()
 		return
 	}
+	if w.targetSeq[target.ID] != expectedSeq {
+		w.mu.Unlock()
+		return
+	}
 	sessCtx, sessCancel := context.WithCancel(w.ctx)
-	sess := &bridgeSession{cancel: sessCancel}
+	sess := &bridgeSession{
+		cancel:           sessCancel,
+		authorizedOrigin: targetOrigin(target),
+	}
 	w.bridgeSessions[target.ID] = sess
 	w.mu.Unlock()
 
@@ -1174,6 +1417,7 @@ func (w *sessionWatcher) startBridgeSession(target Target) {
 	go func() {
 		defer w.wg.Done()
 		defer func() {
+			sess.revokeAuth()
 			sessCancel()
 			w.mu.Lock()
 			if w.bridgeSessions[target.ID] == sess {
@@ -1204,64 +1448,211 @@ func (w *sessionWatcher) startBridgeSession(target Target) {
 		// 限制单页桥接并发并串行化入口位置落盘，避免并发洪泛与旧写覆盖新写。
 		actionSem := make(chan struct{}, 4)
 		var actionWG sync.WaitGroup
+		ctxReadyCh := make(chan int64, 1)
+		signalMainCtx := func(ctxID int64) {
+			select {
+			case <-ctxReadyCh:
+			default:
+			}
+			select {
+			case ctxReadyCh <- ctxID:
+			default:
+			}
+		}
 
 		go func() {
 			defer close(readDone)
-			bc.readLoop(func(payload string) {
-				select {
-				case actionSem <- struct{}{}:
-				default:
-					return
-				}
-				actionWG.Add(1)
-				go func() {
-					defer actionWG.Done()
-					defer func() { <-actionSem }()
-					// 若为入口偏好写入，串行化落盘避免乱序覆盖。
-					var probe struct {
-						Action string `json:"action"`
-					}
-					if json.Unmarshal([]byte(payload), &probe) == nil &&
-						(probe.Action == "setEntryFloating" || probe.Action == "setEntryTitlebar") {
-						w.entryPosMu.Lock()
-						defer w.entryPosMu.Unlock()
-					}
-					reqID, resp := handleBridgeAction(sessCtx, payload, target.ID, deps)
-					if reqID == "" {
+			bc.readLoop(bridgeEventHandlers{
+				onBinding: func(payload string, reqCtxID int64) {
+					// 仅接受来自当前已核验顶层文档 executionContextId 的桥接调用，拦截旧文档、iframe 或未核验导航。
+					if !sess.isAuthorized(reqCtxID) {
 						return
 					}
-					respBytes, err := json.Marshal(resp)
-					if err != nil {
+					select {
+					case actionSem <- struct{}{}:
+					default:
 						return
 					}
-					expr := fmt.Sprintf("window.__antigravityHansBridgeResolve && window.__antigravityHansBridgeResolve(%s, %s)", marshalJSString(reqID), string(respBytes))
-					_, _ = bc.call(sessCtx, "Runtime.evaluate", map[string]interface{}{
-						"expression":   expr,
-						"awaitPromise": false,
-					})
-					if resp.Action == "exitInjection" && resp.OK {
-						w.finishExit()
+					actionWG.Add(1)
+					go func() {
+						defer actionWG.Done()
+						defer func() { <-actionSem }()
+						if !sess.isAuthorized(reqCtxID) {
+							return
+						}
+						// 若为入口偏好写入，串行化落盘避免乱序覆盖。
+						var probe struct {
+							Action string `json:"action"`
+						}
+						if json.Unmarshal([]byte(payload), &probe) == nil &&
+							(probe.Action == "setEntryFloating" || probe.Action == "setEntryTitlebar") {
+							w.entryPosMu.Lock()
+							defer w.entryPosMu.Unlock()
+						}
+						reqID, resp := handleBridgeAction(sessCtx, payload, target.ID, deps)
+						if reqID == "" || !sess.isAuthorized(reqCtxID) {
+							return
+						}
+						respBytes, err := json.Marshal(resp)
+						if err != nil {
+							return
+						}
+						expr := fmt.Sprintf("window.__antigravityHansBridgeResolve && window.__antigravityHansBridgeResolve(%s, %s)", marshalJSString(reqID), string(respBytes))
+						_, _ = bc.call(sessCtx, "Runtime.evaluate", map[string]interface{}{
+							"contextId":    reqCtxID,
+							"expression":   expr,
+							"awaitPromise": false,
+						})
+						if resp.Action == "exitInjection" && resp.OK {
+							w.finishExit()
+						}
+					}()
+				},
+				onContextCreated: func(ctxID int64, frameID string, isDefault bool, _ string) {
+					mainID := sess.mainFrame()
+					if !isDefault || mainID == "" || frameID != mainID {
+						return
 					}
-				}()
+					sess.noteMainContextCreated(ctxID)
+					signalMainCtx(ctxID)
+				},
+				onContextDestroyed: func(ctxID int64) {
+					sess.noteContextDestroyed(ctxID)
+				},
+				onContextsCleared: func() {
+					sess.clearContexts()
+				},
+				onFrameNavigated: func(frameID string, _ string) {
+					if mainID := sess.mainFrame(); mainID != "" && frameID == mainID {
+						sess.revokeAuth()
+					}
+				},
 			})
 		}()
+		defer func() {
+			_ = conn.Close()
+			<-readDone
+			actionWG.Wait()
+		}()
+
+		_, _ = bc.call(sessCtx, "Page.enable", nil)
+		frameResp, err := bc.call(sessCtx, "Page.getFrameTree", nil)
+		if err != nil {
+			return
+		}
+		mainFrameID := extractMainFrameID(frameResp)
+		if mainFrameID == "" {
+			return
+		}
+		sess.setMainFrameID(mainFrameID)
 
 		if _, err := bc.call(sessCtx, "Runtime.enable", nil); err != nil {
 			return
 		}
-		if _, err := bc.call(sessCtx, "Runtime.addBinding", map[string]interface{}{"name": bridgeBindingName}); err != nil {
-			return
-		}
-		initExpr := fmt.Sprintf(
-			"window.__antigravityHansEntryPos = %s; window.__antigravityHansBridgeAvailable = true; window.__antigravityHansVersion = %s; window.__antigravityHansMode = 'dynamic'; window.dispatchEvent(new CustomEvent('antigravity-hans-bridge-ready'));",
-			marshalJSString(deps.loadEntryPosition()), marshalJSString(w.version),
-		)
-		_, _ = bc.call(sessCtx, "Runtime.evaluate", map[string]interface{}{
-			"expression":   initExpr,
-			"awaitPromise": false,
-		})
 
-		<-readDone
-		actionWG.Wait()
+		authorizeContext := func(ctxID int64) bool {
+			sess.revokeAuth()
+			if ctxID <= 0 || sessCtx.Err() != nil || w.isExiting() {
+				return false
+			}
+			if !sess.isLatestMain(ctxID) {
+				return true
+			}
+			liveURL, err := readContextHref(sessCtx, bc, ctxID)
+			if err != nil {
+				return !sess.isLatestMain(ctxID) && sessCtx.Err() == nil && !w.isExiting()
+			}
+			if !isTopBridgePageURL(liveURL) {
+				return false
+			}
+			liveTarget := target
+			liveTarget.URL = liveURL
+			cand, agentPort := candidateTarget(liveTarget, w.cfg)
+			if !cand || agentPort != 0 {
+				w.revokeTargetAsync(liveTarget, w.getTargetSeq(target.ID))
+				return false
+			}
+			if !w.isTargetTrusted(sessCtx, liveTarget, 0) {
+				w.revokeTargetAsync(liveTarget, w.getTargetSeq(target.ID))
+				return false
+			}
+			// 刷新产生新文档上下文时，在新上下文通过归属核验后再注入汉化脚本，不依赖跨会话的持久注册。
+			if ok, err := injectOverlayInContext(sessCtx, bc, liveTarget, ctxID, w.overlaySource, func() {
+				w.markDirtyTarget(liveTarget)
+			}); err != nil || !ok {
+				return !sess.isLatestMain(ctxID) && sessCtx.Err() == nil && !w.isExiting()
+			}
+			if !sess.isLatestMain(ctxID) {
+				return sessCtx.Err() == nil && !w.isExiting()
+			}
+			if sessCtx.Err() != nil || w.isExiting() || !w.isTargetTrusted(sessCtx, liveTarget, 0) {
+				w.revokeTargetAsync(liveTarget, w.getTargetSeq(target.ID))
+				return false
+			}
+			if _, err := bc.call(sessCtx, "Runtime.addBinding", map[string]interface{}{
+				"name":               bridgeBindingName,
+				"executionContextId": ctxID,
+			}); err != nil {
+				return !sess.isLatestMain(ctxID) && sessCtx.Err() == nil && !w.isExiting()
+			}
+
+			w.mu.Lock()
+			if w.exiting || sessCtx.Err() != nil || w.bridgeSessions[target.ID] != sess {
+				w.mu.Unlock()
+				return false
+			}
+			if !sess.setAuthorized(ctxID, targetOrigin(liveTarget)) {
+				w.mu.Unlock()
+				return sessCtx.Err() == nil && !w.isExiting()
+			}
+			w.injectedSet[target.ID] = true
+			w.knownTopTargets[target.ID] = liveTarget
+			delete(w.dirtyTargets, target.ID)
+			delete(w.pendingRestores, target.ID)
+			w.mu.Unlock()
+
+			initExpr := fmt.Sprintf(
+				"window.__antigravityHansEntryPos = %s; window.__antigravityHansBridgeAvailable = true; window.__antigravityHansVersion = %s; window.__antigravityHansMode = 'dynamic'; window.dispatchEvent(new CustomEvent('antigravity-hans-bridge-ready'));",
+				marshalJSString(deps.loadEntryPosition()), marshalJSString(w.version),
+			)
+			_, _ = bc.call(sessCtx, "Runtime.evaluate", map[string]interface{}{
+				"contextId":    ctxID,
+				"expression":   initExpr,
+				"awaitPromise": false,
+			})
+			return true
+		}
+
+		// 若 Runtime.enable 已同步回放初始顶层上下文，立即核验并授权；否则等待首个顶层上下文事件。
+		if initialCtx := sess.latestMain(); initialCtx > 0 {
+			select {
+			case <-ctxReadyCh:
+			default:
+			}
+			if !authorizeContext(initialCtx) {
+				return
+			}
+		}
+
+		for {
+			select {
+			case <-readDone:
+				return
+			case <-sessCtx.Done():
+				return
+			case ctxID := <-ctxReadyCh:
+				if ctxID > 0 && !sess.isAuthorized(ctxID) {
+					if !authorizeContext(ctxID) {
+						return
+					}
+				}
+			}
+		}
 	}()
+}
+
+func (w *sessionWatcher) getTargetSeq(targetID string) uint64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.targetSeq[targetID]
 }
