@@ -40,6 +40,24 @@ type bridgeSession struct {
 	cancel context.CancelFunc
 }
 
+// updateCoordinator 在整个进程内串行化所有 watcher 的自更新请求，
+// 防止后台守护同时监视普通版与 IDE 时两个窗口并发下载替换同一二进制文件。
+type updateCoordinator struct {
+	mu              sync.Mutex
+	running         bool
+	stage           string
+	version         string
+	errMsg          string
+	restartingAck   chan struct{}
+	restartingAcked bool
+}
+
+func newUpdateCoordinator() *updateCoordinator {
+	return &updateCoordinator{}
+}
+
+var defaultUpdateCoordinator = newUpdateCoordinator()
+
 type sessionWatcher struct {
 	cfg                 app.Config
 	overlaySource       string
@@ -54,11 +72,7 @@ type sessionWatcher struct {
 	exiting             bool
 	restarting          bool
 	restartExe          string
-	updateMu            sync.Mutex
-	updateRunning       bool
-	updateStage         string
-	updateVersion       string
-	updateError         string
+	updater             *updateCoordinator
 	performUpdate       func(context.Context, selfupdate.Options) (selfupdate.Result, error)
 	restartGrace        time.Duration
 	injectedSet         map[string]bool
@@ -79,8 +93,9 @@ func newSessionWatcher(parentCtx context.Context, cfg app.Config, overlaySource,
 		mu:                  mu,
 		ctx:                 ctx,
 		cancel:              cancel,
+		updater:             defaultUpdateCoordinator,
 		performUpdate:       selfupdate.Perform,
-		restartGrace:        350 * time.Millisecond,
+		restartGrace:        1500 * time.Millisecond,
 		injectedSet:         injectedSet,
 		injectionPending:    make(map[string]bool),
 		verificationPending: make(map[string]bool),
@@ -674,27 +689,34 @@ func (w *sessionWatcher) startSelfUpdate() bridgeResponse {
 		return bridgeResponse{OK: false, Error: "当前正在退出或重启汉化监视"}
 	}
 
-	w.updateMu.Lock()
-	if w.updateRunning {
+	coord := w.updater
+	if coord == nil {
+		coord = defaultUpdateCoordinator
+	}
+
+	coord.mu.Lock()
+	if coord.running {
 		resp := bridgeResponse{
 			OK:            true,
-			UpdateState:   w.updateStage,
-			LatestVersion: w.updateVersion,
+			UpdateState:   coord.stage,
+			LatestVersion: coord.version,
 		}
-		w.updateMu.Unlock()
+		coord.mu.Unlock()
 		return resp
 	}
-	w.updateRunning = true
-	w.updateStage = "downloading"
-	w.updateVersion = ""
-	w.updateError = ""
-	perform := w.performUpdate
-	grace := w.restartGrace
-	w.updateMu.Unlock()
+	coord.running = true
+	coord.stage = "downloading"
+	coord.version = ""
+	coord.errMsg = ""
+	coord.restartingAck = nil
+	coord.restartingAcked = false
+	coord.mu.Unlock()
 
+	perform := w.performUpdate
 	if perform == nil {
 		perform = selfupdate.Perform
 	}
+	grace := w.restartGrace
 
 	w.wg.Add(1)
 	go func() {
@@ -705,39 +727,51 @@ func (w *sessionWatcher) startSelfUpdate() bridgeResponse {
 		res, err := perform(updateCtx, selfupdate.Options{
 			CurrentVersion: w.version,
 			OnStage: func(stage, ver string) {
-				w.updateMu.Lock()
-				w.updateStage = stage
+				coord.mu.Lock()
+				coord.stage = stage
 				if ver != "" {
-					w.updateVersion = ver
+					coord.version = ver
 				}
-				w.updateMu.Unlock()
+				coord.mu.Unlock()
 			},
 		})
 		if err != nil {
-			w.updateMu.Lock()
-			w.updateRunning = false
-			w.updateStage = "error"
-			w.updateError = err.Error()
-			w.updateMu.Unlock()
+			coord.mu.Lock()
+			coord.running = false
+			coord.stage = "error"
+			coord.errMsg = err.Error()
+			coord.mu.Unlock()
 			return
 		}
 		if res.AlreadyUpToDate {
-			w.updateMu.Lock()
-			w.updateRunning = false
-			w.updateStage = "upToDate"
-			w.updateVersion = res.LatestVersion
-			w.updateMu.Unlock()
+			coord.mu.Lock()
+			coord.running = false
+			coord.stage = "upToDate"
+			coord.version = res.LatestVersion
+			coord.mu.Unlock()
 			return
 		}
 
-		w.updateMu.Lock()
-		w.updateStage = "restarting"
-		w.updateVersion = res.LatestVersion
-		w.updateMu.Unlock()
+		ackCh := make(chan struct{})
+		coord.mu.Lock()
+		coord.stage = "restarting"
+		coord.version = res.LatestVersion
+		coord.restartingAck = ackCh
+		coord.restartingAcked = false
+		coord.mu.Unlock()
 
-		// 留出短暂窗口让前端状态轮询收到 restarting 状态后再断开旧桥接并热重启。
+		// 等待前端下一次轮询拿到 restarting 确认后再断开旧桥接，避免轮询间隙误报更新失败；
+		// 若用户已关闭弹窗，则在 grace 宽限期满后继续热重启。
 		if grace > 0 {
-			waitContext(w.ctx, grace)
+			timer := time.NewTimer(grace)
+			select {
+			case <-ackCh:
+				// 留出极短发送余量，确保 Runtime.evaluate 响应送达前端页面。
+				waitContext(w.ctx, 80*time.Millisecond)
+			case <-timer.C:
+			case <-w.ctx.Done():
+			}
+			timer.Stop()
 		}
 		w.beginRestart(res.ExecutablePath)
 	}()
@@ -746,20 +780,32 @@ func (w *sessionWatcher) startSelfUpdate() bridgeResponse {
 }
 
 func (w *sessionWatcher) getSelfUpdateStatus() bridgeResponse {
-	w.updateMu.Lock()
-	defer w.updateMu.Unlock()
-	if w.updateStage == "error" {
+	coord := w.updater
+	if coord == nil {
+		coord = defaultUpdateCoordinator
+	}
+	coord.mu.Lock()
+	stage := coord.stage
+	ver := coord.version
+	errMsg := coord.errMsg
+	if stage == "restarting" && coord.restartingAck != nil && !coord.restartingAcked {
+		coord.restartingAcked = true
+		close(coord.restartingAck)
+	}
+	coord.mu.Unlock()
+
+	if stage == "error" {
 		return bridgeResponse{
 			OK:            true,
 			UpdateState:   "error",
-			LatestVersion: w.updateVersion,
-			Error:         w.updateError,
+			LatestVersion: ver,
+			Error:         errMsg,
 		}
 	}
 	return bridgeResponse{
 		OK:            true,
-		UpdateState:   w.updateStage,
-		LatestVersion: w.updateVersion,
+		UpdateState:   stage,
+		LatestVersion: ver,
 	}
 }
 

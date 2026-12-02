@@ -4,6 +4,7 @@ package selfupdate
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"debug/buildinfo"
@@ -23,6 +24,7 @@ import (
 
 	"antigravity-hans/internal/app"
 	"antigravity-hans/internal/process"
+	"antigravity-hans/internal/safeio"
 )
 
 const (
@@ -75,7 +77,7 @@ type Options struct {
 	OnStage        func(stage, version string)
 
 	// 内部测试覆写，生产调用保持零值。
-	verifyBinary   func(path string) error
+	verifyBinary   func(r io.ReaderAt) error
 	allowTestHosts bool
 }
 
@@ -240,7 +242,15 @@ func ResolveExecutable(exeFn func() (string, error)) (string, error) {
 	return filepath.Clean(exePath), nil
 }
 
-// CheckUpdatable 预检当前平台与程序路径是否支持一键就地替换。
+func randomTempName(prefix, suffix string) (string, error) {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s%x%s", prefix, nonce, suffix), nil
+}
+
+// CheckUpdatable 预检当前平台与程序路径是否支持通过受限目录句柄一键就地替换。
 func CheckUpdatable(exePath, goos, goarch string) error {
 	if goos == "" {
 		goos = runtime.GOOS
@@ -257,18 +267,29 @@ func CheckUpdatable(exePath, goos, goarch string) error {
 	if strings.Contains(filepath.ToSlash(exePath), "/AppTranslocation/") {
 		return errors.New("当前程序运行在 macOS 临时隔离目录中，请先移至固定文件夹后再自动更新")
 	}
-	dir := filepath.Dir(exePath)
-	probe, err := os.CreateTemp(dir, ".antigravity-hans-writecheck-*")
+	root, err := safeio.OpenDirectory(filepath.Dir(exePath))
+	if err != nil {
+		return errors.New("当前程序所在目录不可安全访问，请前往发布页手动下载替换")
+	}
+	defer root.Close()
+	base := filepath.Base(exePath)
+	if info, err := root.Lstat(base); err == nil && !info.Mode().IsRegular() {
+		return errors.New("当前程序路径不是普通文件，请前往发布页手动下载替换")
+	}
+	probeName, err := randomTempName(".antigravity-hans-writecheck-", ".tmp")
+	if err != nil {
+		return errors.New("无法生成更新校验临时文件名")
+	}
+	probe, err := root.OpenFile(probeName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return errors.New("当前程序所在目录无写入权限，请前往发布页手动下载替换")
 	}
-	probeName := probe.Name()
 	_ = probe.Close()
-	_ = os.Remove(probeName)
+	_ = root.Remove(probeName)
 	return nil
 }
 
-// Perform 从上游官方 Release 下载当前平台最新二进制、核对 SHA256SUMS 与程序身份后原子替换本程序。
+// Perform 从上游官方 Release 下载当前平台最新二进制，在受限目录句柄内完成 SHA256SUMS 与程序身份校验后原子替换本程序。
 func Perform(ctx context.Context, opts Options) (Result, error) {
 	goos := opts.GOOS
 	if goos == "" {
@@ -290,6 +311,19 @@ func Perform(ctx context.Context, opts Options) (Result, error) {
 	}
 	if err := CheckUpdatable(exePath, goos, goarch); err != nil {
 		return Result{ReleaseURL: UpstreamReleasesPage, ExecutablePath: exePath}, err
+	}
+
+	// 全程复用同一 *os.Root 受限目录句柄，避免预检、写临时文件与原子替换之间的目录 TOCTOU。
+	root, err := safeio.OpenDirectory(filepath.Dir(exePath))
+	if err != nil {
+		return Result{ReleaseURL: UpstreamReleasesPage, ExecutablePath: exePath}, errors.New("无法安全打开程序所在目录")
+	}
+	defer root.Close()
+
+	exeBase := filepath.Base(exePath)
+	origInfo, err := root.Lstat(exeBase)
+	if err != nil || !origInfo.Mode().IsRegular() {
+		return Result{ReleaseURL: UpstreamReleasesPage, ExecutablePath: exePath}, errors.New("当前程序文件不是普通文件，已中止自动更新")
 	}
 
 	notify("downloading", "")
@@ -335,20 +369,30 @@ func Perform(ctx context.Context, opts Options) (Result, error) {
 		return res, errors.New("SHA256SUMS 与 GitHub 资产摘要不一致，已中止更新")
 	}
 
-	dir := filepath.Dir(exePath)
-	tmpFile, err := os.CreateTemp(dir, ".antigravity-hans-update-*")
+	tmpName, err := randomTempName(".antigravity-hans-update-", ".tmp")
+	if err != nil {
+		return res, fmt.Errorf("生成更新临时文件名失败: %w", err)
+	}
+	tmpFile, err := root.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return res, fmt.Errorf("创建更新临时文件失败: %w", err)
 	}
-	tmpPath := tmpFile.Name()
 	keepTmp := false
 	defer func() {
 		if !keepTmp {
-			_ = os.Remove(tmpPath)
+			_ = root.Remove(tmpName)
 		}
 	}()
 
 	actualHash, err := downloadToFile(ctx, client, release.AssetURL, opts.CurrentVersion, tmpFile, maxBinarySize, opts.allowTestHosts)
+	var writtenInfo os.FileInfo
+	if err == nil {
+		writtenInfo, err = tmpFile.Stat()
+	}
+	if err == nil && runtime.GOOS != "windows" {
+		mode := origInfo.Mode().Perm() | 0o700
+		err = tmpFile.Chmod(mode)
+	}
 	closeErr := tmpFile.Close()
 	if err != nil {
 		return res, fmt.Errorf("下载新版程序失败: %w", err)
@@ -361,17 +405,37 @@ func Perform(ctx context.Context, opts Options) (Result, error) {
 	if subtle.ConstantTimeCompare([]byte(actualHash), []byte(expectedHash)) != 1 {
 		return res, errors.New("下载文件 SHA-256 校验未通过，已中止更新")
 	}
-	verifyFn := opts.verifyBinary
-	if verifyFn == nil {
-		verifyFn = verifyBinaryBuildInfo
+
+	// 在同一受限根目录内重新以只读无跟随方式打开并核对文件身份，直接在句柄上校验 Go buildinfo，消除 TOCTOU。
+	verifyFile, err := root.OpenFile(tmpName, os.O_RDONLY|safeio.SafeReadFlags(), 0)
+	if err != nil {
+		return res, fmt.Errorf("校验阶段无法打开临时文件: %w", err)
 	}
-	if err := verifyFn(tmpPath); err != nil {
-		return res, err
+	openedInfo, statErr := verifyFile.Stat()
+	var verifyErr error
+	if statErr != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(writtenInfo, openedInfo) {
+		verifyErr = errors.New("校验期间临时文件身份发生变化，已中止更新")
+	} else {
+		verifyFn := opts.verifyBinary
+		if verifyFn == nil {
+			verifyFn = verifyBinaryBuildInfoReader
+		}
+		verifyErr = verifyFn(verifyFile)
+	}
+	_ = verifyFile.Close()
+	if verifyErr != nil {
+		return res, verifyErr
+	}
+
+	// 替换前再次确认原程序未被外部替换或改为符号链接。
+	currentInfo, err := root.Lstat(exeBase)
+	if err != nil || !currentInfo.Mode().IsRegular() || !os.SameFile(origInfo, currentInfo) {
+		return res, errors.New("更新期间原程序文件发生变化，已中止替换")
 	}
 
 	notify("installing", release.TagName)
-	if err := replaceExecutable(tmpPath, exePath); err != nil {
-		return res, fmt.Errorf("替换当前程序失败: %w", err)
+	if err := replaceExecutableInRoot(root, tmpName, exeBase); err != nil {
+		return res, err
 	}
 	keepTmp = true
 	return res, nil
@@ -475,26 +539,31 @@ func isValidSHA256Hex(s string) bool {
 	return true
 }
 
-func verifyBinaryBuildInfo(path string) error {
-	info, err := buildinfo.ReadFile(path)
+func verifyBinaryBuildInfoReader(r io.ReaderAt) error {
+	info, err := buildinfo.Read(r)
 	if err != nil || info.Path != expectedModule {
 		return errors.New("下载文件未能通过程序身份校验，已中止更新")
 	}
 	return nil
 }
 
-// CleanupStaleBackup 清理上次 Windows 热更新遗留在同目录的 .old 备份文件（不跟随符号链接）。
+// CleanupStaleBackup 通过受限目录句柄清理上次 Windows 热更新遗留的普通 .old 备份文件（不跟随符号链接）。
 func CleanupStaleBackup(exeFn func() (string, error)) {
 	exePath, err := ResolveExecutable(exeFn)
 	if err != nil {
 		return
 	}
-	backupPath := exePath + ".old"
-	info, err := os.Lstat(backupPath)
+	root, err := safeio.OpenDirectory(filepath.Dir(exePath))
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	backupName := filepath.Base(exePath) + ".old"
+	info, err := root.Lstat(backupName)
 	if err != nil || !info.Mode().IsRegular() {
 		return
 	}
-	_ = os.Remove(backupPath)
+	_ = root.Remove(backupName)
 }
 
 // StandaloneAttachArgs 构造单次动态监视热重启参数：保持附着现有调试端口、不重启 Antigravity。

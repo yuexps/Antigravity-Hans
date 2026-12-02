@@ -10,7 +10,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"antigravity-hans/internal/app"
 	"antigravity-hans/internal/selfupdate"
@@ -228,13 +230,22 @@ func TestHandleBridgeSelfUpdateEligibilityAndLifecycle(t *testing.T) {
 		t.Fatalf("expected canSelfUpdate=false with reason, got %+v", respRO)
 	}
 
-	// Watcher 自更新状态机：downloading -> verifying -> installing -> restarting 并触发 UpdateRestart（不恢复英文）
-	var mu sync.Mutex
-	w := newSessionWatcher(context.Background(), app.DefaultNormal(), "/* overlay */", "v0.5.5", make(map[string]bool), &mu)
-	w.restartGrace = 0
+	// Watcher 自更新状态机：跨 watcher 共享进程级互斥（模拟 --daemon 同时监视普通版与 IDE），
+	// 并等待前端轮询读到 restarting 确认后再断开旧桥接。
+	var mu1, mu2 sync.Mutex
+	sharedCoord := newUpdateCoordinator()
+	w := newSessionWatcher(context.Background(), app.DefaultNormal(), "/* overlay */", "v0.5.5", make(map[string]bool), &mu1)
+	w.updater = sharedCoord
+	w.restartGrace = 2 * time.Second
+	wIDE := newSessionWatcher(context.Background(), app.DefaultIDE(), "/* overlay */", "v0.5.5", make(map[string]bool), &mu2)
+	wIDE.updater = sharedCoord
+	wIDE.restartGrace = 2 * time.Second
+
+	var performCalls atomic.Int32
 	releaseVerify := make(chan struct{})
 	enteredVerify := make(chan struct{})
-	w.performUpdate = func(_ context.Context, opts selfupdate.Options) (selfupdate.Result, error) {
+	mockPerform := func(_ context.Context, opts selfupdate.Options) (selfupdate.Result, error) {
+		performCalls.Add(1)
 		opts.OnStage("downloading", "v0.5.6")
 		opts.OnStage("verifying", "v0.5.6")
 		close(enteredVerify)
@@ -245,33 +256,56 @@ func TestHandleBridgeSelfUpdateEligibilityAndLifecycle(t *testing.T) {
 			ExecutablePath: writableExe,
 		}, nil
 	}
+	w.performUpdate = mockPerform
+	wIDE.performUpdate = mockPerform
 
 	wDeps := defaultBridgeDeps(w.cfg, w.version, w.beginExit, w.startSelfUpdate, w.getSelfUpdateStatus)
+	ideDeps := defaultBridgeDeps(wIDE.cfg, wIDE.version, wIDE.beginExit, wIDE.startSelfUpdate, wIDE.getSelfUpdateStatus)
+
 	_, startResp := handleBridgeAction(context.Background(), `{"id":"s1","action":"startUpdate"}`, "t1", wDeps)
 	if !startResp.OK || startResp.UpdateState != "downloading" {
 		t.Fatalf("unexpected startUpdate resp: %+v", startResp)
 	}
 	<-enteredVerify
 
-	// 重复点击应幂等返回当前阶段，不启动第二次下载
-	_, dupResp := handleBridgeAction(context.Background(), `{"id":"s2","action":"startUpdate"}`, "t1", wDeps)
-	if !dupResp.OK || dupResp.UpdateState != "verifying" || dupResp.LatestVersion != "v0.5.6" {
-		t.Fatalf("unexpected duplicate startUpdate resp: %+v", dupResp)
+	// 同一进程内另一个 watcher（IDE）同时点击更新时必须复用进行中的任务，绝不并发执行二次替换
+	_, crossWatcherResp := handleBridgeAction(context.Background(), `{"id":"s2","action":"startUpdate"}`, "t2", ideDeps)
+	if !crossWatcherResp.OK || crossWatcherResp.UpdateState != "verifying" || crossWatcherResp.LatestVersion != "v0.5.6" {
+		t.Fatalf("unexpected cross-watcher startUpdate resp: %+v", crossWatcherResp)
 	}
-	_, statusResp := handleBridgeAction(context.Background(), `{"id":"st1","action":"getUpdateStatus"}`, "t1", wDeps)
-	if !statusResp.OK || statusResp.UpdateState != "verifying" {
-		t.Fatalf("unexpected getUpdateStatus resp: %+v", statusResp)
+	if performCalls.Load() != 1 {
+		t.Fatalf("expected exactly 1 Perform call across watchers, got %d", performCalls.Load())
 	}
 
 	close(releaseVerify)
-	w.wg.Wait()
+
+	// 等待状态进入 restarting 后通过 getUpdateStatus 确认交接，应立即结束等待而无需等满 2s
+	deadline := time.Now().Add(time.Second)
+	var finalStatus bridgeResponse
+	for time.Now().Before(deadline) {
+		_, finalStatus = handleBridgeAction(context.Background(), `{"id":"st2","action":"getUpdateStatus"}`, "t1", wDeps)
+		if finalStatus.UpdateState == "restarting" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !finalStatus.OK || finalStatus.UpdateState != "restarting" || finalStatus.LatestVersion != "v0.5.6" {
+		t.Fatalf("unexpected final status: %+v", finalStatus)
+	}
+
+	waitDone := make(chan struct{})
+	go func() {
+		w.wg.Wait()
+		close(waitDone)
+	}()
+	select {
+	case <-waitDone:
+	case <-time.After(time.Second):
+		t.Fatal("expected watcher to begin restart promptly after restarting status ack")
+	}
 
 	restarting, restartExe := w.restartInfo()
 	if !restarting || restartExe != writableExe || w.isExiting() {
 		t.Fatalf("expected UpdateRestart=true exe=%q exiting=false, got restarting=%v exe=%q exiting=%v", writableExe, restarting, restartExe, w.isExiting())
-	}
-	_, finalStatus := handleBridgeAction(context.Background(), `{"id":"st2","action":"getUpdateStatus"}`, "t1", wDeps)
-	if !finalStatus.OK || finalStatus.UpdateState != "restarting" || finalStatus.LatestVersion != "v0.5.6" {
-		t.Fatalf("unexpected final status: %+v", finalStatus)
 	}
 }

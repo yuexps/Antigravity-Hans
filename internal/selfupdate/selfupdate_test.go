@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"testing"
 
 	"antigravity-hans/internal/app"
+	"antigravity-hans/internal/safeio"
 )
 
 func sha256Hex(data []byte) string {
@@ -169,13 +171,13 @@ func TestPerformSuccessAndFailureRollback(t *testing.T) {
 		HTTPClient:     srv.Client(),
 		Executable:     func() (string, error) { return exePath, nil },
 		OnStage:        func(stage, _ string) { stages = append(stages, stage) },
-		verifyBinary:   func(string) error { return nil },
+		verifyBinary:   func(io.ReaderAt) error { return nil },
 		allowTestHosts: true,
 	})
 	if err != nil {
 		t.Fatalf("Perform failed: %v", err)
 	}
-	if res.LatestVersion != "v0.5.6" || res.AlreadyUpToDate || res.ExecutablePath != exePath {
+	if res.LatestVersion != "v0.5.6" || res.AlreadyUpToDate || !safeio.SamePath(res.ExecutablePath, exePath) {
 		t.Fatalf("unexpected result: %+v", res)
 	}
 	gotBytes, err := os.ReadFile(exePath)
@@ -200,7 +202,7 @@ func TestPerformSuccessAndFailureRollback(t *testing.T) {
 		ReleaseAPIURL:  srv.URL + "/latest",
 		HTTPClient:     srv.Client(),
 		Executable:     func() (string, error) { return exePath, nil },
-		verifyBinary:   func(string) error { return nil },
+		verifyBinary:   func(io.ReaderAt) error { return nil },
 		allowTestHosts: true,
 	})
 	if err != nil || !resUpToDate.AlreadyUpToDate {
@@ -218,7 +220,7 @@ func TestPerformSuccessAndFailureRollback(t *testing.T) {
 		ReleaseAPIURL:  srv.URL + "/latest",
 		HTTPClient:     srv.Client(),
 		Executable:     func() (string, error) { return exePath, nil },
-		verifyBinary:   func(string) error { return nil },
+		verifyBinary:   func(io.ReaderAt) error { return nil },
 		allowTestHosts: true,
 	}); err == nil || !strings.Contains(err.Error(), "SHA-256") {
 		t.Fatalf("expected SHA-256 mismatch error, got %v", err)
@@ -234,7 +236,7 @@ func TestPerformSuccessAndFailureRollback(t *testing.T) {
 		ReleaseAPIURL:  srv.URL + "/latest",
 		HTTPClient:     srv.Client(),
 		Executable:     func() (string, error) { return exePath, nil },
-		verifyBinary:   func(string) error { return errors.New("bad module") },
+		verifyBinary:   func(io.ReaderAt) error { return errors.New("bad module") },
 		allowTestHosts: true,
 	}); err == nil {
 		t.Fatal("expected verifyBinary failure")
@@ -257,7 +259,12 @@ func TestVerifyBinaryBuildInfoRejectsFakeFile(t *testing.T) {
 	if err := os.WriteFile(fake, []byte("not a go binary"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyBinaryBuildInfo(fake); err == nil {
+	f, err := os.Open(fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := verifyBinaryBuildInfoReader(f); err == nil {
 		t.Fatal("fake file must fail buildinfo verification")
 	}
 }
