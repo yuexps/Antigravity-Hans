@@ -726,8 +726,9 @@ function isProtectedMentionLabel(element) {
 // 折叠输入条使用同一个 span 显示占位文案或未发送草稿，用透明度 class 区分两者。
 const floatingComposerDraftSelector = '[data-testid="aux-pane-floating-composer-trigger"] > span.opacity-90';
 
-// 模型输出使用独立 Markdown 渲染根节点；不要把整个对话区域排除，否则步骤栏等界面也会漏译。
-const protectedAgentContentSelector = [
+// 只保护内容渲染区。文件和产物预览复用 Markdown 渲染器，也和通知等界面文案共用根标记。
+const protectedRenderedContentSelector = [
+  '[data-print-root] [data-markdown-root]',
   '[data-testid="agent-response"] [data-markdown-root]',
   '[data-bubble-side="agent"] [data-markdown-root]',
   '[data-testid="side-question-answer"] [data-markdown-root]',
@@ -736,7 +737,7 @@ const protectedAgentContentSelector = [
   '[data-testid="agent-response"] .cursor-edit.group.relative.text-secondary-foreground.pl-2',
 ].join(', ');
 
-// Markdown 渲染器自身的固定控件与模型生成的链接、按钮区分开来。
+// Markdown 渲染器的固定控件仍可汉化，正文内的链接和标题保留原样。
 const markdownControlSelector = [
   '[data-testid="markdown-table-menu"]',
   '[data-testid="markdown-table-copy-markdown"]',
@@ -744,16 +745,16 @@ const markdownControlSelector = [
   '[data-testid="code-block-preview-toggle"]',
 ].join(', ');
 
-function isProtectedAgentContent(node) {
+function isProtectedRenderedContent(node) {
   const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
-  return !!element?.closest(protectedAgentContentSelector) && !element.closest(markdownControlSelector);
+  return !!element?.closest(protectedRenderedContentSelector) && !element.closest(markdownControlSelector);
 }
 
 function shouldSkipSubtree(node) {
   const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
   if (!element) return false;
 
-  if (isProtectedAgentContent(node)) return true;
+  if (isProtectedRenderedContent(node)) return true;
 
   // 协调员欢迎语中的项目名由用户提供，即使与词条同名也不翻译。
   if (element.closest('[data-testid="coordinator-welcome"] strong')) return true;
@@ -1270,7 +1271,7 @@ function translateHighlightedCardDescription(element) {
 
 function translateElement(element) {
   if (shouldSkip(element)) {
-    if (isProtectedAgentContent(element)) restoreTrackedNode(element);
+    if (isProtectedRenderedContent(element)) restoreTrackedNode(element);
     return;
   }
   if (!isInAntigravityContainer(element)) return;

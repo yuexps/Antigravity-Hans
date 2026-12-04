@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.38.0-20261204-r2';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.38.0-20261204-r3';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -5008,8 +5008,9 @@ function isProtectedMentionLabel(element) {
 // 折叠输入条使用同一个 span 显示占位文案或未发送草稿，用透明度 class 区分两者。
 const floatingComposerDraftSelector = '[data-testid="aux-pane-floating-composer-trigger"] > span.opacity-90';
 
-// 模型输出使用独立 Markdown 渲染根节点；不要把整个对话区域排除，否则步骤栏等界面也会漏译。
-const protectedAgentContentSelector = [
+// 只保护内容渲染区。文件和产物预览复用 Markdown 渲染器，也和通知等界面文案共用根标记。
+const protectedRenderedContentSelector = [
+  '[data-print-root] [data-markdown-root]',
   '[data-testid="agent-response"] [data-markdown-root]',
   '[data-bubble-side="agent"] [data-markdown-root]',
   '[data-testid="side-question-answer"] [data-markdown-root]',
@@ -5018,7 +5019,7 @@ const protectedAgentContentSelector = [
   '[data-testid="agent-response"] .cursor-edit.group.relative.text-secondary-foreground.pl-2',
 ].join(', ');
 
-// Markdown 渲染器自身的固定控件与模型生成的链接、按钮区分开来。
+// Markdown 渲染器的固定控件仍可汉化，正文内的链接和标题保留原样。
 const markdownControlSelector = [
   '[data-testid="markdown-table-menu"]',
   '[data-testid="markdown-table-copy-markdown"]',
@@ -5026,16 +5027,16 @@ const markdownControlSelector = [
   '[data-testid="code-block-preview-toggle"]',
 ].join(', ');
 
-function isProtectedAgentContent(node) {
+function isProtectedRenderedContent(node) {
   const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
-  return !!element?.closest(protectedAgentContentSelector) && !element.closest(markdownControlSelector);
+  return !!element?.closest(protectedRenderedContentSelector) && !element.closest(markdownControlSelector);
 }
 
 function shouldSkipSubtree(node) {
   const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
   if (!element) return false;
 
-  if (isProtectedAgentContent(node)) return true;
+  if (isProtectedRenderedContent(node)) return true;
 
   // 协调员欢迎语中的项目名由用户提供，即使与词条同名也不翻译。
   if (element.closest('[data-testid="coordinator-welcome"] strong')) return true;
@@ -5552,7 +5553,7 @@ function translateHighlightedCardDescription(element) {
 
 function translateElement(element) {
   if (shouldSkip(element)) {
-    if (isProtectedAgentContent(element)) restoreTrackedNode(element);
+    if (isProtectedRenderedContent(element)) restoreTrackedNode(element);
     return;
   }
   if (!isInAntigravityContainer(element)) return;
@@ -5680,7 +5681,7 @@ function translateTextValue(node) {
   function translateNode(root) {
     if (!root) return;
     if (shouldSkipSubtree(root)) {
-      if (!isProtectedAgentContent(root)) return;
+      if (!isProtectedRenderedContent(root)) return;
       restoreTrackedNode(root);
       // 正文容器可能在挂载后取得身份，继续遍历并还原已有误译。
       if (root.nodeType === Node.TEXT_NODE) return;
@@ -5709,7 +5710,7 @@ function translateTextValue(node) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (shouldSkip(node)) {
-        if (isProtectedAgentContent(node)) restoreTrackedNode(node);
+        if (isProtectedRenderedContent(node)) restoreTrackedNode(node);
         continue;
       }
       if (node.__zh_patched) continue;
@@ -7710,7 +7711,8 @@ function translateTextValue(node) {
           // 因未命中白名单而尚未处理的 Settings 子节点。
           if (mutation.attributeName === 'class' || mutation.attributeName === 'id' ||
             mutation.attributeName === 'role' || mutation.attributeName === 'data-testid' ||
-            mutation.attributeName === 'data-markdown-root' || mutation.attributeName === 'data-bubble-side') {
+            mutation.attributeName === 'data-markdown-root' || mutation.attributeName === 'data-print-root' ||
+            mutation.attributeName === 'data-bubble-side') {
             nodesToTranslate.push(target);
           } else {
             elementsToTranslate.push(target);
@@ -7758,7 +7760,7 @@ function translateTextValue(node) {
       characterData: true,
       attributes: true,
       // 监听容器身份变化。Settings 页面经常先挂载空节点，再异步补 class/id。
-      attributeFilter: ['aria-label', 'title', 'placeholder', 'alt', 'class', 'id', 'role', 'data-testid', 'data-markdown-root', 'data-bubble-side', 'hidden'],
+      attributeFilter: ['aria-label', 'title', 'placeholder', 'alt', 'class', 'id', 'role', 'data-testid', 'data-markdown-root', 'data-print-root', 'data-bubble-side', 'hidden'],
     });
     mountToggleUI();
   }

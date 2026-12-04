@@ -2759,14 +2759,20 @@ test('2.36.0 floating composer badges preserve counts and its status buttons hav
   }
 });
 
-test('2.36.0 model thinking and reply content is preserved during updates, language toggles and streaming', () => {
-  // 构造已核实的对话、思考、侧边提问和 Markdown 渲染器的选择器关系。
+test('rendered replies, thinking and document previews preserve content through updates and language toggles', () => {
+  // 构造对话、思考、侧边提问和文件预览中的 Markdown 渲染结构。
   const doc = { nodeType: 9, readyState: 'loading', documentElement: { lang: 'en' }, childNodes: [] };
   function element(parent, selectors = [], attrs = {}, tagName = 'DIV') {
     const node = {
       nodeType: 1, tagName, childNodes: [], parentElement: parent.nodeType === 1 ? parent : null,
       selectors: new Set(selectors), attrs: new Map(Object.entries(attrs)),
-      matches(selector) { return this.selectors.has(selector); },
+      matches(selector) {
+        if (selector === '[data-print-root] [data-markdown-root]') {
+          return this.attrs.has('data-markdown-root') && !!this.parentElement?.closest('[data-print-root]');
+        }
+        if (selector === '[data-print-root]') return this.attrs.has('data-print-root');
+        return this.selectors.has(selector);
+      },
       closest(selector) {
         const alternatives = selector.split(',').map(s => s.trim());
         for (let current = this; current; current = current.parentElement) {
@@ -2816,6 +2822,20 @@ test('2.36.0 model thinking and reply content is preserved during updates, langu
   const ordinaryUI = text(element(doc), 'Agent');
   const lateMarkdown = element(response);
   const lateText = text(lateMarkdown, 'New Conversation');
+  const preview = element(doc, [], { 'data-print-root': 'file:///workspace/docs/review.md' });
+  const previewBody = element(preview, [], { 'data-markdown-root': '' });
+  const fileHeading = text(element(previewBody, [], {}, 'H1'), '使用');
+  const fileCell = text(element(previewBody, [], {}, 'TD'), 'Read');
+  const fileLink = element(previewBody, [], { title: '读取', href: '#user-content-read' }, 'A');
+  const fileLinkText = text(fileLink, 'Settings');
+  const fileImage = element(previewBody, [], { alt: 'Open File' }, 'IMG');
+  const fileToolbar = text(element(preview, [], {}, 'BUTTON'), 'Copy');
+  const fileTableControl = element(previewBody, ['[data-testid="markdown-table-menu"]'], { 'aria-label': 'Table options' }, 'BUTTON');
+  const latePreview = element(doc);
+  const lateFileBody = element(latePreview, [], { 'data-markdown-root': '' });
+  const lateFileText = text(element(lateFileBody), 'Read');
+  const notification = element(doc, ['[data-testid="toast-notification"]']);
+  const notificationText = text(element(notification, [], { 'data-markdown-root': '' }), 'Settings');
 
   const window = {
     addEventListener() {}, removeEventListener() {}, location: { pathname: '/', href: 'http://127.0.0.1/' },
@@ -2826,6 +2846,8 @@ test('2.36.0 model thinking and reply content is preserved during updates, langu
   originals.texts.set(heading, { orig: 'Agent', zh: '智能体' });
   originals.texts.set(changedByApp, { orig: 'Settings', zh: '设置' });
   originals.attrs.set(link, new Map([['title', { orig: 'Settings', zh: '设置' }]]));
+  originals.texts.set(fileHeading, { orig: 'Use', zh: '使用' });
+  originals.attrs.set(fileLink, new Map([['title', { orig: 'Read', zh: '读取' }]]));
   let observe, trigger;
   class FakeMutationObserver {
     constructor(callback) { trigger = callback; }
@@ -2854,6 +2876,12 @@ test('2.36.0 model thinking and reply content is preserved during updates, langu
     assert.equal(remoteReply.nodeValue, 'Agent');
     assert.equal(sideReply.nodeValue, 'New Conversation');
     assert.equal(sideUser.nodeValue, 'Settings');
+    assert.equal(fileHeading.nodeValue, 'Use');
+    assert.equal(fileCell.nodeValue, 'Read');
+    assert.equal(fileLink.getAttribute('title'), 'Read');
+    assert.equal(fileLink.getAttribute('href'), '#user-content-read');
+    assert.equal(fileLinkText.nodeValue, 'Settings');
+    assert.equal(fileImage.getAttribute('alt'), 'Open File');
   }
   function assertLocalizedControls() {
     assert.equal(thoughtHeader.nodeValue, '已思考 21 秒');
@@ -2862,6 +2890,9 @@ test('2.36.0 model thinking and reply content is preserved during updates, langu
     assert.equal(ordinaryUI.nodeValue, '智能体');
     assert.equal(tableControl.getAttribute('aria-label'), '表格选项');
     assert.equal(codePreview.nodeValue, '预览');
+    assert.equal(fileToolbar.nodeValue, '复制');
+    assert.equal(fileTableControl.getAttribute('aria-label'), '表格选项');
+    assert.equal(notificationText.nodeValue, '设置');
   }
   assertContent();
   assertLocalizedControls();
@@ -2873,11 +2904,18 @@ test('2.36.0 model thinking and reply content is preserved during updates, langu
   trigger([{ type: 'attributes', target: lateMarkdown, attributeName: 'data-markdown-root' }]);
   flush();
   assert.equal(lateText.nodeValue, 'New Conversation');
+  assert.equal(lateFileText.nodeValue, '读取');
+  assert.ok(observe.attributeFilter.includes('data-print-root'));
+  latePreview.setAttribute('data-print-root', 'file:///workspace/docs/readme.md');
+  trigger([{ type: 'attributes', target: latePreview, attributeName: 'data-print-root' }]);
+  flush();
+  assert.equal(lateFileText.nodeValue, 'Read');
 
   window.__antigravityZhSetLang('en');
   assertContent();
   assert.equal(tableControl.getAttribute('aria-label'), 'Table options');
   assert.equal(thoughtHeader.nodeValue, 'Thought for 21s');
+  assert.equal(fileTableControl.getAttribute('aria-label'), 'Table options');
   window.__antigravityZhSetLang('zh');
   assertContent();
   assertLocalizedControls();
@@ -2891,6 +2929,11 @@ test('2.36.0 model thinking and reply content is preserved during updates, langu
   flush();
   assert.equal(streamed.nodeValue, 'Choose which key sends a message in the chat composer.');
   assert.equal(originals.texts.has(streamed), false);
+  fileCell.nodeValue = 'New Conversation';
+  trigger([{ type: 'characterData', target: fileCell }]);
+  flush();
+  assert.equal(fileCell.nodeValue, 'New Conversation');
+  assert.equal(originals.texts.has(fileCell), false);
   assertLocalizedControls();
 });
 
