@@ -4834,3 +4834,31 @@ test('2.38.0 automation summary localizes its fixed parts and preserves model na
   assert.equal(translateIn('in the same conversation', 'automation-settings'), '在同一对话中运行');
   assert.equal(translateIn('in the same conversation', 'elsewhere'), 'in the same conversation');
 });
+
+
+test('legacy and tabbed file sidebars keep file tree names without skipping sidebar controls', () => {
+  context.Node = { ELEMENT_NODE: 1, TEXT_NODE: 3 };
+  const nameSelector = '[role="treeitem"] [data-testid="file-tree-node-icon"] + div';
+  const tabSelector = '[data-testid="tab-file-tree-sidebar"] [role="treeitem"]';
+  for (const tabbed of [false, true]) {
+    for (const name of ['docs', 'Docs', 'models', 'New Conversation', 'Open File']) {
+      const label = {
+        nodeType: 1,
+        closest: (selector) => selector === nameSelector || (tabbed && selector.includes(tabSelector)) ? label : null,
+        getAttribute: (attr) => attr === 'title' ? name : null,
+        setAttribute: () => assert.fail('file or folder attributes must remain intact'),
+      };
+      const textNode = { nodeType: 3, nodeValue: name, parentElement: label };
+      context.translateElementForTest(label);
+      context.translateNodeForTest(textNode);
+      assert.equal(textNode.nodeValue, name);
+    }
+  }
+
+  for (const [raw, expected] of [['Docs', '文档'], ['Workspace', '工作区'], ['Refresh', '刷新']]) {
+    const control = { nodeType: 1, closest: () => null };
+    const textNode = { nodeType: 3, nodeValue: raw, parentElement: control };
+    context.translateNodeForTest(textNode);
+    assert.equal(textNode.nodeValue, expected);
+  }
+});

@@ -776,6 +776,8 @@ function shouldSkipSubtree(node) {
   }
 
   // 这些界面节点显示用户自定义名称、文件路径或资源，而不是固定控件文案。
+  // 旧文件侧栏没有 tab-file-tree-sidebar，使用两种侧栏共用的图标和名称节点定位。
+  if (element.closest('[role="treeitem"] [data-testid="file-tree-node-icon"] + div')) return true;
   if (element.closest('[data-testid="file-title-name"], [data-testid="file-title-name"] + div:not([data-testid]), [data-testid="tab-file-tree-sidebar"] [role="treeitem"], [data-testid="branch-pill-label"], [data-testid="branch-repo-label"], [data-testid="automation-name"], [data-testid="webview-download-filename"], [data-testid="side-question-tab-header-name"], [data-testid="subagent-tab-header-title"], [data-testid="project-selector-item"] span[title], [data-testid="branch-option"] span[title], [data-testid="project-selector-github-repo-item"], [data-testid="resource-link"]')) {
     return true;
   }
