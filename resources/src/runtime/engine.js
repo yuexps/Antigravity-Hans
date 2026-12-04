@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.38.0-20261204-r2';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.38.0-20261204-r3';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -195,7 +195,7 @@
   function translateNode(root) {
     if (!root) return;
     if (shouldSkipSubtree(root)) {
-      if (!isProtectedAgentContent(root)) return;
+      if (!isProtectedRenderedContent(root)) return;
       restoreTrackedNode(root);
       // 正文容器可能在挂载后取得身份，继续遍历并还原已有误译。
       if (root.nodeType === Node.TEXT_NODE) return;
@@ -224,7 +224,7 @@
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (shouldSkip(node)) {
-        if (isProtectedAgentContent(node)) restoreTrackedNode(node);
+        if (isProtectedRenderedContent(node)) restoreTrackedNode(node);
         continue;
       }
       if (node.__zh_patched) continue;
@@ -2225,7 +2225,8 @@
           // 因未命中白名单而尚未处理的 Settings 子节点。
           if (mutation.attributeName === 'class' || mutation.attributeName === 'id' ||
             mutation.attributeName === 'role' || mutation.attributeName === 'data-testid' ||
-            mutation.attributeName === 'data-markdown-root' || mutation.attributeName === 'data-bubble-side') {
+            mutation.attributeName === 'data-markdown-root' || mutation.attributeName === 'data-print-root' ||
+            mutation.attributeName === 'data-bubble-side') {
             nodesToTranslate.push(target);
           } else {
             elementsToTranslate.push(target);
@@ -2273,7 +2274,7 @@
       characterData: true,
       attributes: true,
       // 监听容器身份变化。Settings 页面经常先挂载空节点，再异步补 class/id。
-      attributeFilter: ['aria-label', 'title', 'placeholder', 'alt', 'class', 'id', 'role', 'data-testid', 'data-markdown-root', 'data-bubble-side', 'hidden'],
+      attributeFilter: ['aria-label', 'title', 'placeholder', 'alt', 'class', 'id', 'role', 'data-testid', 'data-markdown-root', 'data-print-root', 'data-bubble-side', 'hidden'],
     });
     mountToggleUI();
   }
