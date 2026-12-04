@@ -4779,3 +4779,58 @@ test('check-update modal renders minimalist native self-update flow without prog
   assert.equal(envRO.body.querySelector('[data-hans-update-btn]'), null);
   assert.ok(envRO.body.textContent.includes('当前程序所在目录无写入权限'));
 });
+
+
+test('2.38.0 desktop settings, automation, seasonal and voice controls are localized', () => {
+  for (const [raw, expected] of [
+    ["Hide name and email", "隐藏姓名和邮箱"],
+    ["Hide your name, email, and profile photo from the greeting, settings, and feedback screens.", "在欢迎界面、设置和反馈页面隐藏你的姓名、邮箱和头像。"],
+    ["Send after the current tool call.", "在当前工具调用结束后发送。"],
+    ["Seasonal touches", "节日效果"],
+    ["Small holiday details through Jan 1", "节日装饰效果持续至 1 月 1 日"],
+    ["Runs in", "运行对话"],
+    ["Same conversation each run", "每次在同一对话中运行"],
+    ["New conversation each run", "每次新建对话"],
+    ["Each run continues this automation’s latest unarchived conversation, or starts one if there is none.", "每次运行都会继续此自动化中最近一个未归档的对话。如果没有可继续的对话，则会新建对话。"],
+    ["Change conversation", "更改运行对话"],
+    ["Hide snow", "隐藏飘雪"],
+    ["Hide Seasonal Touches", "隐藏节日效果"],
+    ["Compacted since the last response; counts update after the next one.", "自上次回复后已压缩上下文，计数将在下一次回复后更新。"],
+    ["Rate call", "评价通话"],
+    ["Good voice call", "语音通话体验良好"],
+    ["Bad voice call", "语音通话体验不佳"],
+    ["Thanks for the feedback", "感谢你的反馈"],
+    ["Voice dictation error", "语音听写错误"],
+    ["Dismiss voice dictation error", "关闭语音听写错误提示"],
+    ["Permission was denied. Allow microphone access in your browser or system settings and try again.", "麦克风权限被拒绝。请在浏览器或系统设置中允许访问麦克风，然后重试。"],
+    ["No microphone was found. Connect or enable an audio input device and try again.", "未找到麦克风。请连接或启用音频输入设备，然后重试。"],
+    ["Could not access your microphone. Make sure no other app is using it and try again.", "无法访问麦克风。请确认没有其他应用在使用它，然后重试。"],
+    ["Your sign-in session expired. Sign in again to use voice dictation.", "登录会话已过期。请重新登录后使用语音听写。"],
+    ["Voice dictation is temporarily busy or another session is active. Close other dictation sessions or try again in a moment.", "语音听写暂时繁忙，或有其他听写会话正在运行。请关闭其他听写会话或稍后重试。"],
+    ["Voice dictation is unavailable right now. Check your permissions or try again later.", "语音听写目前不可用。请检查权限或稍后重试。"],
+    ["Voice dictation timed out. Please try again.", "语音听写超时。请重试。"],
+    ["Voice dictation lost connection. Check your network and try again.", "语音听写连接已断开。请检查网络后重试。"],
+    ["Voice dictation failed. Please try again.", "语音听写失败。请重试。"],
+  ]) {
+    assert.equal(translate(raw), expected, raw);
+    assert.equal(translate(expected), expected, raw);
+  }
+  assert.equal(translate('Interrupt the agent and send immediately.'), '打断智能体并立即发送。');
+});
+
+test('2.38.0 automation summary localizes its fixed parts and preserves model names', () => {
+  context.Node = { ELEMENT_NODE: 1, TEXT_NODE: 3 };
+  function translateIn(raw, testId) {
+    const parentElement = { closest: selector => selector === '[data-testid="' + testId + '"]' ? parentElement : null };
+    const node = { nodeType: 3, nodeValue: raw, parentElement };
+    context.translateNodeForTest(node);
+    node.__zh_patched = false;
+    context.translateNodeForTest(node);
+    return node.nodeValue;
+  }
+  const name = 'New Conversation · Research & Dev';
+  assert.equal(translateIn(name + ' · This computer · Same conversation', 'automation-model-value'),
+    name + ' · 此电脑 · 同一对话');
+  assert.equal(translateIn('in the same conversation', 'automation-settings'), '在同一对话中运行');
+  assert.equal(translateIn('in the same conversation', 'elsewhere'), 'in the same conversation');
+});

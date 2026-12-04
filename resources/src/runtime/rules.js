@@ -1343,6 +1343,17 @@ function translateTextValue(node) {
   if (tracked && tracked.zh === value) return value;
   const customHit = applyCustomTranslation(value);
   if (customHit !== null) return customHit;
+  if (value.trim() === 'in the same conversation' &&
+      node.parentElement?.closest?.('[data-testid="automation-settings"]')) {
+    return value.replace('in the same conversation', '在同一对话中运行');
+  }
+  // 流程卡片将模型名称与设备、对话模式拼在一起，只替换固定后缀。
+  if (node.parentElement?.closest?.('[data-testid="automation-model-value"]')) {
+    const suffix = ' · This computer · Same conversation';
+    if (value.endsWith(suffix) && value.length > suffix.length) {
+      return value.slice(0, -suffix.length) + ' · 此电脑 · 同一对话';
+    }
+  }
   // 浮动输入条的占位和计数后缀都有明确的 DOM 上下文，避免翻译草稿或其他同名控件。
   if (value.trim() === 'Ask anything' && node.parentElement?.matches?.('[data-testid="aux-pane-floating-composer-trigger"] > span.opacity-60')) {
     return value.replace('Ask anything', '想问什么都可以');
