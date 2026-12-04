@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.37.0-20261202-r1';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.38.0-20261204-r1';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -1474,6 +1474,7 @@
     ["When enabled, Agent is given awareness of lint errors created by its edits and may fix them without explicit user prompting.", "启用后，智能体将获悉其编辑产生的 Lint 错误，并可在用户未明确要求的情况下修复这些错误。"],
     ["Sign in to an app once and your agent can use it on any device. Open an app to see the account it uses or to disconnect it.", "登录一次应用后，智能体即可在任何设备上使用它。打开应用可以查看所用账号或断开连接。"],
     ["Services this plugin connects to on your behalf. Credentials stay on this machine and are only sent to the domains listed.", "此插件代表你连接的服务。凭据保留在本机，只会发送到所列域名。"],
+    ["Voice dictation is temporarily busy or another session is active. Close other dictation sessions or try again in a moment.", "语音听写暂时繁忙，或有其他听写会话正在运行。请关闭其他听写会话或稍后重试。"],
     ["Turn Figma designs into production code, map components with Code Connect, and create or edit Figma files in Antigravity.", "将 Figma 设计转换为生产代码，使用 Code Connect 映射组件，并在 Antigravity 中创建或编辑 Figma 文件。"],
     ["What should the agent do on each run? For example: summarize new bugs assigned to me and anything that changed overnight.", "智能体每次运行时应该做什么？例如：汇总分配给我的新错误和昨晚发生的变更。"],
     ["Always auto-execute commands unless they are in your deny list. This also allows Agent to auto-execute Browser controls.", "始终自动执行命令，拒绝列表中的命令除外。此设置也允许智能体自动执行浏览器操作。"],
@@ -1532,6 +1533,7 @@
     ["When enabled, Agent will use IDE's shell integration to detect and report terminal command execution.", "启用后，智能体将使用 IDE 的 Shell 集成来检测并报告终端命令的执行。"],
     ["When toggled on, Antigravity IDE collects usage data to help Google enhance performance and features.", "开启后，Antigravity IDE 将收集使用数据，以帮助 Google 提升性能和功能。"],
     ["Continue your work from another device with Remote Control. Scan the QR code or open the link below.", "通过远程控制从其他设备继续你的工作。扫描二维码或打开下方链接。"],
+    ["Each run continues this automation’s latest unarchived conversation, or starts one if there is none.", "每次运行都会继续此自动化中最近一个未归档的对话。如果没有可继续的对话，则会新建对话。"],
     ["Keep the app accessible from the menu bar and running in the background when all windows are closed.", "所有窗口关闭后，仍保持应用在菜单栏中可用并在后台继续运行。"],
     ["Run the app against a Linux environment. Connecting relaunches the app into the selected WSL distro.", "在 Linux 环境中运行应用。连接后会将应用重启到所选的 WSL 发行版。"],
     ["The app is currently connected to a WSL distro. Reopening locally relaunches it directly on Windows.", "应用当前已连接到 WSL 发行版。在本地重新打开将直接在 Windows 上重新启动该应用。"],
@@ -1541,6 +1543,7 @@
     ["Automatically expand the Changes Overview toolbar when the agent finishes generating a response.", "智能体完成回复生成时，自动展开更改概览工具栏。"],
     ["Clear history, cookies and site data from the built-in browser, or manage cookies for each site.", "清除内置浏览器的历史记录、Cookie 和站点数据，或按站点管理 Cookie。"],
     ["Payments, CRM, accounting, data, identity, customer support, marketing, and workflow automation.", "支付、客户关系管理、会计、数据、身份、客户支持、营销和工作流自动化。"],
+    ["Permission was denied. Allow microphone access in your browser or system settings and try again.", "麦克风权限被拒绝。请在浏览器或系统设置中允许访问麦克风，然后重试。"],
     ["Select one of the three options. Agent settings and permissions can be further customized below.", "选择以下三个选项之一。智能体设置和权限可在下方进一步自定义。"],
     ["This conversation grew too large, so the history before this point may be missing or incomplete.", "此对话内容过长，因此该节点之前的历史记录可能缺失或不完整。"],
     ["This page is blocked in the built-in browser by your organization's Context-Aware Access policy.", "此页面因组织的上下文感知访问政策而被内置浏览器阻止。"],
@@ -1561,6 +1564,7 @@
     ["Your agent's ability to execute commands is also controlled by enterprise security policies.", "你的智能体执行命令的权限同时受企业安全策略管控。"],
     ["Build on Google's developer platforms, including Android, Chrome, Gemini, and Google Cloud.", "基于 Google 开发平台构建应用，包括 Android、Chrome、Gemini 和 Google Cloud。"],
     ["Enter the configuration values this MCP server needs. Saving restarts the server with them.", "请输入此 MCP 服务器所需的配置值。保存后将以此配置重启服务器。"],
+    ["Hide your name, email, and profile photo from the greeting, settings, and feedback screens.", "在欢迎界面、设置和反馈页面隐藏你的姓名、邮箱和头像。"],
     ["Turn this on for some sick beats. The more Tab suggestions you accept in a row, the better.", "开启后可听到节奏音效；连续接受的 Tab 建议越多，效果越好。"],
     ["Optional branch or ref used when creating a new Cog workspace (defaults to main if unset).", "创建新 Cog 工作区时可选的分支或引用（未设置时默认为 main）。"],
     ["Port number for Chrome DevTools Protocol remote debugging. Leave empty for default (9222).", "Chrome DevTools Protocol 远程调试端口号。留空则使用默认值（9222）。"],
@@ -1585,8 +1589,10 @@
     ["The browser subagent can be invoked by typing /browser in the conversation input box.", "你可以在对话输入框中输入 /browser 来调用浏览器子智能体。"],
     ["Customization token budget exceeded. Large customizations are excluded from context.", "自定义项的 Token 预算已超出。较大的自定义项将从上下文中排除。"],
     ["Receive product updates, tips, and promotions from Google Antigravity IDE via email.", "通过电子邮件接收来自 Google Antigravity IDE 的产品更新、技巧和促销活动。"],
+    ["Voice dictation is unavailable right now. Check your permissions or try again later.", "语音听写目前不可用。请检查权限或稍后重试。"],
     ["You can upgrade to a higher Google AI Ultra plan to receive the highest rate limits.", "你可以升级到更高级别的 Google AI Ultra 套餐以获得最高速率限制。"],
     ["Allow Gemini to notify you when the agent needs your attention or completes a task.", "允许 Gemini 在智能体需要您关注或完成任务时向您发送通知。"],
+    ["Could not access your microphone. Make sure no other app is using it and try again.", "无法访问麦克风。请确认没有其他应用在使用它，然后重试。"],
     ["Match when the issue component equals or is under the given Buganizer component ID.", "当问题组件等于指定 Buganizer 组件 ID 或位于其下时匹配。"],
     ["Predict the location of your next edit and navigates you there with a tab keypress.", "预测您下一次编辑的位置，并在按下 Tab 键时导航至该处。"],
     ["This skill came from the marketplace, so you can add it again whenever you need it.", "此技能来自市场，你可以在需要时再次添加。"],
@@ -1602,6 +1608,7 @@
     ["Cannot revert messages before or at the point where Best of N mode was triggered", "无法回退到触发 Best of N 模式时或之前的消息"],
     ["Receive product updates, tips, and promotions from Google Antigravity via email.", "通过电子邮件接收 Google Antigravity 的产品更新、技巧和促销信息。"],
     ["Compact the conversation now (summarize history to free up the context window).", "立即压缩对话（概括历史记录以释放上下文窗口空间）。"],
+    ["No microphone was found. Connect or enable an audio input device and try again.", "未找到麦克风。请连接或启用音频输入设备，然后重试。"],
     ["Reflect on recent successes or corrections to capture reusable skills or rules.", "回顾近期的成功经验或修正，提炼可复用的技能或规则。"],
     ["Which workspace the New Conversation button and keyboard shortcut start you in.", "通过“新会话”按钮及键盘快捷键新建会话时所默认进入的工作区。"],
     ["Browser is currently being operated by this conversation in another Hub window", "此对话正在另一个主窗口中操作浏览器"],
@@ -1669,6 +1676,7 @@
     ["Please sign in using the Antigravity sidebar panel to view this page.", "请使用 Antigravity 侧边栏登录以查看此页面。"],
     ["Sync newly created JJ worktrees to head when starting a conversation.", "开始对话时将新建的 JJ 工作树同步到最新提交。"],
     ["APIs, services, and tools to build, test, secure, and run your apps.", "用于构建、测试、保护和运行应用的 API、服务与工具。"],
+    ["Compacted since the last response; counts update after the next one.", "自上次回复后已压缩上下文，计数将在下一次回复后更新。"],
     ["Configure agent execution, queued message delivery, and permissions.", "配置智能体执行、排队消息发送以及权限。"],
     ["Pick order sets the harness for each response; the rest run control.", "选择顺序决定每个回复使用的执行框架；其余回复作为对照运行。"],
     ["The conversation could not be loaded because its data was not found.", "无法加载该对话，因为未找到其数据。"],
@@ -1680,6 +1688,7 @@
     ["Save rule to always allow a one-time administrator (UAC) elevation?", "保存规则以始终允许一次性管理员 (UAC) 提权？"],
     ["Save rule to always allow running this command outside the sandbox?", "保存规则以始终允许在沙盒外运行此命令？"],
     ["You don't have any projects created. Please create a project first.", "尚未创建任何项目，请先创建一个项目。"],
+    ["Your sign-in session expired. Sign in again to use voice dictation.", "登录会话已过期。请重新登录后使用语音听写。"],
     ["Agent cannot modify files outside of the workspace in strict mode.", "严格模式下，智能体无法修改工作区之外的文件。"],
     ["Bring the full power of Google Data Cloud to your intelligent IDE.", "将 Google Data Cloud 的强大功能引入你的智能 IDE。"],
     ["Chief of Staff is listening — open the Chief of Staff conversation", "统筹助手正在聆听——打开统筹助手对话"],
@@ -1692,6 +1701,7 @@
     ["This request is not well-suited for parallel Best-of-N generation.", "此请求不太适合并行生成多个备选结果。"],
     ["To modify editor settings, open Settings within the editor window.", "要修改编辑器设置，请在编辑器窗口中打开设置。"],
     ["View archived in the sidebar (![filter](icon://filter_list) menu).", "在侧边栏的归档列表中查看（![filter](icon://filter_list) 菜单）。"],
+    ["Voice dictation lost connection. Check your network and try again.", "语音听写连接已断开。请检查网络后重试。"],
     ["A shell setup script run before every command the agent executes.", "在智能体执行每条命令前所运行的 Shell 初始化脚本。"],
     ["Commands the agent can run outside the sandbox in this workspace.", "智能体在此工作区中可在沙盒外运行的命令。"],
     ["Create a new project using normal folders and/or citc workspaces.", "创建使用普通文件夹和／或 CitC 工作区的新项目。"],
@@ -1975,6 +1985,7 @@
     ["Some non-image binary content was truncated.", "部分非图像二进制内容已被截断。"],
     ["Stored and mounted in your cloud environment", "存储并挂载到你的云端环境中"],
     ["The agent has encountered an internal error.", "智能体遇到了内部错误。"],
+    ["Voice dictation timed out. Please try again.", "语音听写超时。请重试。"],
     ["Whether to use AI credits for model requests", "是否使用 AI 额度发起模型请求"],
     ["% of the customization budget is available.", "% 的自定义预算可用。"],
     ["Are you sure you want to reload the window?", "确定要重新加载窗口吗？"],
@@ -2019,6 +2030,7 @@
     ["This skill is installed in your workspace", "此技能已安装在当前工作区中"],
     ["Type a voice variant name, such as rev27.", "输入语音变体名称，例如 rev27。"],
     ["Type absolute path or navigate folders...", "输入绝对路径或浏览文件夹..."],
+    ["Voice dictation failed. Please try again.", "语音听写失败。请重试。"],
     ["Your quota for this model is running low.", "你对此模型的额度即将用完。"],
     ["projectManagementService is not available", "项目管理服务当前不可用"],
     ["A project with this name already exists.", "已存在同名项目。"],
@@ -2119,6 +2131,7 @@
     ["Queue until after the current turn.", "排队直到当前轮次结束后发送。"],
     ["Set how fast Tab suggestions appear", "设置 Tab 建议的显示速度"],
     ["Simulate running on a different OS.", "模拟在不同的操作系统上运行。"],
+    ["Small holiday details through Jan 1", "节日装饰效果持续至 1 月 1 日"],
     ["Telemetry is turned off in settings", "遥测功能已在设置中关闭"],
     ["We'll tailor the experience to you.", "我们将为你定制使用体验。"],
     ["Assist the agent to complete tasks", "协助智能体完成任务"],
@@ -2151,6 +2164,7 @@
     ["Open Agent panel on window reload", "窗口重新加载时打开智能体面板"],
     ["Pairs (arm order may be shuffled)", "配对（分组顺序可能会打乱）"],
     ["Productivity & Project Management", "效率与项目管理"],
+    ["Send after the current tool call.", "在当前工具调用结束后发送。"],
     ["Show more results on Agent Market", "在智能体市场中查看更多结果"],
     ["Sidecar feature is not available.", "Sidecar 功能不可用。"],
     ["Sign-in is currently unavailable.", "当前无法登录。"],
@@ -2271,6 +2285,7 @@
     ["Click to view or edit comment", "点击查看或编辑评论"],
     ["Create a Fig shared workspace", "创建 Fig 共享工作区"],
     ["Delete All Remote Agents Data", "删除所有远程智能体数据"],
+    ["Dismiss voice dictation error", "关闭语音听写错误提示"],
     ["Enable Sandbox Mode (Preview)", "启用沙盒模式（预览）"],
     ["Enable the plugin to sign in.", "启用此插件后即可登录。"],
     ["Failed to delete conversation", "删除对话失败"],
@@ -2412,6 +2427,7 @@
     ["Open with External Browser", "使用外部浏览器打开"],
     ["Reset to default shortcuts", "将快捷键恢复为默认值"],
     ["Resize side question panel", "调整侧边问题面板大小"],
+    ["Same conversation each run", "每次在同一对话中运行"],
     ["Search / Pick Conversation", "搜索 / 选择对话"],
     ["Search MCP servers by name", "按名称搜索 MCP 服务器"],
     ["Search for content to open", "搜索要打开的内容"],
@@ -2449,6 +2465,7 @@
     ["Loading customizations...", "正在加载自定义项..."],
     ["Local Windows environment", "本地 Windows 环境"],
     ["MCP Authentication Error:", "MCP 身份验证错误："],
+    ["New conversation each run", "每次新建对话"],
     ["No files or folders found", "未找到文件或文件夹"],
     ["Open Conversation History", "打开对话历史"],
     ["Open Folder (Interactive)", "打开文件夹（交互式）"],
@@ -2583,6 +2600,7 @@
     ["Standalone Conversation", "独立对话"],
     ["Subagent needs approval", "子智能体需要批准"],
     ["Switch to This Computer", "切换到此电脑"],
+    ["Thanks for the feedback", "感谢你的反馈"],
     ["This page isn’t working", "此页面无法正常运行"],
     ["Toggle Project Selector", "切换项目选择器"],
     ["UI view does not exist.", "界面视图不存在。"],
@@ -2689,6 +2707,7 @@
     ["Go to global settings", "前往全局设置"],
     ["Google Privacy Policy", "Google 隐私权政策"],
     ["Google3 Configuration", "Google3 配置"],
+    ["Hide Seasonal Touches", "隐藏节日效果"],
     ["Installed MCP Servers", "已安装的 MCP 服务器"],
     ["Loading trajectory...", "正在加载执行轨迹..."],
     ["Match Whole Word (ab)", "全词匹配 (ab)"],
@@ -2736,6 +2755,7 @@
     ["Verification required", "需要验证"],
     ["View network requests", "查看网络请求"],
     ["View site information", "查看网站信息"],
+    ["Voice dictation error", "语音听写错误"],
     ["Warm and approachable", "温暖亲切"],
     ["What's in this bundle", "此插件包包含的内容"],
     ["Workspace File Access", "工作区文件访问"],
@@ -2847,6 +2867,7 @@
     ["Agent security mode", "智能体安全模式"],
     ["App update required", "需要更新应用程序"],
     ["Certificate details", "证书详情"],
+    ["Change conversation", "更改运行对话"],
     ["CitC Workspace Type", "CitC 工作区类型"],
     ["Citc workspace name", "CitC 工作区名称"],
     ["Clicking in Browser", "正在浏览器中点击"],
@@ -2874,6 +2895,7 @@
     ["GitHub Repositories", "GitHub 仓库"],
     ["Google One Referral", "Google One 推荐计划"],
     ["Hide from this list", "从此列表中隐藏"],
+    ["Hide name and email", "隐藏姓名和邮箱"],
     ["Jump to Next Prompt", "跳转到下一条提示词"],
     ["Load older messages", "加载更早的消息"],
     ["Loading Antigravity", "正在加载 Antigravity"],
@@ -3223,6 +3245,7 @@
     ["Scroll to Bottom", "滚动到底部"],
     ["Scroll to bottom", "滚动到底部"],
     ["Search shortcuts", "搜索快捷键"],
+    ["Seasonal touches", "节日效果"],
     ["See more results", "查看更多结果"],
     ["Select a folder.", "选择文件夹。"],
     ["Select workspace", "选择工作区"],
@@ -3285,6 +3308,7 @@
     ["Generated media", "生成的媒体"],
     ["GitHub Policies", "GitHub 策略"],
     ["Go Back in Pane", "在窗格中后退"],
+    ["Good voice call", "语音通话体验良好"],
     ["Import success:", "导入成功："],
     ["Invite a Friend", "邀请好友"],
     ["Layout Controls", "布局控制"],
@@ -3357,6 +3381,7 @@
     ["Auto (Preview)", "自动（预览）"],
     ["Auto Execution", "自动执行"],
     ["Back to safety", "返回安全页面"],
+    ["Bad voice call", "语音通话体验不佳"],
     ["Branch Changes", "分支更改"],
     ["Chief of Staff", "统筹助手"],
     ["Close (Escape)", "关闭 (Escape)"],
@@ -3886,6 +3911,7 @@
     ["Font Size", "字体大小"],
     ["Full Logs", "完整日志"],
     ["Full View", "完整视图"],
+    ["Hide snow", "隐藏飘雪"],
     ["How often", "重复频率"],
     ["Input Box", "输入框"],
     ["Installed", "已安装"],
@@ -3905,6 +3931,7 @@
     ["Open Diff", "打开差异"],
     ["Open File", "打开文件"],
     ["Open link", "打开链接"],
+    ["Rate call", "评价通话"],
     ["Read URLs", "读取 URL"],
     ["Remaining", "剩余"],
     ["Resources", "资源"],
@@ -4058,6 +4085,7 @@
     ["Run Now", "立即运行"],
     ["Running", "运行中"],
     ["Runs as", "运行身份"],
+    ["Runs in", "运行对话"],
     ["Runs on", "运行于"],
     ["Science", "科学"],
     ["Scopes:", "权限范围："],
@@ -5597,6 +5625,17 @@ function translateTextValue(node) {
   if (tracked && tracked.zh === value) return value;
   const customHit = applyCustomTranslation(value);
   if (customHit !== null) return customHit;
+  if (value.trim() === 'in the same conversation' &&
+      node.parentElement?.closest?.('[data-testid="automation-settings"]')) {
+    return value.replace('in the same conversation', '在同一对话中运行');
+  }
+  // 流程卡片将模型名称与设备、对话模式拼在一起，只替换固定后缀。
+  if (node.parentElement?.closest?.('[data-testid="automation-model-value"]')) {
+    const suffix = ' · This computer · Same conversation';
+    if (value.endsWith(suffix) && value.length > suffix.length) {
+      return value.slice(0, -suffix.length) + ' · 此电脑 · 同一对话';
+    }
+  }
   // 浮动输入条的占位和计数后缀都有明确的 DOM 上下文，避免翻译草稿或其他同名控件。
   if (value.trim() === 'Ask anything' && node.parentElement?.matches?.('[data-testid="aux-pane-floating-composer-trigger"] > span.opacity-60')) {
     return value.replace('Ask anything', '想问什么都可以');
