@@ -3,6 +3,7 @@ package overlay
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,6 +26,15 @@ const maxExternalOverlaySize = 2 << 20
 func Fingerprint(js string) string {
 	sum := sha256.Sum256([]byte(js))
 	return hex.EncodeToString(sum[:])[:16]
+}
+
+// VersionPrelude 生成注入脚本的版本声明，运行期通过 window.__antigravityHansVersion 读取。
+func VersionPrelude(version string) string {
+	data, err := json.Marshal(version)
+	if err != nil {
+		data = []byte(`"dev"`)
+	}
+	return "if (typeof window !== 'undefined') window.__antigravityHansVersion = " + string(data) + ";\n"
 }
 
 // verifyExternalOverlay 校验外部脚本是否可以安全注入。

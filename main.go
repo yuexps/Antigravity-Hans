@@ -65,7 +65,7 @@ func runMain(ctx context.Context, args []string) int {
 	selfupdate.CleanupStaleBackup(nil)
 
 	trustExternal := slices.Contains(args, "--trust-external-overlay")
-	overlaySource := overlay.LoadSource(trustExternal)
+	overlaySource := overlay.VersionPrelude(Version) + overlay.LoadSource(trustExternal)
 	trustCustom := slices.Contains(args, overlay.TrustCustomTranslationsArg)
 	overlaySource = overlay.CustomTranslationsPrelude(overlay.LoadCustomTranslations(trustCustom)) + overlaySource
 

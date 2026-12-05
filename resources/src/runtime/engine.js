@@ -1342,7 +1342,7 @@
   }
 
   function showAboutDialog() {
-    const versionText = window.__antigravityHansVersion || '__HANS_DEFAULT_VERSION__';
+    const versionText = window.__antigravityHansVersion || '未知';
     const isDynamic = hasBridge();
     openHansModal('关于 Antigravity-Hans', (body) => {
       const ver = document.createElement('div');

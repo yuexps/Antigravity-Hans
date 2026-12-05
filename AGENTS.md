@@ -49,6 +49,7 @@ Antigravity-Hans/
 ## 4. 词库协作与翻译口径
 
 - **禁止手改 `resources/antigravity-hans-overlay.js` 与 `resources/swarm-overlay.js`**；静态词条用 `node tools/dict.mjs <add|set|remove|import>` 维护（插件分组用 `plugin:swarm`），特殊正则/DOM 规则改 `resources/src/runtime/` 后执行 `node tools/build-overlay.mjs`。
+- **版本号与产物解耦**：产物不再嵌入 `VERSION`，版本由二进制运行期通过 `overlay.VersionPrelude` 注入 `window.__antigravityHansVersion`；因此修改 `VERSION` 无需重新生成 `resources/` 产物。
 - **分组归属**：主词库 `dict/` 含 `common`（通用短控件）、`settings`（设置页/模型/编排器/账户/权限）、`chat-agent`（对话/智能体/进度/斜杠命令）、`marketplace`（插件市场与技能描述）、`ide`（IDE 专属界面）；独立 `plugin://` 面板归入 `plugins/`（如 `plugins/swarm.json`），运行期保持独立产物不并入主词库。
 - **版本适配技能**：适配 Antigravity / IDE 新版本或排查界面漏翻时，按 [.agents/skills/antigravity-hans-adaptation/SKILL.md](.agents/skills/antigravity-hans-adaptation/SKILL.md) 执行（含 CDP 截图、实时帧抓取与静态资源对比脚本）。
 - **翻译口径**：AI `Agent` 统一译“智能体”，`Orchestrator` 译“编排器”；模型名、按键名（`Enter`/`Ctrl`/`Shift`/`Alt`）、产品名与协议/技术词（`Swarm`/`MCP`/`CLI`/`Git`/`Token`/`WSL`）保持英文原文。

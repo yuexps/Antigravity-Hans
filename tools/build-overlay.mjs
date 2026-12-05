@@ -78,8 +78,6 @@ export function buildOverlayContent() {
   const engine = readTextLF(ENGINE_PATH);
   const rules = readTextLF(RULES_PATH).replace(/\n$/, '');
   const ideNls = JSON.parse(readTextLF(IDE_NLS_PATH));
-  const versionPath = path.join(ROOT, 'VERSION');
-  const defaultVersion = fs.existsSync(versionPath) ? readTextLF(versionPath).trim() || 'v0.5.3' : 'v0.5.3';
 
   const seen = new Map();
   const entries = [];
@@ -116,7 +114,6 @@ export function buildOverlayContent() {
   output = replaceRequired(output, /^[ \t]*\/\* __IDE_NLS_ENTRIES__ \*\/$/m, ideNlsLines, '/* __IDE_NLS_ENTRIES__ */');
   output = replaceRequired(output, /^[ \t]*\/\* __PHRASES_ENTRIES__ \*\/$/m, phraseLines, '/* __PHRASES_ENTRIES__ */');
   output = replaceRequired(output, /^[ \t]*\/\* __RULES_MODULE__ \*\/$/m, rules, '/* __RULES_MODULE__ */');
-  output = replaceRequired(output, /'__HANS_DEFAULT_VERSION__'/, JSON.stringify(defaultVersion), "'__HANS_DEFAULT_VERSION__'");
 
   return { output, phraseCount: entries.length, ideNlsCount: ideNls.length };
 }
