@@ -43,19 +43,19 @@ echo.
 echo 开始编译...
 echo.
 
-echo ^>^>^> [1/5] macOS ARM64 (Apple Silicon)...
+echo ^>^>^> [1/6] macOS ARM64 (Apple Silicon)...
 set "GOOS=darwin"
 set "GOARCH=arm64"
 go build -trimpath -ldflags="-s -w -X main.Version=%VERSION%" -o "%DIST_DIR%\antigravity-hans-macos-arm64" .
 if errorlevel 1 goto :fail
 
-echo ^>^>^> [2/5] macOS AMD64 (Intel Mac)...
+echo ^>^>^> [2/6] macOS AMD64 (Intel Mac)...
 set "GOOS=darwin"
 set "GOARCH=amd64"
 go build -trimpath -ldflags="-s -w -X main.Version=%VERSION%" -o "%DIST_DIR%\antigravity-hans-macos-amd64" .
 if errorlevel 1 goto :fail
 
-echo ^>^>^> [3/5] Windows AMD64...
+echo ^>^>^> [3/6] Windows AMD64...
 set "VER_NUM=%VERSION%"
 if /i "%VER_NUM:~0,1%"=="v" set "VER_NUM=%VER_NUM:~1%"
 for /f "tokens=1 delims=-+" %%a in ("%VER_NUM%") do set "VER_NUM=%%a"
@@ -70,13 +70,25 @@ set "WIN_BUILD_ERR=%errorlevel%"
 del /q "%SCRIPT_DIR%rsrc_windows_*.syso" 2>nul
 if not "%WIN_BUILD_ERR%"=="0" goto :fail
 
-echo ^>^>^> [4/5] Linux AMD64 (x64)...
+echo ^>^>^> [4/6] Windows ARM64...
+set "GOOS="
+set "GOARCH="
+go run github.com/tc-hib/go-winres@v0.3.3 make --in tools\winres.json --arch arm64 --file-version "%VER_NUM%.0" --product-version "%VER_NUM%.0"
+if errorlevel 1 echo [警告] 生成 Windows PE 资源失败，将继续构建。
+set "GOOS=windows"
+set "GOARCH=arm64"
+go build -trimpath -ldflags="-w -X main.Version=%VERSION%" -o "%DIST_DIR%\antigravity-hans-windows-arm64.exe" .
+set "WIN_BUILD_ERR=%errorlevel%"
+del /q "%SCRIPT_DIR%rsrc_windows_*.syso" 2>nul
+if not "%WIN_BUILD_ERR%"=="0" goto :fail
+
+echo ^>^>^> [5/6] Linux AMD64 (x64)...
 set "GOOS=linux"
 set "GOARCH=amd64"
 go build -trimpath -ldflags="-s -w -X main.Version=%VERSION%" -o "%DIST_DIR%\antigravity-hans-linux-amd64" .
 if errorlevel 1 goto :fail
 
-echo ^>^>^> [5/5] Linux ARM64...
+echo ^>^>^> [6/6] Linux ARM64...
 set "GOOS=linux"
 set "GOARCH=arm64"
 go build -trimpath -ldflags="-s -w -X main.Version=%VERSION%" -o "%DIST_DIR%\antigravity-hans-linux-arm64" .

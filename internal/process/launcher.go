@@ -246,6 +246,10 @@ func quitAndWait(cfg app.Config, request func(app.Config) error, wait func(app.C
 func WaitForAppExit(cfg app.Config, timeout time.Duration) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	return waitAppExitContext(ctx, cfg)
+}
+
+func waitAppExitContext(ctx context.Context, cfg app.Config) bool {
 	for ctx.Err() == nil {
 		if !app.Detect(cfg).Running {
 			return true

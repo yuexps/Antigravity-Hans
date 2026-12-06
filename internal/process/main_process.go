@@ -61,17 +61,21 @@ func ReadMainProcess(p *goprocess.Process, name string, cfg app.Config) (MainPro
 		return MainProcess{}, false
 	}
 	cwd, _ := p.Cwd()
+	var displayEnv []string
+	if app.IsLinux {
+		displayEnv = extractDisplayEnv(env)
+	}
 	return MainProcess{
 		PID:        p.Pid,
 		Exe:        exe,
 		Cmdline:    cmdline,
 		Cwd:        cwd,
-		DisplayEnv: extractDisplayEnv(env),
+		DisplayEnv: displayEnv,
 		StartedAt:  time.UnixMilli(created),
 	}, true
 }
 
-// extractDisplayEnv 提取原进程图形会话环境变量，供 Linux systemd 服务接管重拉时继承。
+// extractDisplayEnv 提取原进程桌面会话、输入法与代理环境变量，供 Linux systemd 服务接管重拉时继承。
 func extractDisplayEnv(env []string) []string {
 	var display []string
 	for _, entry := range env {
@@ -80,14 +84,20 @@ func extractDisplayEnv(env []string) []string {
 			continue
 		}
 		switch key {
-		case "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS":
+		case "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+			"XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE",
+			"GTK_IM_MODULE", "QT_IM_MODULE", "XMODIFIERS", "SDL_IM_MODULE",
+			"ELECTRON_OZONE_PLATFORM_HINT", "GDK_SCALE", "GDK_DPI_SCALE",
+			"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+			"http_proxy", "https_proxy", "all_proxy", "no_proxy":
 			display = append(display, entry)
 		}
 	}
 	return display
 }
 
-// GracefulQuitInstance 仅向身份仍一致的主进程请求正常退出。
+// GracefulQuitInstance 仅向身份仍一致的主进程请求正常退出；
+// Windows 上若关闭窗口后仅剩无可见窗口的后台进程，则复用安全校验逻辑清理残留进程。
 func GracefulQuitInstance(ctx context.Context, cfg app.Config, expected MainProcess) bool {
 	if ctx.Err() != nil || expected.PID <= 0 || expected.StartedAt.IsZero() {
 		return false
@@ -108,15 +118,24 @@ func GracefulQuitInstance(ctx context.Context, cfg app.Config, expected MainProc
 		return false
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, gracefulQuitTimeout())
-	defer cancel()
-	if ctx.Err() != nil {
-		return false
-	}
-	if err := requestInstanceQuit(ctx, handle); err != nil {
-		fmt.Printf("[提示] 无法请求 %s 正常退出: %v\n", cfg.Name, err)
-		return false
-	}
+	return quitInstanceWithFallback(ctx, cfg.Name, instanceQuitOps{
+		timeout:      gracefulQuitTimeout(),
+		request:      func(quitCtx context.Context) error { return requestInstanceQuit(quitCtx, handle) },
+		waitInstance: func(waitCtx context.Context) bool { return waitInstanceExit(waitCtx, expected) },
+		waitAll:      func(waitCtx context.Context) bool { return waitAppExitContext(waitCtx, cfg) },
+		autoCleanup:  func() (bool, error) { return autoTerminateBackgroundProcesses(cfg) },
+	})
+}
+
+type instanceQuitOps struct {
+	timeout      time.Duration
+	request      func(context.Context) error
+	waitInstance func(context.Context) bool
+	waitAll      func(context.Context) bool
+	autoCleanup  func() (bool, error)
+}
+
+func waitInstanceExit(ctx context.Context, expected MainProcess) bool {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
@@ -137,6 +156,31 @@ func GracefulQuitInstance(ctx context.Context, cfg app.Config, expected MainProc
 			return false
 		case <-ticker.C:
 		}
+	}
+	return false
+}
+
+func quitInstanceWithFallback(parentCtx context.Context, appName string, ops instanceQuitOps) bool {
+	quitCtx, cancel := context.WithTimeout(parentCtx, ops.timeout)
+	defer cancel()
+	if quitCtx.Err() != nil {
+		return false
+	}
+	reqErr := ops.request(quitCtx)
+	if reqErr == nil && ops.waitInstance(quitCtx) && ops.waitAll(quitCtx) {
+		return true
+	}
+	if parentCtx.Err() != nil {
+		return false
+	}
+	if completed, cleanupErr := ops.autoCleanup(); cleanupErr != nil {
+		fmt.Printf("[提示] 无法清理 %s 后台进程: %v\n", appName, cleanupErr)
+		return false
+	} else if completed {
+		return true
+	}
+	if reqErr != nil {
+		fmt.Printf("[提示] 无法请求 %s 正常退出: %v\n", appName, reqErr)
 	}
 	return false
 }

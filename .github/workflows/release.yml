@@ -72,6 +72,20 @@ jobs:
           go build -trimpath -ldflags="-w -X main.Version=${{ steps.version.outputs.tag }}" \
             -o dist/antigravity-hans-windows-amd64.exe .
 
+      - name: 编译 Windows ARM64
+        env:
+          GOOS: windows
+          GOARCH: arm64
+          CGO_ENABLED: 0
+        run: |
+          VER_NUM="${{ steps.version.outputs.tag }}"
+          VER_NUM="${VER_NUM#v}"
+          VER_NUM="${VER_NUM%%[-+]*}"
+          GOOS= GOARCH= go run github.com/tc-hib/go-winres@v0.3.3 make --in tools/winres.json --arch arm64 --file-version "${VER_NUM}.0" --product-version "${VER_NUM}.0"
+          trap 'rm -f rsrc_windows_*.syso' EXIT
+          go build -trimpath -ldflags="-w -X main.Version=${{ steps.version.outputs.tag }}" \
+            -o dist/antigravity-hans-windows-arm64.exe .
+
       - name: 编译 Linux AMD64（x64）
         env:
           GOOS: linux
@@ -93,7 +107,7 @@ jobs:
       - name: 查看产物
         working-directory: dist
         run: |
-          sha256sum antigravity-hans-macos-arm64 antigravity-hans-macos-amd64 antigravity-hans-windows-amd64.exe antigravity-hans-linux-amd64 antigravity-hans-linux-arm64 > SHA256SUMS
+          sha256sum antigravity-hans-macos-arm64 antigravity-hans-macos-amd64 antigravity-hans-windows-amd64.exe antigravity-hans-windows-arm64.exe antigravity-hans-linux-amd64 antigravity-hans-linux-arm64 > SHA256SUMS
           ls -lh
 
       - name: 发布到 GitHub Releases
@@ -109,6 +123,7 @@ jobs:
             | 平台 | 文件 |
             |------|------|
             | Windows x64 | `antigravity-hans-windows-amd64.exe` |
+            | Windows ARM64 | `antigravity-hans-windows-arm64.exe` |
             | macOS Apple Silicon | `antigravity-hans-macos-arm64` |
             | macOS Intel | `antigravity-hans-macos-amd64` |
             | Linux x64 | `antigravity-hans-linux-amd64` |
@@ -133,6 +148,7 @@ jobs:
             dist/antigravity-hans-macos-arm64
             dist/antigravity-hans-macos-amd64
             dist/antigravity-hans-windows-amd64.exe
+            dist/antigravity-hans-windows-arm64.exe
             dist/antigravity-hans-linux-amd64
             dist/antigravity-hans-linux-arm64
             dist/SHA256SUMS

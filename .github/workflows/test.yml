@@ -32,6 +32,11 @@ jobs:
             goarch: amd64
             artifact: antigravity-hans-windows-amd64
             binary: antigravity-hans-windows-amd64.exe
+          - name: Windows ARM64
+            goos: windows
+            goarch: arm64
+            artifact: antigravity-hans-windows-arm64
+            binary: antigravity-hans-windows-arm64.exe
           - name: Linux AMD64
             goos: linux
             goarch: amd64

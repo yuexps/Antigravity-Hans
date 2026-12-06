@@ -1,6 +1,7 @@
 package process
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -109,6 +110,77 @@ func TestQuitCancellationAbortsRestart(t *testing.T) {
 	}
 	if err := quitAndWait(normal, func(app.Config) error { return nil }, func(app.Config, time.Duration) bool { return true }); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestQuitInstanceWithFallback(t *testing.T) {
+	reqFailed := errors.New("taskkill requires /F")
+	visibleWindowErr := errors.New("应用仍有可见窗口")
+	for _, tc := range []struct {
+		name         string
+		cancelParent bool
+		reqErr       error
+		waitInst     bool
+		waitAll      bool
+		cleanupDone  bool
+		cleanupErr   error
+		want         bool
+		wantCleanups int
+	}{
+		{"正常退出不触发清理", false, nil, true, true, false, nil, true, 0},
+		{"窗口关闭后进程后台驻留超时由清理兜底", false, nil, false, false, true, nil, true, 1},
+		{"无窗口进程导致正常退出请求失败由清理兜底", false, reqFailed, false, false, true, nil, true, 1},
+		{"主进程退出但子进程残留超时由清理兜底", false, nil, true, false, true, nil, true, 1},
+		{"仍有可见窗口拒绝强杀", false, nil, false, false, false, visibleWindowErr, false, 1},
+		{"不支持后台清理的平台返回失败", false, reqFailed, false, false, false, nil, false, 1},
+		{"外部取消不触发后台清理", true, nil, false, false, true, nil, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parentCtx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cleanups := 0
+			got := quitInstanceWithFallback(parentCtx, "Antigravity", instanceQuitOps{
+				timeout: time.Second,
+				request: func(context.Context) error {
+					if tc.cancelParent {
+						cancel()
+					}
+					return tc.reqErr
+				},
+				waitInstance: func(context.Context) bool { return tc.waitInst },
+				waitAll:      func(context.Context) bool { return tc.waitAll },
+				autoCleanup: func() (bool, error) {
+					cleanups++
+					return tc.cleanupDone, tc.cleanupErr
+				},
+			})
+			if got != tc.want || cleanups != tc.wantCleanups {
+				t.Fatalf("got=%v cleanups=%d, want %v cleanups=%d", got, cleanups, tc.want, tc.wantCleanups)
+			}
+		})
+	}
+}
+
+func TestExtractDisplayEnv(t *testing.T) {
+	input := []string{
+		"DISPLAY=:0",
+		"WAYLAND_DISPLAY=wayland-0",
+		"GTK_IM_MODULE=fcitx",
+		"XMODIFIERS=@im=fcitx",
+		"https_proxy=http://127.0.0.1:7890",
+		"ELECTRON_RUN_AS_NODE=1",
+		"AWS_SECRET_ACCESS_KEY=secret",
+		"MALFORMED_ENTRY",
+	}
+	want := []string{
+		"DISPLAY=:0",
+		"WAYLAND_DISPLAY=wayland-0",
+		"GTK_IM_MODULE=fcitx",
+		"XMODIFIERS=@im=fcitx",
+		"https_proxy=http://127.0.0.1:7890",
+	}
+	if got := extractDisplayEnv(input); !slices.Equal(got, want) {
+		t.Fatalf("得到 %q，期望 %q", got, want)
 	}
 }
 

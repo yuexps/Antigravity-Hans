@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"antigravity-hans/internal/app"
 	"antigravity-hans/internal/daemon"
 	"antigravity-hans/internal/tray"
 )
@@ -81,5 +82,29 @@ func TestDaemonTraySnapshot(t *testing.T) {
 		if state.CanTakeoverNow {
 			t.Fatalf("仅连接模式不能接管: %+v", state)
 		}
+	}
+}
+
+func TestDaemonTargets(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  daemon.ServiceConfig
+		want []app.Kind
+	}{
+		{"默认仅托管普通版", daemon.ServiceConfig{}, []app.Kind{app.KindNormal}},
+		{"显式指定普通版", daemon.ServiceConfig{App: true}, []app.Kind{app.KindNormal}},
+		{"仅指定 IDE", daemon.ServiceConfig{IDE: true}, []app.Kind{app.KindIDE}},
+		{"同时指定两者", daemon.ServiceConfig{App: true, IDE: true}, []app.Kind{app.KindNormal, app.KindIDE}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			targets := daemonTargets(tc.cfg)
+			var got []app.Kind
+			for _, target := range targets {
+				got = append(got, target.Kind)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("得到 %v，期望 %v", got, tc.want)
+			}
+		})
 	}
 }

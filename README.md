@@ -30,30 +30,11 @@
 
 前往 [Releases](../../releases) 下载对应平台单文件（未测试最新构建见 [GitHub Actions Artifacts](https://github.com/yuexps/Antigravity-Hans/actions/workflows/test.yml)）：
 
-- **Windows**：双击 `antigravity-hans-windows-amd64.exe` 按菜单选择。
+- **Windows**：双击 `antigravity-hans-windows-amd64.exe` 按菜单选择（ARM64 用 `arm64`）。
 - **macOS**：`chmod +x antigravity-hans-macos-* && ./antigravity-hans-macos-arm64`（Intel 用 `amd64`）。
 - **Linux**：`chmod +x antigravity-hans-linux-* && ./antigravity-hans-linux-amd64`（ARM64 用 `arm64`，兼容 `.deb` / `.rpm` / Arch AUR / `.tar.gz`）。
 
 > 首次使用 IDE 时，工具会自动检测并提示安装[官方简体中文语言包](https://marketplace.visualstudio.com/items?itemName=MS-CEINTL.vscode-language-pack-zh-hans)，以保证菜单栏与编辑器完整汉化。
-
-## 后台守护模式（推荐）
-
-安装后，守护服务会随当前用户登录启动。在 macOS 上可直接点开官方 `Antigravity.app`，并停用或删除旧的「Antigravity 中文.app」包装壳。Linux 使用 systemd 用户服务，Windows 使用当前用户的登录自启项。请从固定位置的正式二进制安装服务。
-
-```bash
-antigravity-hans --service install --app  # 安装普通版守护服务
-antigravity-hans --service status         # 查看服务配置和监视器状态
-antigravity-hans --service uninstall      # 卸载服务并停止汉化监视
-antigravity-hans --daemon --app           # 本次会话运行普通版守护，Ctrl+C 退出
-```
-
-服务默认只托管普通版。IDE 推荐使用静态 `--patch`，需要动态守护时可用 `--service install --app --ide`。不带目标参数的 `--daemon` 同时监视普通版和 IDE。
-
-macOS 右上角显示专属矢量模板菜单栏图标，Windows 可在系统托盘找到对应图标。点击图标可查看各目标的状态、暂停或恢复自动接管、立即重启并汉化符合条件的目标，或退出守护。已运行的汉化会话在暂停期间继续监视。macOS 已生成守护日志时，可从菜单在 Finder 中定位 `~/Library/Logs/antigravity-hans.log`。
-
-守护会直接连接已开启的调试端口。普通启动时，它只尝试接管刚启动的实例，先请求应用正常退出，再带原有工作区参数重新打开。应用退出后守护保持待命，自动更新期间会等待更新器完成。通过标题栏退出汉化监视后，守护会等待下次启动或更新。如果目标仍运行且调试端口已关闭，也可从托盘手动接管。
-
-在 `--daemon` 或 `--service install` 后加 `--no-tray` 可关闭图标并在无头模式运行。添加 `--attach-only` 可只连接已有调试端口。Linux 守护通过 systemd 用户服务或终端运行。
 
 ## 社区汉化方案对比
 
@@ -70,17 +51,16 @@ macOS 右上角显示专属矢量模板菜单栏图标，Windows 可在系统托
 
 ### 为什么选 Antigravity-Hans
 
-- **零改包、保签名，升级省心**：动态模式通过本机 CDP 实时汉化，不修改官方安装目录与 `app.asar`；macOS 不涉及重签名与更新校验失效，Antigravity 常规更新后无需反复打补丁。
-- **单文件零依赖，全平台覆盖**：Go 编译单文件开箱即用，无需安装 Node.js 或 Python，原生覆盖 Windows、macOS（Apple Silicon / Intel）与 Linux（x64 / ARM64）。
-- **桌面端与 IDE 双端同步维护**：一套工具同时适配 Antigravity 桌面端与 Antigravity IDE，IDE 还可选免后台常驻的静态补丁，并自动引导安装微软官方简体中文语言包。
-- **兼顾中文易读与英文术语习惯**：标题栏翻译图标入口可随时切换中/英文，支持开启「选项名保留英文」（权限模式、推理强度等保留英文，说明保持中文）与自定义名单微调任意译法。
-- **正文严格隔离，跨平台回归校验**：自动避开代码编辑区、用户输入及智能体思考与回复正文，不误改内容；正式版均附 `SHA256SUMS` 并经 Windows / macOS / Linux 三平台 CI 回归测试。
+- **零改包、保签名，升级省心**：通过本机 CDP 实时翻译，不修改官方安装目录与 `app.asar`；macOS 不涉及重签名与更新校验失效，官方常规更新后无需反复打补丁。
+- **正文严格隔离**：自动避开代码编辑区、用户输入及智能体思考与回复正文，只翻译界面元素，不误改内容。
+- **单文件跨平台且可验证**：原生覆盖 Windows（x64 / ARM64）、macOS（Apple Silicon / Intel）与 Linux（x64 / ARM64），正式版均附 `SHA256SUMS`，并经三平台 CI 单元测试与词库回归检验。
 
 ## 汉化模式与切换
 
-- **动态汉化（推荐）**：通过 CDP 实时翻译，不改动安装目录；支持普通版 Swarm 面板及 IDE 智能体/独立设置页面，可配合 `--shortcut` 生成一键启动图标。
-- **静态补丁（仅 IDE）**：通过 `workbench.html` + Electron 主进程跨域子帧钩子（`out/main.js`）实现一劳永逸全界面汉化（含智能体侧边栏与 Antigravity 设置页），无需后台监视器，支持一键还原（Linux 系统目录需 `sudo`；IDE 升级后重跑 `--patch` 即可）。
-- **中英切换入口**：点击标题栏翻译图标即可打开汉化菜单，支持切换中/英文、开启「**选项名保留英文**」、切换入口样式及检查汉化更新：
+- **动态汉化（推荐）**：按需启动、无后台常驻，通过 CDP 实时翻译桌面端（含 Swarm 面板）及 IDE，可配合 `--shortcut` 生成一键启动图标。
+- **静态补丁（仅 IDE）**：通过 `workbench.html` + Electron 主进程跨域子帧钩子（`out/main.js`）实现一劳永逸全界面汉化，无需后台监视器，支持一键还原（Linux 系统目录需 `sudo`；IDE 升级后重跑 `--patch` 即可）。
+- **后台守护模式**：随用户登录后台常驻，直接点开官方图标或自动更新重启时自动接管汉化（在 macOS 菜单栏 / Windows 系统托盘显示状态图标），在零改包前提下提供接近原生的自动体验；可通过交互菜单或下方[命令行参数](#命令行参数)管理。
+- **中英切换入口**：点击标题栏翻译图标即可切换中/英文、开启「**选项名保留英文**」（权限模式、推理强度等保留英文，说明保持中文）、切换入口样式及一键检查更新：
 
   <img src="docs/images/preview-menu.png" alt="Antigravity-Hans 汉化选项菜单" width="380" />
 
@@ -101,7 +81,7 @@ Turbo = 快速模式
 ## 命令行参数
 
 <details>
-<summary>展开查看命令行参数与 Windows 自动代理说明</summary>
+<summary>展开查看命令行参数、后台守护与 Windows 自动代理说明</summary>
 
 ```bash
 # 启动汉化
@@ -114,10 +94,17 @@ antigravity-hans --ide --attach-only   # 仅连接 IDE 已有调试端口
 # 桌面快捷方式
 antigravity-hans --shortcut            # 为两者生成一键汉化快捷方式（可加 --app 或 --ide）
 
+# 后台守护（默认仅托管普通版；IDE 建议用 --patch，需同时托管加 --app --ide；可加 --no-tray / --attach-only）
+antigravity-hans --service install        # 安装登录自启守护服务
+antigravity-hans --service status         # 查看服务配置和监视器状态
+antigravity-hans --service uninstall      # 卸载服务并停止汉化监视
+antigravity-hans --daemon                 # 仅本次会话运行守护，Ctrl+C 退出
+
 # Windows 自动代理
-antigravity-hans --app --with-proxy             # 读取代理并启动 Antigravity
-antigravity-hans --ide --with-proxy             # 读取代理并启动 Antigravity IDE
-antigravity-hans --shortcut --app --with-proxy  # 创建「Antigravity 中文（代理）」快捷方式，可换成 --ide
+antigravity-hans --app --with-proxy                  # 读取代理并启动 Antigravity
+antigravity-hans --ide --with-proxy                  # 读取代理并启动 Antigravity IDE
+antigravity-hans --shortcut --app --with-proxy       # 创建「Antigravity 中文（代理）」快捷方式，可换成 --ide
+antigravity-hans --service install --app --with-proxy  # 安装普通版守护并自动检测代理
 
 # 维护与自定义
 antigravity-hans --stop                                 # 结束汉化监视器
@@ -125,7 +112,9 @@ antigravity-hans --trust-external-overlay               # 显式信任同目录�
 antigravity-hans --app --trust-custom-translations      # 显式信任同目录自定义翻译名单
 ```
 
-Windows 主菜单和快捷方式菜单均提供「自动代理」选项。每次代理启动优先读取当前用户已启用的 Windows 手动代理，其次读取 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`。如果没有固定代理地址（例如仅设置了 PAC），或代理端口无法连接，启动器会在退出已有应用前提示。使用普通启动时，应用仍按原有方式读取代理设置。
+**后台守护说明**：安装后随当前用户登录启动（macOS 为 LaunchAgent，Windows 为登录自启项，Linux 为无托盘实验性支持、使用 systemd 用户服务且需 systemd ≥ 249；macOS 启用后可停用旧的「Antigravity 中文.app」包装壳），请从固定位置的正式二进制安装。macOS 菜单栏与 Windows 系统托盘图标支持查看状态、暂停/恢复自动接管、手动接管、定位日志（macOS：`~/Library/Logs/antigravity-hans.log`）或退出守护。已有调试端口时直接连接，普通启动时仅接管刚启动的实例（请求正常退出后带原工作区参数重开）；自动更新期间会等待更新器完成，从标题栏退出汉化后等待下次启动或更新。
+
+**Windows 自动代理说明**：Windows 主菜单和快捷方式菜单均提供「自动代理」选项。每次代理启动优先读取当前用户已启用的 Windows 手动代理，其次读取 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`。如果没有固定代理地址（例如仅设置了 PAC），或代理端口无法连接，启动器会在退出已有应用前提示。使用普通启动时，应用仍按原有方式读取代理设置。
 
 代理设置仅传递给新启动的应用及其子进程，本机 CDP 连接保持直连。切换启动方式或在代理地址变更后重新读取时，如果已有汉化监视器运行，请先执行 `antigravity-hans --stop`，再从对应入口启动。`--with-proxy` 与 `--attach-only` 互斥。
 
@@ -134,7 +123,7 @@ Windows 主菜单和快捷方式菜单均提供「自动代理」选项。每次
 ## 常见问题
 
 - **官方更新后汉化会失效吗？**：动态模式不改原包，升级后一般仍可用（仅新文案待词库补齐）；IDE 静态补丁升级后重跑一次 `--patch` 即可。
-- **如何更新汉化工具？**：执行 `antigravity-hans --stop`，下载新版覆盖原程序后重启（IDE 静态补丁需重跑 `--patch`）。
+- **如何更新汉化工具？**：点击标题栏翻译图标 →「检查汉化更新」即可一键下载校验并热更新；也可手动执行 `antigravity-hans --stop` 后下载新版覆盖原程序重启（IDE 静态补丁需重跑 `--patch`）。
 - **如何彻底卸载、恢复原版？** 已安装守护服务时先执行 `--service uninstall`。单次动态监视可用 `--stop` 结束。静态补丁先在 `--patch` 菜单选择「还原官方状态」，然后删除本程序和快捷方式。
 - **能让 AI 助手帮我安装吗？**：可以，将下方指令发给 Antigravity 或其他支持终端的 AI 助手即可：
 
@@ -157,7 +146,7 @@ build.bat                                 # Windows 交叉编译全平台产物�
 pwsh -File .\tools\build-windows.ps1      # 仅构建 Windows 本地测试版
 ```
 
-欢迎提交 PR 补充词条或适配新版本。项目结构、词库工具流（`tools/dict.mjs`、`tools/build-overlay.mjs`）与提交前校验命令见 [AGENTS.md](AGENTS.md) 与 [适配技能](.agents/skills/antigravity-hans-adaptation/SKILL.md)。
+欢迎提交 PR 补充词条、修复问题或适配新版本。新功能及影响实际运行表现的改动，须在真实 Antigravity / IDE 环境中验证后再正式开放；PR 中请如实说明已实测的平台与版本，未实机验证的平台需明确标注验证范围，不以 CI 单测替代实测。项目结构、词库工具流（`tools/dict.mjs`、`tools/build-overlay.mjs`）与提交前校验命令见 [AGENTS.md](AGENTS.md) 与 [适配技能](.agents/skills/antigravity-hans-adaptation/SKILL.md)。
 
 ## Star History
 

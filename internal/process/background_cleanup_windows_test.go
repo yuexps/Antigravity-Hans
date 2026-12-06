@@ -18,6 +18,8 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	goprocess "github.com/shirou/gopsutil/v4/process"
+
 	"antigravity-hans/internal/app"
 )
 
@@ -200,6 +202,28 @@ func TestAutoTerminateBackgroundProcesses(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("自动清理未结束已校验的后台进程")
+	}
+}
+
+// 守护模式在 Windows 遇到无可见窗口驻留进程时，应自动通过安全清理完成退出
+func TestGracefulQuitInstanceCleansUpBackgroundFixture(t *testing.T) {
+	cfg, cmd, done := startBackgroundFixture(t)
+	proc, err := goprocess.NewProcess(int32(cmd.Process.Pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, _ := proc.Name()
+	expected, ok := ReadMainProcess(proc, name, cfg)
+	if !ok {
+		t.Fatalf("无法核验测试后台主进程: pid=%d name=%q", cmd.Process.Pid, name)
+	}
+	if !GracefulQuitInstance(t.Context(), cfg, expected) {
+		t.Fatal("GracefulQuitInstance 应能安全清理无可见窗口的后台残留进程")
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("GracefulQuitInstance 返回成功后后台进程仍未退出")
 	}
 }
 

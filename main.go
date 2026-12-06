@@ -89,7 +89,7 @@ func runMain(ctx context.Context, args []string) int {
 				daemonCancel()
 			},
 		}
-		targets := process.MonitorTargets(args)
+		targets := daemonTargets(background.config)
 		if background.config.NoTray {
 			daemon.Run(daemonCtx, targets, overlaySource, opts)
 		} else {
@@ -127,6 +127,17 @@ func runMain(ctx context.Context, args []string) int {
 		fmt.Println("\n\n[提示] 汉化监视已由用户终止退出。")
 		return 0
 	}
+}
+
+func daemonTargets(cfg daemon.ServiceConfig) []app.Config {
+	var targets []app.Config
+	if cfg.App || !cfg.IDE {
+		targets = append(targets, app.DefaultNormal())
+	}
+	if cfg.IDE {
+		targets = append(targets, app.DefaultIDE())
+	}
+	return targets
 }
 
 func isMenuOnlyArgs(args []string) bool {
@@ -319,7 +330,7 @@ func dispatchCLI(ctx context.Context, args []string, overlaySource string, inter
 		return runShortcutCLI(isApp, isIDE, shortcut.Options{TrustCustomTranslations: trustCustom, WithProxy: withProxy})
 	}
 	if isApp && isIDE {
-		fmt.Println("[错误] 动态监视模式一次只能指定 --app 或 --ide；如需同时托管两者请使用 --daemon。")
+		fmt.Println("[错误] 动态监视模式一次只能指定 --app 或 --ide；如需同时托管两者请使用 --daemon --app --ide。")
 		return 1
 	}
 	trustExternal := slices.Contains(args, "--trust-external-overlay")
@@ -402,7 +413,7 @@ func printCLIUsage() {
 	fmt.Println("  antigravity-hans --shortcut --ide  # 生成 Antigravity IDE 中文快捷方式")
 	fmt.Println("  antigravity-hans --stop            # 结束由本工具启动的汉化监视器")
 	fmt.Println("  antigravity-hans --app --attach-only  # 仅连接已有调试端口，不启动或重启应用")
-	fmt.Println("  antigravity-hans --daemon [--app] [--ide] [--attach-only] [--no-tray]  # 后台守护，默认监视两者")
+	fmt.Println("  antigravity-hans --daemon [--app] [--ide] [--attach-only] [--no-tray]  # 后台守护，默认只托管普通版")
 	fmt.Println("  antigravity-hans --service install [--app] [--ide] [--no-tray]         # 安装守护服务，默认只托管普通版")
 	fmt.Println("  antigravity-hans --service status                       # 查看服务配置和监视器状态")
 	fmt.Println("  antigravity-hans --service uninstall                    # 卸载守护服务")

@@ -94,6 +94,8 @@ func AssetName(goos, goarch string) (string, bool) {
 	switch goos + "/" + goarch {
 	case "windows/amd64":
 		return "antigravity-hans-windows-amd64.exe", true
+	case "windows/arm64":
+		return "antigravity-hans-windows-arm64.exe", true
 	case "darwin/arm64":
 		return "antigravity-hans-macos-arm64", true
 	case "darwin/amd64":

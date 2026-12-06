@@ -41,17 +41,17 @@ echo "开始编译..."
 echo ""
 
 # macOS ARM64 (Apple Silicon)
-echo ">>> [1/5] macOS ARM64 (Apple Silicon)..."
+echo ">>> [1/6] macOS ARM64 (Apple Silicon)..."
 CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.Version=$VERSION" -o "$DIST_DIR/antigravity-hans-macos-arm64" .
 echo "    ✅ $DIST_DIR/antigravity-hans-macos-arm64"
 
 # macOS AMD64 (Intel)
-echo ">>> [2/5] macOS AMD64 (Intel Mac)..."
+echo ">>> [2/6] macOS AMD64 (Intel Mac)..."
 CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=$VERSION" -o "$DIST_DIR/antigravity-hans-macos-amd64" .
 echo "    ✅ $DIST_DIR/antigravity-hans-macos-amd64"
 
 # Windows AMD64（保留符号表并嵌入 PE 版本信息与 Manifest，降低杀软启发式误报）
-echo ">>> [3/5] Windows AMD64..."
+echo ">>> [3/6] Windows AMD64..."
 VER_NUM="${VERSION#v}"
 VER_NUM="${VER_NUM%%[-+]*}"
 go run github.com/tc-hib/go-winres@v0.3.3 make --in tools/winres.json --arch amd64 --file-version "${VER_NUM}.0" --product-version "${VER_NUM}.0" || echo "[警告] 生成 Windows PE 资源失败，将继续构建"
@@ -59,13 +59,20 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-w -X main.
 rm -f "$SCRIPT_DIR"/rsrc_windows_*.syso
 echo "    ✅ $DIST_DIR/antigravity-hans-windows-amd64.exe"
 
+# Windows ARM64
+echo ">>> [4/6] Windows ARM64..."
+go run github.com/tc-hib/go-winres@v0.3.3 make --in tools/winres.json --arch arm64 --file-version "${VER_NUM}.0" --product-version "${VER_NUM}.0" || echo "[警告] 生成 Windows PE 资源失败，将继续构建"
+CGO_ENABLED=0 GOOS=windows GOARCH=arm64 go build -trimpath -ldflags="-w -X main.Version=$VERSION" -o "$DIST_DIR/antigravity-hans-windows-arm64.exe" .
+rm -f "$SCRIPT_DIR"/rsrc_windows_*.syso
+echo "    ✅ $DIST_DIR/antigravity-hans-windows-arm64.exe"
+
 # Linux AMD64 (x64)
-echo ">>> [4/5] Linux AMD64 (x64)..."
+echo ">>> [5/6] Linux AMD64 (x64)..."
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.Version=$VERSION" -o "$DIST_DIR/antigravity-hans-linux-amd64" .
 echo "    ✅ $DIST_DIR/antigravity-hans-linux-amd64"
 
 # Linux ARM64
-echo ">>> [5/5] Linux ARM64..."
+echo ">>> [6/6] Linux ARM64..."
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.Version=$VERSION" -o "$DIST_DIR/antigravity-hans-linux-arm64" .
 echo "    ✅ $DIST_DIR/antigravity-hans-linux-arm64"
 

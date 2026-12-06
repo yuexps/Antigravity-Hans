@@ -45,6 +45,7 @@ Antigravity-Hans/
 - 平台专属文件统一使用后缀：`*_windows.go`、`*_darwin.go`、`*_linux.go`、`*_unix.go`（macOS/Linux 共享 POSIX 实现）。
 - 禁止新增包级可变全局状态或 `init()` 隐式副作用；配置通过 `app.DefaultNormal()` / `app.DefaultIDE()` 获取。
 - 涉及文件读写与进程操作必须保留 `safeio`（`os.Root`）与进程身份校验，不得降低安全边界。
+- 新功能及影响实际运行表现的改动，须在真实 Antigravity / IDE 环境中实机验证后再正式开放；未实机验证的平台须在 PR 与文档中如实注明验证范围（或标注为实验性），不得以 CI 单元测试替代实测。
 
 ## 4. 词库协作与翻译口径
 

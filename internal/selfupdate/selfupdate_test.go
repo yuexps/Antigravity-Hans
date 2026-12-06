@@ -32,11 +32,11 @@ func TestAssetName(t *testing.T) {
 		ok           bool
 	}{
 		{"windows", "amd64", "antigravity-hans-windows-amd64.exe", true},
+		{"windows", "arm64", "antigravity-hans-windows-arm64.exe", true},
 		{"darwin", "arm64", "antigravity-hans-macos-arm64", true},
 		{"darwin", "amd64", "antigravity-hans-macos-amd64", true},
 		{"linux", "amd64", "antigravity-hans-linux-amd64", true},
 		{"linux", "arm64", "antigravity-hans-linux-arm64", true},
-		{"windows", "arm64", "", false},
 		{"freebsd", "amd64", "", false},
 	}
 	for _, tt := range tests {
@@ -131,7 +131,10 @@ func TestCheckUpdatable(t *testing.T) {
 	if err := CheckUpdatable("/private/var/folders/xx/AppTranslocation/abc/antigravity-hans", "darwin", "arm64"); err == nil {
 		t.Fatal("AppTranslocation path must be rejected")
 	}
-	if err := CheckUpdatable(exe, "windows", "arm64"); err == nil {
+	if err := CheckUpdatable(exe, "windows", "arm64"); err != nil {
+		t.Fatalf("windows/arm64 should pass: %v", err)
+	}
+	if err := CheckUpdatable(exe, "freebsd", "amd64"); err == nil {
 		t.Fatal("unsupported arch must be rejected")
 	}
 
