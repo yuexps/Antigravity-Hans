@@ -131,29 +131,31 @@ func dispatchMacTray(ctx context.Context, notify <-chan struct{}, delegate objc.
 	defer runtime.UnlockOSThread()
 	defer close(done)
 	refresh, stop := selector("refreshMenu"), selector("stopApp")
-	perform := selector("performSelectorOnMainThread:withObject:waitUntilDone:modes:")
-	schedule := func(sel objc.SEL) {
-		defer drainPool()()
-		// 投递到 NSRunLoopCommonModes，确保展开菜单（NSEventTrackingRunLoopMode）时也能响应退出与刷新。
-		modes := cocoaClass("NSArray").Send(selector("arrayWithObject:"), nsString("kCFRunLoopCommonModes"))
-		delegate.Send(perform, sel, objc.ID(0), false, modes)
-	}
 	for {
 		select {
 		case <-loopDone:
 			return
 		case <-ctx.Done():
 			t.stopped.Store(true)
-			schedule(stop)
+			scheduleOnMainThread(delegate, stop)
 			return
 		case _, ok := <-notify:
 			if !ok {
 				notify = nil
 				continue
 			}
-			schedule(refresh)
+			scheduleOnMainThread(delegate, refresh)
 		}
 	}
+}
+
+func scheduleOnMainThread(delegate objc.ID, sel objc.SEL) {
+	defer drainPool()()
+	// 不传自定义 modes 时，Foundation 默认使用内置 NSRunLoopCommonModes 常量，
+	// 可在常规循环与菜单展开（NSEventTrackingRunLoopMode）期间可靠投递；
+	// 自行构造内容为 "kCFRunLoopCommonModes" 的 NSString 传入 modes: 不会被 CoreFoundation
+	// 识别为公共模式哨兵常量，会导致刷新与退出投递静默失效。
+	delegate.Send(selector("performSelectorOnMainThread:withObject:waitUntilDone:"), sel, objc.ID(0), false)
 }
 
 func (t *darwinTray) release() {

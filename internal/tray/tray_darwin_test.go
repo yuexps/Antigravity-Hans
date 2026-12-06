@@ -3,19 +3,45 @@
 package tray
 
 import (
+	"context"
 	"os"
 	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 )
 
-// AppKit 自动释放池归属创建它的线程：测试协程发生线程迁移会让 drain 落到别的线程上。
+var mainThreadTasks = make(chan func())
+
+// AppKit 自动释放池与主 RunLoop 归属 OS 主线程：锁定主线程并提供调度入口供测试验证主线程投递。
 func TestMain(m *testing.M) {
 	runtime.LockOSThread()
-	os.Exit(m.Run())
+	done := make(chan int, 1)
+	go func() {
+		done <- m.Run()
+	}()
+	for {
+		select {
+		case fn := <-mainThreadTasks:
+			fn()
+		case code := <-done:
+			os.Exit(code)
+		}
+	}
+}
+
+func runOnMainThread(fn func()) {
+	done := make(chan struct{})
+	mainThreadTasks <- func() {
+		defer close(done)
+		fn()
+	}
+	<-done
 }
 
 func loadCocoaForTest(t *testing.T) {
@@ -155,5 +181,131 @@ func TestDarwinTemplateIcon(t *testing.T) {
 	}
 	if !objc.Send[bool](icon, selector("isTemplate")) {
 		t.Fatal("菜单栏图标必须启用模板模式以自适应深浅外观")
+	}
+}
+
+func TestDarwinDispatchMacTrayRefreshesInCommonModes(t *testing.T) {
+	loadCocoaForTest(t)
+	cf, err := purego.Dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfRunLoopGetMain func() uintptr
+	var cfRunLoopAddCommonMode func(rl uintptr, mode objc.ID)
+	purego.RegisterLibFunc(&cfRunLoopGetMain, cf, "CFRunLoopGetMain")
+	purego.RegisterLibFunc(&cfRunLoopAddCommonMode, cf, "CFRunLoopAddCommonMode")
+
+	var testErr error
+	runOnMainThread(func() {
+		defer drainPool()()
+		registration := darwinDelegateClass{}
+		class, err := registration.register()
+		if err != nil || class == 0 {
+			testErr = err
+			return
+		}
+
+		var mu sync.Mutex
+		snap := Snapshot{
+			Version:      "v-test",
+			AutoTakeover: true,
+			Targets:      []TargetState{{Name: "Antigravity", StatusLine: "等待启动", Active: false}},
+		}
+		var calls atomic.Int32
+		state := &darwinTray{
+			handlers: Handlers{
+				Snapshot: func() Snapshot {
+					calls.Add(1)
+					mu.Lock()
+					defer mu.Unlock()
+					cp := snap
+					cp.Targets = slices.Clone(snap.Targets)
+					return cp
+				},
+			},
+			stateIvar: class.InstanceVariable(trayStateIvarName),
+			menu:      newMacMenu(),
+			delegate:  objc.ID(class).Send(selector("new")),
+		}
+		var pin runtime.Pinner
+		pin.Pin(state)
+		defer pin.Unpin()
+		defer state.release()
+		state.stateReference = cocoaClass("NSValue").Send(selector("valueWithPointer:"), state).Send(selector("retain"))
+		state.delegate.SetIvar(state.stateIvar, state.stateReference)
+		state.delegate.Send(selector("refreshMenu"))
+
+		if !state.model.AppearsDisabled {
+			t.Errorf("初始待命态 AppearsDisabled 应为 true")
+			return
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		notify := make(chan struct{}, 1)
+		loopDone := make(chan struct{})
+		dispatchDone := make(chan struct{})
+		delegate := state.delegate.Send(selector("retain"))
+		go dispatchMacTray(ctx, notify, delegate, state, loopDone, dispatchDone)
+		defer func() {
+			close(loopDone)
+			<-dispatchDone
+			delegate.Send(selector("release"))
+		}()
+
+		rl := cocoaClass("NSRunLoop").Send(selector("mainRunLoop"))
+		pumpUntil := func(mode objc.ID, wantCalls int32) bool {
+			deadline := time.Now().Add(2 * time.Second)
+			for time.Now().Before(deadline) {
+				if calls.Load() >= wantCalls {
+					return true
+				}
+				until := cocoaClass("NSDate").Send(selector("dateWithTimeIntervalSinceNow:"), 0.02)
+				rl.Send(selector("runMode:beforeDate:"), mode, until)
+				if calls.Load() >= wantCalls {
+					return true
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			return calls.Load() >= wantCalls
+		}
+
+		// 1) 常规运行循环（NSDefaultRunLoopMode）：状态从“等待启动”更新为“已汉化”，图标恢复高亮。
+		mu.Lock()
+		snap.Targets[0] = TargetState{Name: "Antigravity", StatusLine: "已汉化", Active: true}
+		mu.Unlock()
+		notify <- struct{}{}
+		if !pumpUntil(nsString("kCFRunLoopDefaultMode"), 2) {
+			t.Errorf("默认运行循环下未收到主线程 refreshMenu 投递")
+			return
+		}
+		if state.model.AppearsDisabled {
+			t.Errorf("已汉化状态下 AppearsDisabled 应为 false")
+		}
+		if got := objc.Send[string](state.menu.Send(selector("itemAtIndex:"), 1).Send(selector("title")), selector("UTF8String")); got != "● Antigravity：已汉化" {
+			t.Errorf("默认模式刷新后的菜单项得到 %q，期望 %q", got, "● Antigravity：已汉化")
+		}
+
+		// 2) 自定义公共模式（模拟菜单展开时的 NSEventTrackingRunLoopMode）：同样应可靠触发刷新。
+		trackingMode := nsString("AntigravityHansTestTrackingMode")
+		cfRunLoopAddCommonMode(cfRunLoopGetMain(), trackingMode)
+		mu.Lock()
+		snap.AutoTakeover = false
+		snap.Targets[0] = TargetState{Name: "Antigravity", StatusLine: "已暂停自动汉化", Active: false}
+		mu.Unlock()
+		notify <- struct{}{}
+		if !pumpUntil(trackingMode, 3) {
+			t.Errorf("公共运行循环模式（菜单展开场景）下未收到主线程 refreshMenu 投递")
+			return
+		}
+		if !state.model.AppearsDisabled {
+			t.Errorf("暂停状态下 AppearsDisabled 应为 true")
+		}
+		if got := objc.Send[string](state.menu.Send(selector("itemAtIndex:"), 1).Send(selector("title")), selector("UTF8String")); got != "○ Antigravity：已暂停自动汉化" {
+			t.Errorf("公共模式刷新后的菜单项得到 %q，期望 %q", got, "○ Antigravity：已暂停自动汉化")
+		}
+	})
+	if testErr != nil {
+		t.Fatalf("注册 delegate 失败: %v", testErr)
 	}
 }
