@@ -847,6 +847,556 @@ func TestNormalAppListenerRequiresBundledProcessAncestry(t *testing.T) {
 	}
 }
 
+func TestNormalAppSSHRemoteWindowTrust(t *testing.T) {
+	root := t.TempDir()
+	cfg := app.DefaultNormal()
+	var mainExe string
+	if app.IsMac {
+		mainExe = filepath.Join(root, "Antigravity.app", "Contents", "MacOS", cfg.Exe)
+	} else {
+		mainExe = filepath.Join(root, "Antigravity", cfg.Exe)
+	}
+	sshName := "ssh"
+	if app.IsWindows {
+		sshName += ".exe"
+	}
+	sshExe := filepath.Join(root, "usr", "bin", sshName)
+	nodeExe := filepath.Join(root, "nodejs", "node.exe")
+	for _, p := range []string{mainExe, sshExe, nodeExe} {
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("test executable"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const debugPort, remotePort, socksPort = 58321, 64728, 54321
+	baseCmdline := []string{
+		sshExe,
+		"-T",
+		"-D", "127.0.0.1:" + strconv.Itoa(socksPort),
+		"-o", "ExitOnForwardFailure=yes",
+		"-o", "RemoteCommand=none",
+		"-o", "ControlMaster=no",
+		"-o", "ControlPath=none",
+		"--",
+		"devbox",
+		"sh",
+		"-s",
+	}
+	baseConnections := []procnet.ConnectionStat{
+		{Status: "LISTEN", Laddr: procnet.Addr{IP: "127.0.0.1", Port: debugPort}, Pid: 100},
+		{Status: "LISTEN", Laddr: procnet.Addr{IP: "127.0.0.1", Port: socksPort}, Pid: 300},
+	}
+	baseProcesses := map[int32]ideAgentProcess{
+		100: {name: cfg.Exe, exe: mainExe},
+		200: {parent: 100, name: cfg.Exe, exe: mainExe},
+		300: {parent: 100, name: sshName, exe: sshExe, cmdline: baseCmdline},
+	}
+
+	tests := []struct {
+		name   string
+		url    string
+		change func([]procnet.ConnectionStat, map[int32]ideAgentProcess) []procnet.ConnectionStat
+		want   bool
+	}{
+		{
+			name: "trusted SSH remote window",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			want: true,
+		},
+		{
+			name: "trusted SSH tunnel via helper child with -F and compact flags",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/c/abc", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				ps[300] = ideAgentProcess{
+					parent: 200,
+					name:   sshName,
+					exe:    sshExe,
+					cmdline: []string{
+						sshExe,
+						"-F", "/tmp/-T",
+						"-T",
+						"-D127.0.0.1:" + strconv.Itoa(socksPort),
+						"-oRemoteCommand=none",
+						"-oControlMaster=no",
+						"-oControlPath=none",
+						"--",
+						"devbox",
+						"sh",
+						"-s",
+					},
+				}
+				return cs
+			},
+			want: true,
+		},
+		{
+			name: "trusted SSH tunnel on ipv4-mapped loopback listener",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				cs[1].Laddr.IP = "::ffff:127.0.0.1"
+				return cs
+			},
+			want: true,
+		},
+		{
+			name: "http scheme rejected for SSH remote window",
+			url:  fmt.Sprintf("http://127.0.0.1:%d/", remotePort),
+			want: false,
+		},
+		{
+			name: "localhost host rejected for SSH remote window",
+			url:  fmt.Sprintf("https://localhost:%d/", remotePort),
+			want: false,
+		},
+		{
+			name: "ipv6 loopback host rejected for SSH remote window",
+			url:  fmt.Sprintf("https://[::1]:%d/", remotePort),
+			want: false,
+		},
+		{
+			name: "implicit https port rejected for SSH remote window",
+			url:  "https://127.0.0.1/",
+			want: false,
+		},
+		{
+			name: "untrusted local 127.0.0.1 listener on remote port rejected even with SSH tunnel",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+				return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "127.0.0.1", Port: remotePort}, Pid: 400})
+			},
+			want: false,
+		},
+		{
+			name: "untrusted local 0.0.0.0 listener on remote port rejected even with SSH tunnel",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+				return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "0.0.0.0", Port: remotePort}, Pid: 400})
+			},
+			want: false,
+		},
+		{
+			name: "untrusted local :: listener on remote port rejected even with SSH tunnel",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+				return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "::", Port: remotePort}, Pid: 400})
+			},
+			want: false,
+		},
+		{
+			name: "manual user ssh -D missing Antigravity control options rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				p := ps[300]
+				p.cmdline = []string{sshExe, "-D", "127.0.0.1:" + strconv.Itoa(socksPort), "devbox"}
+				ps[300] = p
+				return cs
+			},
+			want: false,
+		},
+		{
+			name: "spoofed options after -- rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				p := ps[300]
+				p.cmdline = []string{
+					sshExe,
+					"-D", "127.0.0.1:" + strconv.Itoa(socksPort),
+					"--",
+					"devbox",
+					"-T",
+					"-o", "RemoteCommand=none",
+					"-o", "ControlMaster=no",
+					"-o", "ControlPath=none",
+				}
+				ps[300] = p
+				return cs
+			},
+			want: false,
+		},
+		{
+			name: "non-ssh executable with spoofed cmdline rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				p := ps[300]
+				p.name = "node.exe"
+				p.exe = nodeExe
+				ps[300] = p
+				return cs
+			},
+			want: false,
+		},
+		{
+			name: "ssh under unrelated parent pid rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				p := ps[300]
+				p.parent = 999
+				ps[300] = p
+				return cs
+			},
+			want: false,
+		},
+		{
+			name: "mismatched -D port in cmdline rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				p := ps[300]
+				p.cmdline = []string{
+					sshExe,
+					"-T",
+					"-D", "127.0.0.1:" + strconv.Itoa(socksPort+1),
+					"-o", "RemoteCommand=none",
+					"-o", "ControlMaster=no",
+					"-o", "ControlPath=none",
+					"--",
+					"devbox",
+					"sh",
+					"-s",
+				}
+				ps[300] = p
+				return cs
+			},
+			want: false,
+		},
+		{
+			name: "0.0.0.0 tunnel listener rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				cs[1].Laddr.IP = "0.0.0.0"
+				return cs
+			},
+			want: false,
+		},
+		{
+			name: "conflicting wildcard listener on socksPort rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+				return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "::", Port: socksPort}, Pid: 400})
+			},
+			want: false,
+		},
+		{
+			name: "missing SSH tunnel rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				return cs[:1]
+			},
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			connections := append([]procnet.ConnectionStat(nil), baseConnections...)
+			processes := make(map[int32]ideAgentProcess, len(baseProcesses))
+			for pid, p := range baseProcesses {
+				processes[pid] = p
+			}
+			if tt.change != nil {
+				connections = tt.change(connections, processes)
+			}
+			lookup := func(pid int32) (ideAgentProcess, bool) { p, ok := processes[pid]; return p, ok }
+			ep, ok := normalAppPageEndpoint(Target{Type: "page", URL: tt.url})
+			if !ok {
+				t.Fatalf("normalAppPageEndpoint(%q) failed", tt.url)
+			}
+			if got := trustedNormalAppPageOwner(connections, ep, debugPort, "", cfg, lookup); got != tt.want {
+				t.Fatalf("trustedNormalAppPageOwner(%+v) = %v, want %v", ep, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNormalAppWSLRemoteWindowTrust(t *testing.T) {
+	root := t.TempDir()
+	cfg := app.DefaultNormal()
+	var mainExe string
+	if app.IsMac {
+		mainExe = filepath.Join(root, "Antigravity.app", "Contents", "MacOS", cfg.Exe)
+	} else {
+		mainExe = filepath.Join(root, "Antigravity", cfg.Exe)
+	}
+
+	system32Dir := filepath.Join(root, "Windows", "System32")
+	lxssDir := filepath.Join(system32Dir, "lxss")
+	wslProgramDir := filepath.Join(root, "Program Files", "WSL")
+	windowsAppsDir := filepath.Join(root, "Program Files", "WindowsApps")
+	storeWSLDir := filepath.Join(windowsAppsDir, "MicrosoftCorporationII.WindowsSubsystemForLinux_2.4.12.0_x64__8wekyb3d8bbwe")
+	evilAppDir := filepath.Join(windowsAppsDir, "EvilApp_1.0")
+	localWindowsAppsDir := filepath.Join(root, "Users", "alice", "AppData", "Local", "Microsoft", "WindowsApps")
+
+	wslExe := filepath.Join(system32Dir, "wsl.exe")
+	localAliasWslExe := filepath.Join(localWindowsAppsDir, "wsl.exe")
+	localAliasRelayExe := filepath.Join(localWindowsAppsDir, "wslrelay.exe")
+	wslRelayExe := filepath.Join(wslProgramDir, "wslrelay.exe")
+	storeRelayExe := filepath.Join(storeWSLDir, "wslrelay.exe")
+	evilRelayExe := filepath.Join(evilAppDir, "wslrelay.exe")
+	tempRelayExe := filepath.Join(root, "Temp", "wslrelay.exe")
+	tempWslExe := filepath.Join(root, "Temp", "wsl.exe")
+	nodeExe := filepath.Join(root, "nodejs", "node.exe")
+	wsl1LSExe := filepath.Join(root, "wsl1", "language_server")
+
+	for _, p := range []string{
+		mainExe, wslExe, localAliasWslExe, localAliasRelayExe,
+		wslRelayExe, storeRelayExe, evilRelayExe, tempRelayExe, tempWslExe, nodeExe, wsl1LSExe,
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("test executable"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(lxssDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	trustRoots := []string{system32Dir, lxssDir, wslProgramDir, windowsAppsDir, localWindowsAppsDir}
+
+	const debugPort, remotePort = 58321, 64728
+	baseWSLCmdline := []string{
+		wslExe,
+		"-d", "Ubuntu",
+		"--exec", "sh", "-c",
+		`eval "$AGY_WSL_ENV_EXPORTS"; unset AGY_WSL_ENV_EXPORTS; ANTIGRAVITY_VSCODE_HOST=1 exec "$HOME/.antigravity-server/bin/2.39.0/language_server" "$@"`,
+		"sh",
+		"--standalone",
+		"--override_ide_name", "antigravity",
+		"--subclient_type", "hub",
+		"--https_server_port", "0",
+		"--enable_sidecars",
+		"--exit_on_stdin_close",
+	}
+	baseConnections := []procnet.ConnectionStat{
+		{Status: "LISTEN", Laddr: procnet.Addr{IP: "127.0.0.1", Port: debugPort}, Pid: 100},
+		{Status: "LISTEN", Laddr: procnet.Addr{IP: "127.0.0.1", Port: remotePort}, Pid: 400},
+	}
+	baseProcesses := map[int32]ideAgentProcess{
+		100: {name: cfg.Exe, exe: mainExe},
+		200: {parent: 100, name: cfg.Exe, exe: mainExe},
+		300: {parent: 100, name: "wsl.exe", exe: wslExe, cmdline: baseWSLCmdline},
+		400: {parent: 1, name: "wslrelay.exe", exe: wslRelayExe},
+	}
+
+	tests := []struct {
+		name   string
+		url    string
+		change func([]procnet.ConnectionStat, map[int32]ideAgentProcess) []procnet.ConnectionStat
+		want   bool
+	}{
+		{
+			name: "trusted WSL2 NAT mode wslrelay under Program Files WSL",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			want: true,
+		},
+		{
+			name: "trusted WSL2 Store WindowsApps wslrelay",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/c/abc", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				ps[400] = ideAgentProcess{parent: 1, name: "wslrelay.exe", exe: storeRelayExe}
+				return cs
+			},
+			want: true,
+		},
+		{
+			name: "trusted WSL2 elevated wslservice with unreadable exe",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				ps[400] = ideAgentProcess{parent: 1, name: "wslservice.exe", exe: ""}
+				return cs
+			},
+			want: true,
+		},
+		{
+			name: "trusted WSL2 mirrored mode System PID 4",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				delete(ps, 400)
+				ps[4] = ideAgentProcess{name: "System"}
+				cs[1].Pid = 4
+				return cs
+			},
+			want: true,
+		},
+		{
+			name: "trusted WSL2 mirrored mode with no local listener on port",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, _ map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				return cs[:1]
+			},
+			want: true,
+		},
+		{
+			name: "trusted WSL1 language_server child of verified wsl.exe",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				ps[400] = ideAgentProcess{parent: 300, name: "language_server", exe: wsl1LSExe}
+				return cs
+			},
+			want: true,
+		},
+		{
+			name: "trusted wsl.exe via local AppData WindowsApps alias",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				p := ps[300]
+				p.parent = 200
+				p.exe = localAliasWslExe
+				ps[300] = p
+				return cs
+			},
+			want: true,
+		},
+		{
+			name: "http scheme rejected for WSL remote window",
+			url:  fmt.Sprintf("http://127.0.0.1:%d/", remotePort),
+			want: false,
+		},
+		{
+			name: "localhost host rejected for WSL remote window",
+			url:  fmt.Sprintf("https://localhost:%d/", remotePort),
+			want: false,
+		},
+		{
+			name: "ipv6 loopback host rejected for WSL remote window",
+			url:  fmt.Sprintf("https://[::1]:%d/", remotePort),
+			want: false,
+		},
+		{
+			name: "implicit https port rejected for WSL remote window",
+			url:  "https://127.0.0.1/",
+			want: false,
+		},
+		{
+			name: "local node.exe on 127.0.0.1 rejected even with active WSL server",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				ps[400] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+				return cs
+			},
+			want: false,
+		},
+		{
+			name: "local node.exe on 0.0.0.0 rejected even with active WSL server",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				ps[500] = ideAgentProcess{parent: 1, name: "node.exe", exe: nodeExe}
+				return append(cs, procnet.ConnectionStat{Status: "LISTEN", Laddr: procnet.Addr{IP: "0.0.0.0", Port: remotePort}, Pid: 500})
+			},
+			want: false,
+		},
+		{
+			name: "spoofed wslrelay outside WSL roots rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				ps[400] = ideAgentProcess{parent: 1, name: "wslrelay.exe", exe: tempRelayExe}
+				return cs
+			},
+			want: false,
+		},
+		{
+			name: "wslrelay inside local AppData WindowsApps rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				ps[400] = ideAgentProcess{parent: 1, name: "wslrelay.exe", exe: localAliasRelayExe}
+				return cs
+			},
+			want: false,
+		},
+		{
+			name: "non-WSL WindowsApps package wslrelay rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				ps[400] = ideAgentProcess{parent: 1, name: "wslrelay.exe", exe: evilRelayExe}
+				return cs
+			},
+			want: false,
+		},
+		{
+			name: "spoofed wsl.exe outside WSL roots rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				p := ps[300]
+				p.exe = tempWslExe
+				ps[300] = p
+				return cs
+			},
+			want: false,
+		},
+		{
+			name: "manual user wsl.exe terminal missing bootstrap cmdline rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				p := ps[300]
+				p.cmdline = []string{wslExe, "-d", "Ubuntu"}
+				ps[300] = p
+				return cs
+			},
+			want: false,
+		},
+		{
+			name: "wsl.exe under unrelated parent PID rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				p := ps[300]
+				p.parent = 999
+				ps[300] = p
+				return cs
+			},
+			want: false,
+		},
+		{
+			name: "missing wsl.exe process rejected",
+			url:  fmt.Sprintf("https://127.0.0.1:%d/", remotePort),
+			change: func(cs []procnet.ConnectionStat, ps map[int32]ideAgentProcess) []procnet.ConnectionStat {
+				delete(ps, 300)
+				return cs
+			},
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			connections := append([]procnet.ConnectionStat(nil), baseConnections...)
+			processes := make(map[int32]ideAgentProcess, len(baseProcesses))
+			for pid, p := range baseProcesses {
+				processes[pid] = p
+			}
+			if tt.change != nil {
+				connections = tt.change(connections, processes)
+			}
+			lookup := func(pid int32) (ideAgentProcess, bool) { p, ok := processes[pid]; return p, ok }
+			listPIDs := func() []int32 {
+				pids := make([]int32, 0, len(processes))
+				for pid := range processes {
+					pids = append(pids, pid)
+				}
+				return pids
+			}
+			ep, ok := normalAppPageEndpoint(Target{Type: "page", URL: tt.url})
+			if !ok {
+				t.Fatalf("normalAppPageEndpoint(%q) failed", tt.url)
+			}
+			opts := wslTrustOptions{
+				enabled:  true,
+				roots:    trustRoots,
+				listPIDs: listPIDs,
+			}
+			if got := trustedNormalAppPageOwnerWith(connections, ep, debugPort, "", cfg, lookup, opts); got != tt.want {
+				t.Fatalf("trustedNormalAppPageOwnerWith(%+v) = %v, want %v", ep, got, tt.want)
+			}
+		})
+	}
+}
+
 type fakeDirFileInfo struct {
 	name  string
 	isDir bool

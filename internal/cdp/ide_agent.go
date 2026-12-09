@@ -44,9 +44,10 @@ func isIDEAgentRoute(p string) bool {
 }
 
 type ideAgentProcess struct {
-	parent int32
-	name   string
-	exe    string
+	parent  int32
+	name    string
+	exe     string
+	cmdline []string
 }
 
 // trustedIDEAgentOwner 校验监听端口归属与进程祖先链，默认拒绝非本 IDE 派生的回环页面。
