@@ -18,8 +18,10 @@ import (
 )
 
 type normalAppEndpoint struct {
-	host string
-	port int
+	scheme       string
+	host         string
+	port         int
+	explicitPort bool
 }
 
 // normalAppPageEndpoint 解析桌面版普通页面目标的本地回环主机与端口。
@@ -44,14 +46,20 @@ func normalAppPageEndpoint(target Target) (normalAppEndpoint, bool) {
 	if u.Scheme == "https" {
 		port = 443
 	}
-	if portText := u.Port(); portText != "" {
+	portText := u.Port()
+	if portText != "" {
 		parsedPort, err := strconv.Atoi(portText)
 		if err != nil || parsedPort <= 0 || parsedPort > 65535 {
 			return normalAppEndpoint{}, false
 		}
 		port = parsedPort
 	}
-	return normalAppEndpoint{host: host, port: port}, true
+	return normalAppEndpoint{
+		scheme:       strings.ToLower(u.Scheme),
+		host:         host,
+		port:         port,
+		explicitPort: portText != "",
+	}, true
 }
 
 // normalAppPageOrigin 返回桌面版普通回环页面的规范 JS location.origin，用于给持久注入脚本附加执行期源校验。
@@ -187,6 +195,397 @@ type pageListener struct {
 	pid  int32
 }
 
+func isSSHClientExecutable(exe string) bool {
+	cleaned := cleanProcessExePath(exe)
+	if cleaned == "" {
+		return false
+	}
+	base := strings.ToLower(filepath.Base(cleaned))
+	return base == "ssh" || (app.IsWindows && base == "ssh.exe")
+}
+
+func isAntigravitySSHTunnelCmdline(cmdline []string, socksPort int) bool {
+	if len(cmdline) < 2 || socksPort <= 0 || socksPort > 65535 {
+		return false
+	}
+	wantForward := "127.0.0.1:" + strconv.Itoa(socksPort)
+	var hasT, hasD, hasRemoteCommandNone, hasControlMasterNo, hasControlPathNo bool
+	recordOption := func(opt string) {
+		switch strings.ToLower(strings.TrimSpace(opt)) {
+		case "remotecommand=none":
+			hasRemoteCommandNone = true
+		case "controlmaster=no":
+			hasControlMasterNo = true
+		case "controlpath=none":
+			hasControlPathNo = true
+		}
+	}
+	args := cmdline[1:]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			break
+		}
+		switch {
+		case arg == "-F":
+			if i+1 < len(args) {
+				i++
+			}
+		case arg == "-T":
+			hasT = true
+		case arg == "-D":
+			if i+1 < len(args) {
+				if args[i+1] == wantForward {
+					hasD = true
+				}
+				i++
+			}
+		case strings.HasPrefix(arg, "-D"):
+			if strings.TrimPrefix(arg, "-D") == wantForward {
+				hasD = true
+			}
+		case arg == "-o":
+			if i+1 < len(args) {
+				recordOption(args[i+1])
+				i++
+			}
+		case strings.HasPrefix(arg, "-o"):
+			recordOption(strings.TrimPrefix(arg, "-o"))
+		}
+	}
+	return hasT && hasD && hasRemoteCommandNone && hasControlMasterNo && hasControlPathNo
+}
+
+func hasTrustedNormalAppSSHTunnel(
+	connections []procnet.ConnectionStat,
+	debugOwnerPID int32,
+	debugPort int,
+	lookup func(int32) (ideAgentProcess, bool),
+) bool {
+	if debugOwnerPID <= 0 {
+		return false
+	}
+	byPort := make(map[int][]pageListener)
+	for _, conn := range connections {
+		if conn.Status != "LISTEN" {
+			continue
+		}
+		port := int(conn.Laddr.Port)
+		if port <= 0 || port == debugPort {
+			continue
+		}
+		kind := classifyListenIP(conn.Laddr.IP)
+		if kind == listenAddrOther {
+			continue
+		}
+		byPort[port] = append(byPort[port], pageListener{kind: kind, pid: conn.Pid})
+	}
+
+	isDescendantOfDebugOwner := func(ownerPID int32) bool {
+		if ownerPID <= 0 || ownerPID == debugOwnerPID {
+			return false
+		}
+		pid := ownerPID
+		seen := make(map[int32]bool)
+		for depth := 0; depth < 32 && pid > 0 && !seen[pid]; depth++ {
+			if pid == debugOwnerPID {
+				return true
+			}
+			seen[pid] = true
+			p, ok := lookup(pid)
+			if !ok {
+				break
+			}
+			pid = p.parent
+		}
+		return false
+	}
+
+	for socksPort, listeners := range byPort {
+		hasLoopbackV4 := false
+		portTrusted := true
+		for _, ln := range listeners {
+			switch ln.kind {
+			case listenAddrLoopbackV4:
+				hasLoopbackV4 = true
+				if ln.pid <= 0 || !isDescendantOfDebugOwner(ln.pid) {
+					portTrusted = false
+					break
+				}
+				leaf, ok := lookup(ln.pid)
+				if !ok || !isSSHClientExecutable(leaf.exe) || !isAntigravitySSHTunnelCmdline(leaf.cmdline, socksPort) {
+					portTrusted = false
+				}
+			case listenAddrWildcardV4, listenAddrWildcardV6:
+				portTrusted = false
+			}
+			if !portTrusted {
+				break
+			}
+		}
+		if hasLoopbackV4 && portTrusted {
+			return true
+		}
+	}
+	return false
+}
+
+type wslTrustOptions struct {
+	enabled  bool
+	roots    []string
+	listPIDs func() []int32
+}
+
+func defaultWSLTrustOptions(ctx context.Context) wslTrustOptions {
+	if !app.IsWindows {
+		return wslTrustOptions{}
+	}
+	systemRoot := strings.TrimSpace(os.Getenv("SystemRoot"))
+	if systemRoot == "" {
+		systemRoot = `C:\Windows`
+	}
+	programFiles := strings.TrimSpace(os.Getenv("ProgramFiles"))
+	if programFiles == "" {
+		programFiles = `C:\Program Files`
+	}
+	roots := []string{
+		filepath.Join(systemRoot, "System32"),
+		filepath.Join(systemRoot, "System32", "lxss"),
+		filepath.Join(programFiles, "WSL"),
+		filepath.Join(programFiles, "WindowsApps"),
+	}
+	if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
+		roots = append(roots, filepath.Join(localAppData, "Microsoft", "WindowsApps"))
+	}
+	return wslTrustOptions{
+		enabled: true,
+		roots:   roots,
+		listPIDs: func() []int32 {
+			procs, err := goprocess.ProcessesWithContext(ctx)
+			if err != nil {
+				return nil
+			}
+			pids := make([]int32, 0, len(procs))
+			for _, p := range procs {
+				if app.IsProcessOwnedByCurrentLinuxUser(p) {
+					pids = append(pids, p.Pid)
+				}
+			}
+			return pids
+		},
+	}
+}
+
+func isPathInWSLTrustRoots(exe string, roots []string, allowLocalWindowsApps bool) bool {
+	cleanExe := cleanProcessExePath(exe)
+	if cleanExe == "" {
+		return false
+	}
+	for _, root := range roots {
+		cleanRoot := cleanProcessExePath(root)
+		if cleanRoot == "" || !pathWithinDir(cleanExe, cleanRoot) {
+			continue
+		}
+		if strings.EqualFold(filepath.Base(cleanRoot), "WindowsApps") {
+			if strings.EqualFold(filepath.Base(filepath.Dir(cleanRoot)), "Microsoft") {
+				if allowLocalWindowsApps && safeio.SamePath(filepath.Dir(cleanExe), cleanRoot) {
+					return true
+				}
+				continue
+			}
+			dir := filepath.Dir(cleanExe)
+			for depth := 0; depth < 128 && dir != ""; depth++ {
+				parent := filepath.Dir(dir)
+				if parent == dir {
+					break
+				}
+				if safeio.SamePath(parent, cleanRoot) {
+					if strings.HasPrefix(strings.ToLower(filepath.Base(dir)), "microsoftcorporationii.windowssubsystemforlinux_") {
+						return true
+					}
+					break
+				}
+				dir = parent
+			}
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func isWSLExecutable(exe string, roots []string) bool {
+	cleanExe := cleanProcessExePath(exe)
+	if cleanExe == "" {
+		return false
+	}
+	if !strings.EqualFold(filepath.Base(cleanExe), "wsl.exe") {
+		return false
+	}
+	return isPathInWSLTrustRoots(cleanExe, roots, true)
+}
+
+func isAntigravityWSLServerCmdline(cmdline []string) bool {
+	if len(cmdline) < 8 {
+		return false
+	}
+	args := cmdline[1:]
+	if args[0] != "-d" || strings.TrimSpace(args[1]) == "" ||
+		args[2] != "--exec" || args[3] != "sh" || args[4] != "-c" || args[6] != "sh" {
+		return false
+	}
+	script := args[5]
+	if !strings.Contains(script, "ANTIGRAVITY_VSCODE_HOST=1") ||
+		!strings.Contains(script, "/.antigravity-server/bin/") ||
+		!strings.Contains(script, "/language_server") {
+		return false
+	}
+	var hasStandalone, hasOverrideIDEMatch, hasSubclientHub, hasEnableSidecars, hasExitOnStdinClose bool
+	tail := args[7:]
+	for i := 0; i < len(tail); i++ {
+		arg := tail[i]
+		switch {
+		case arg == "--standalone":
+			hasStandalone = true
+		case arg == "--override_ide_name":
+			if i+1 < len(tail) {
+				if tail[i+1] == "antigravity" {
+					hasOverrideIDEMatch = true
+				}
+				i++
+			}
+		case arg == "--override_ide_name=antigravity":
+			hasOverrideIDEMatch = true
+		case arg == "--subclient_type":
+			if i+1 < len(tail) {
+				if tail[i+1] == "hub" {
+					hasSubclientHub = true
+				}
+				i++
+			}
+		case arg == "--subclient_type=hub":
+			hasSubclientHub = true
+		case arg == "--enable_sidecars":
+			hasEnableSidecars = true
+		case arg == "--exit_on_stdin_close":
+			hasExitOnStdinClose = true
+		}
+	}
+	return hasStandalone && hasOverrideIDEMatch && hasSubclientHub && hasEnableSidecars && hasExitOnStdinClose
+}
+
+func findTrustedNormalAppWSLServers(
+	debugOwnerPID int32,
+	opts wslTrustOptions,
+	lookup func(int32) (ideAgentProcess, bool),
+) map[int32]bool {
+	if !opts.enabled || debugOwnerPID <= 0 || opts.listPIDs == nil {
+		return nil
+	}
+	isDescendantOfDebugOwner := func(ownerPID int32) bool {
+		if ownerPID <= 0 || ownerPID == debugOwnerPID {
+			return false
+		}
+		pid := ownerPID
+		seen := make(map[int32]bool)
+		for depth := 0; depth < 32 && pid > 0 && !seen[pid]; depth++ {
+			if pid == debugOwnerPID {
+				return true
+			}
+			seen[pid] = true
+			p, ok := lookup(pid)
+			if !ok {
+				break
+			}
+			pid = p.parent
+		}
+		return false
+	}
+
+	var matched map[int32]bool
+	for _, pid := range opts.listPIDs() {
+		if pid <= 0 || pid == debugOwnerPID {
+			continue
+		}
+		p, ok := lookup(pid)
+		if !ok || !isWSLExecutable(p.exe, opts.roots) || !isAntigravityWSLServerCmdline(p.cmdline) {
+			continue
+		}
+		if !isDescendantOfDebugOwner(pid) {
+			continue
+		}
+		if matched == nil {
+			matched = make(map[int32]bool)
+		}
+		matched[pid] = true
+	}
+	return matched
+}
+
+func isWSLRelayProcessName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "wslrelay.exe", "wslhost.exe", "wslservice.exe":
+		return true
+	default:
+		return false
+	}
+}
+
+func isWSLRelayListener(pid int32, roots []string, lookup func(int32) (ideAgentProcess, bool)) bool {
+	if pid <= 0 {
+		return false
+	}
+	p, ok := lookup(pid)
+	if pid == 4 {
+		return (!ok || p.exe == "") && (!ok || p.name == "" || strings.EqualFold(p.name, "System"))
+	}
+	if !ok {
+		return false
+	}
+	if p.exe != "" {
+		cleanExe := cleanProcessExePath(p.exe)
+		return cleanExe != "" &&
+			isWSLRelayProcessName(filepath.Base(cleanExe)) &&
+			isPathInWSLTrustRoots(cleanExe, roots, false)
+	}
+	return isWSLRelayProcessName(p.name)
+}
+
+func isWSL1LanguageServerListener(pid int32, wslPIDs map[int32]bool, lookup func(int32) (ideAgentProcess, bool)) bool {
+	if pid <= 0 || len(wslPIDs) == 0 {
+		return false
+	}
+	leaf, ok := lookup(pid)
+	if !ok {
+		return false
+	}
+	base := strings.ToLower(strings.TrimSpace(leaf.name))
+	if leaf.exe != "" {
+		cleanExe := cleanProcessExePath(leaf.exe)
+		if cleanExe == "" {
+			return false
+		}
+		base = strings.ToLower(filepath.Base(cleanExe))
+	}
+	if base != "language_server" {
+		return false
+	}
+	cur := leaf.parent
+	seen := map[int32]bool{pid: true}
+	for depth := 0; depth < 32 && cur > 0 && !seen[cur]; depth++ {
+		if wslPIDs[cur] {
+			return true
+		}
+		seen[cur] = true
+		p, ok := lookup(cur)
+		if !ok {
+			break
+		}
+		cur = p.parent
+	}
+	return false
+}
+
 // trustedNormalAppPageOwner 校验桌面版回环页面的监听地址族与端口归属是否属于当前被调试的 Antigravity 实例自身
 // （主进程或其安装目录内派生的内部服务，如 language_server），拒绝内置浏览器中打开的本地开发预览页、跨地址族碰撞与通配监听冲突。
 func trustedNormalAppPageOwner(
@@ -196,6 +595,18 @@ func trustedNormalAppPageOwner(
 	extraAllowedExe string,
 	cfg app.Config,
 	lookup func(int32) (ideAgentProcess, bool),
+) bool {
+	return trustedNormalAppPageOwnerWith(connections, endpoint, debugPort, extraAllowedExe, cfg, lookup, wslTrustOptions{})
+}
+
+func trustedNormalAppPageOwnerWith(
+	connections []procnet.ConnectionStat,
+	endpoint normalAppEndpoint,
+	debugPort int,
+	extraAllowedExe string,
+	cfg app.Config,
+	lookup func(int32) (ideAgentProcess, bool),
+	wslOpts wslTrustOptions,
 ) bool {
 	if endpoint.port <= 0 || debugPort <= 0 || endpoint.port == debugPort {
 		return false
@@ -284,20 +695,47 @@ func trustedNormalAppPageOwner(
 		// 除精确 IPv4 回环外，0.0.0.0 与双栈 :: 通配监听同样可能承接或干扰 127.0.0.1 连接；
 		// 仅与 127.0.0.1 互不重叠的纯 ::1 监听可安全忽略。
 		matched := 0
+		hasUntrusted := false
 		for _, ln := range pageListeners {
 			switch ln.kind {
 			case listenAddrLoopbackV4:
-				if !isTrustedPID(ln.pid) {
-					return false
+				if isTrustedPID(ln.pid) {
+					matched++
+				} else {
+					hasUntrusted = true
 				}
-				matched++
 			case listenAddrWildcardV4, listenAddrWildcardV6:
 				if !isTrustedPID(ln.pid) {
-					return false
+					hasUntrusted = true
 				}
 			}
 		}
-		return matched > 0
+		if !hasUntrusted && matched > 0 {
+			return true
+		}
+		if endpoint.scheme != "https" || !endpoint.explicitPort {
+			return false
+		}
+		if !hasUntrusted && matched == 0 && hasTrustedNormalAppSSHTunnel(connections, debugOwnerPID, debugPort, lookup) {
+			return true
+		}
+		if wslOpts.enabled {
+			wslPIDs := findTrustedNormalAppWSLServers(debugOwnerPID, wslOpts, lookup)
+			if len(wslPIDs) == 0 {
+				return false
+			}
+			for _, ln := range pageListeners {
+				if ln.kind == listenAddrLoopbackV4 || ln.kind == listenAddrWildcardV4 || ln.kind == listenAddrWildcardV6 {
+					if !isTrustedPID(ln.pid) &&
+						!isWSLRelayListener(ln.pid, wslOpts.roots, lookup) &&
+						!isWSL1LanguageServerListener(ln.pid, wslPIDs, lookup) {
+						return false
+					}
+				}
+			}
+			return true
+		}
+		return false
 	case "::1":
 		// 除精确 ::1 回环外，:: 通配监听同样可能承接或干扰 ::1 连接；
 		// 仅与 ::1 互不重叠的 IPv4（127.0.0.1 / 0.0.0.0）监听可安全忽略。
@@ -378,9 +816,10 @@ func isTrustedNormalAppPageContext(parentCtx context.Context, target Target, cfg
 		name, _ := p.NameWithContext(ctx)
 		exe, _ := p.ExeWithContext(ctx)
 		parent, _ := p.PpidWithContext(ctx)
-		info := ideAgentProcess{parent: parent, name: name, exe: exe}
+		cmdline, _ := p.CmdlineSliceWithContext(ctx)
+		info := ideAgentProcess{parent: parent, name: name, exe: exe, cmdline: cmdline}
 		cache[pid] = info
 		return info, true
 	}
-	return trustedNormalAppPageOwner(connections, endpoint, target.DebugPort, extraAllowedExe, cfg, lookup)
+	return trustedNormalAppPageOwnerWith(connections, endpoint, target.DebugPort, extraAllowedExe, cfg, lookup, defaultWSLTrustOptions(ctx))
 }
