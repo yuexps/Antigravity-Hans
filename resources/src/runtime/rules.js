@@ -1269,6 +1269,17 @@ function translateHighlightedCardDescription(element) {
   return true;
 }
 
+// 派生横幅的父对话名称由用户提供。通过应用的外层提示定位，
+// 也识别已处理过的提示，以便在标题变化后保留新名称。
+function isForkSourceButton(element) {
+  if (element?.tagName !== 'BUTTON') return false;
+  const banner = element.parentElement?.parentElement;
+  const current = banner?.getAttribute?.('title');
+  const tracked = originals.attrs.get(banner)?.get('title');
+  const title = tracked && tracked.zh === current ? tracked.orig : current;
+  return title === 'Open side-by-side view';
+}
+
 function translateElement(element) {
   if (shouldSkip(element)) {
     if (isProtectedRenderedContent(element)) restoreTrackedNode(element);
@@ -1291,6 +1302,12 @@ function translateElement(element) {
     if (!value) continue;
     const tracked = originals.attrs.get(element)?.get(attr);
     if (tracked && tracked.zh === value) continue;
+    if (attr === 'placeholder' && element.matches?.('[data-testid="gemini-api-key-input"]') &&
+        value !== 'Enter API key') continue;
+    if (attr === 'title' && isForkSourceButton(element)) {
+      if (value.startsWith('Open ')) writeAttr(element, attr, '打开：' + value.slice(5));
+      continue;
+    }
     const translated = applyCustomTranslation(value) ??
       translateScopedNavigation(element, value) ??
       (attr === 'aria-label' ? translateAriaLabel(value) : null) ?? translate(value);
@@ -1344,6 +1361,24 @@ function translateTextValue(node) {
   const searchText = translateSettingsSearchText(node, value, tracked);
   if (searchText !== null) return searchText;
   if (tracked && tracked.zh === value) return value;
+  const parent = node.parentElement;
+  if (parent?.matches?.('span.truncate') && isForkSourceButton(parent.parentElement)) {
+    return value;
+  }
+  if (parent?.closest?.('[data-testid="api-keys-section"]')) {
+    // API 返回的错误可能含服务端细节，保留原文以便排查。
+    if (parent.closest('[data-testid="gemini-api-key-error"]')) return value;
+    const suffix = value.match(/^Saved Gemini API key ending in ([\s\S]+)$/);
+    if (suffix) return '已保存的 Gemini API 密钥，末尾为 ' + suffix[1];
+    if (parent.closest('[data-testid="api-keys-status-badge"]')) {
+      const relaunch = value.match(/^Changes take effect after relaunching ([^\r\n]+)\.$/);
+      if (relaunch) return '重新启动 ' + relaunch[1] + ' 后更改生效。';
+      return value === 'Active' ? '已启用' : value;
+    }
+    if (value === ' to use Gemini models at API pricing for chats on this computer.') {
+      return '，即可在本机对话中按 API 价格使用 Gemini 模型。';
+    }
+  }
   const customHit = applyCustomTranslation(value);
   if (customHit !== null) return customHit;
   if (value.trim() === 'in the same conversation' &&

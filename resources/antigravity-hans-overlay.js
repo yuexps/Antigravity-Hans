@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.38.0-20261204-r3';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.39.0-20261210-r2';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -1634,11 +1634,13 @@
     ["This conversation is not on disk. Delete it to remove it from your sidebar.", "此对话不在磁盘上。将其删除即可从侧边栏移除。"],
     ["Use Add MCP to browse the store, or add a custom server via the MCP config.", "使用“添加 MCP”浏览商店，或通过 MCP 配置文件添加自定义服务器。"],
     ["Clear visited URLs and autocomplete suggestions from the built-in browser.", "清除内置浏览器中访问过的网址和自动补全建议。"],
+    ["Creates a git worktree of this repository, with a working copy of its own.", "为此 Git 仓库创建一个工作树，使用独立的工作副本。"],
     ["AI-powered code review and review-comment autofix, powered by CodeRabbit.", "由 CodeRabbit 提供支持的人工智能代码审查和审查意见自动修复。"],
     ["Agent skills, databases, and interactive viewers for scientific research.", "面向科学研究的智能体技能、数据库与交互式查看器。"],
     ["Google3 chats will be regrouped into their workspaces in the sidebar. See", "Google3 聊天将在侧边栏中重新按其工作区分组。请参阅"],
     ["Hook will only trigger if the tool name matches run_command or view_file.", "仅当工具名称匹配 run_command 或 view_file 时触发钩子。"],
     ["Plan work, track issues, sign documents, and manage your notes and files.", "规划工作、跟踪问题、签署文档并管理笔记和文件。"],
+    ["Rewinds the conversation only. Files in this folder stay as they are now.", "将对话回退到选中的位置。此文件夹中的文件保持原状。"],
     ["Setup may take over 5 minutes. Please keep this screen open during setup.", "配置可能需要 5 分钟以上，请在此过程中保持此界面打开。"],
     ["This prompt is straightforward and does not need alternative comparisons.", "此提示较为直接，无需比较其他方案。"],
     ["Configure workspace-specific permissions, resources, and customizations.", "配置工作区专属的权限、资源和自定义项。"],
@@ -1757,6 +1759,7 @@
     ["Hook will only trigger if the tool name starts with browser_.", "仅当工具名称以 browser_ 开头时触发钩子。"],
     ["Request Review - Collaborate with the agent to complete tasks", "请求审核——与智能体协作完成任务"],
     ["The agent will wait for you to install the browser extension.", "智能体会等待你安装浏览器扩展。"],
+    ["The conversation this was forked from is no longer available.", "此派生对话的原对话已无法访问。"],
     ["There was an error with your authentication. To log in, click", "身份验证过程中发生错误。若要登录，请点击"],
     ["This migration may mess up your settings, chats, and sidebar.", "此迁移可能会影响您的设置、聊天记录和侧边栏。"],
     ["A full copy of this workspace, uncommitted changes included.", "此工作区的完整副本，包括未提交的更改。"],
@@ -1788,6 +1791,7 @@
     ["Configure global allowed and denied resource permissions.", "配置全局允许和拒绝的资源权限。"],
     ["Enable navigation suggestions that predict your next edit", "启用预测下一处编辑位置的导航建议"],
     ["No matching project folders. Apply to use the custom URI.", "没有匹配的项目文件夹。点击“应用”以使用自定义 URI。"],
+    ["Run commands in sandbox; ask before sensitive operations.", "在沙箱中运行命令，执行敏感操作前请求审核。"],
     ["Thank you! Your feedback has been submitted successfully.", "感谢您的反馈！您的反馈已成功提交。"],
     ["Type / and select plan to have the agent generate a plan.", "输入 / 并选择 plan 让智能体生成计划。"],
     ["Your session has expired. Please log back in to continue.", "会话已过期，请重新登录后继续。"],
@@ -1851,6 +1855,7 @@
     ["Configure external tools via Model Context Protocol.", "配置通过 Model Context Protocol 使用的外部工具。"],
     ["Connect an account so the agent can run automations.", "连接账号，让智能体能够运行自动化任务。"],
     ["Create a new workflow file in the current workspace.", "在当前工作区中创建新的工作流文件。"],
+    ["Creating git worktree for the forked conversation...", "正在为派生对话创建 Git 工作树..."],
     ["Install the server first to see the available tools.", "请先安装服务器，再查看可用工具。"],
     ["Keyboard shortcuts for quick navigation and control.", "用于快速导航与控制的键盘快捷键。"],
     ["Research, writing, and everyday tasks, without code.", "适用于研究、写作与日常任务（不含代码工具）。"],
@@ -2162,6 +2167,7 @@
     ["No matching customizations found.", "未找到匹配的自定义项。"],
     ["No plugin loads from this folder.", "此文件夹中未加载任何插件。"],
     ["Open Agent panel on window reload", "窗口重新加载时打开智能体面板"],
+    ["Original conversation was deleted", "原对话已删除"],
     ["Pairs (arm order may be shuffled)", "配对（分组顺序可能会打乱）"],
     ["Productivity & Project Management", "效率与项目管理"],
     ["Send after the current tool call.", "在当前工具调用结束后发送。"],
@@ -2486,6 +2492,7 @@
     ["Toggle Agent (Ctrl+Alt+B)", "切换智能体 (Ctrl+Alt+B)"],
     ["What counts as a document", "哪些内容算作文档"],
     ["Work in a CitC workspace.", "在 CitC 工作区中工作。"],
+    ["your Google AI Studio key", "你的 Google AI Studio 密钥"],
     ["Antigravity Tab Settings", "Antigravity 标签页设置"],
     ["Any relevant information", "任何相关信息"],
     ["Browser allowlisted URLs", "浏览器允许列表 URL"],
@@ -2508,6 +2515,7 @@
     ["Failed to load resources", "加载资源失败"],
     ["Failed to render diagram", "渲染图表失败"],
     ["Failed to resolve folder", "无法定位文件夹"],
+    ["Fork in New Git Worktree", "在新 Git 工作树中派生"],
     ["Fork in Shared Workspace", "在共享工作区中派生"],
     ["Import AI Studio Project", "导入 AI Studio 项目"],
     ["Include unstaged changes", "包含未暂存的更改"],
@@ -2631,6 +2639,7 @@
     ["Duplicate project name", "项目名称重复"],
     ["Edit permission target", "编辑权限目标"],
     ["Failed to save project", "保存项目失败"],
+    ["Fork in Current Folder", "在当前文件夹中派生"],
     ["Full output written to", "完整输出已写入"],
     ["Highlight After Accept", "接受后高亮"],
     ["Loading MCP servers...", "正在加载 MCP 服务器..."],
@@ -2733,6 +2742,7 @@
     ["Reason for opting out", "选择退出的原因"],
     ["Refresh custom agents", "刷新自定义智能体"],
     ["Regroup Google3 Chats", "重新对 Google3 聊天分组"],
+    ["Remove from Workspace", "移出工作区"],
     ["Reset All to Defaults", "全部恢复默认值"],
     ["Resize terminal panes", "调整终端窗格大小"],
     ["Run in a new worktree", "在新的 Worktree 中运行"],
@@ -2791,6 +2801,7 @@
     ["Customizations views", "自定义视图"],
     ["Default (Gemini Pro)", "默认 (Gemini Pro)"],
     ["Delete Side Question", "删除副问题"],
+    ["Deleted conversation", "已删除的对话"],
     ["Dismiss notification", "关闭通知"],
     ["Download Diagnostics", "下载诊断信息"],
     ["Embedded web preview", "嵌入式网页预览"],
@@ -2834,6 +2845,7 @@
     ["Restart Agent Server", "重启智能体服务器"],
     ["Restore Conversation", "恢复对话"],
     ["Runs on this machine", "在此电脑上运行"],
+    ["Saved Gemini API key", "已保存的 Gemini API 密钥"],
     ["Search Conversations", "搜索对话"],
     ["Search all convos...", "搜索全部对话..."],
     ["Search workspaces...", "搜索工作区…"],
@@ -2932,6 +2944,7 @@
     ["Refresh MCP servers", "刷新 MCP 服务器"],
     ["Reload this window.", "重新加载此窗口。"],
     ["Remote Control link", "远程控制链接"],
+    ["Remove from Project", "移出项目"],
     ["Rename Conversation", "重命名对话"],
     ["Reopen sign-in page", "重新打开登录页"],
     ["Revert file changes", "还原文件更改"],
@@ -3096,6 +3109,7 @@
     ["Copy sign-in link", "复制登录链接"],
     ["Copy to clipboard", "复制到剪贴板"],
     ["Current workspace", "当前工作区"],
+    ["Customize Sidebar", "自定义侧栏"],
     ["Delete MCP Server", "删除 MCP 服务器"],
     ["Download Location", "下载位置"],
     ["Edit Custom Model", "编辑自定义模型"],
@@ -3103,6 +3117,7 @@
     ["Extension (Cider)", "扩展 (Cider)"],
     ["Failed to proceed", "无法继续"],
     ["File Access Rules", "文件访问规则"],
+    ["Filter workspaces", "筛选工作区"],
     ["Fork Conversation", "创建分支对话"],
     ["Global Permission", "全局权限"],
     ["Goal Verification", "目标验证"],
@@ -3115,6 +3130,7 @@
     ["Local Permissions", "本地权限"],
     ["Managed by plugin", "由插件管理"],
     ["Move to New Group", "移至新分组"],
+    ["Move to Workspace", "移到工作区"],
     ["New Editor Window", "新建编辑器窗口"],
     ["New Side Question", "新建副问题"],
     ["Next Aux Pane Tab", "下一个辅助窗格标签页"],
@@ -3180,6 +3196,7 @@
     ["Clone Repository", "克隆仓库"],
     ["Close Logs Modal", "关闭日志窗口"],
     ["Close Other Tabs", "关闭其他标签页"],
+    ["Close split view", "关闭分屏视图"],
     ["Commit succeeded", "提交成功"],
     ["Confirm dismiss?", "确认关闭？"],
     ["Conversation Log", "对话日志"],
@@ -3300,12 +3317,14 @@
     ["Faster response", "响应速度更快"],
     ["Feature Request", "功能请求"],
     ["Filter files...", "筛选文件..."],
+    ["Filter projects", "筛选项目"],
     ["Find References", "查找引用"],
     ["Find in page...", "在页面中查找..."],
     ["Five Hour Limit", "5 小时限额"],
     ["Fold code block", "折叠代码块"],
     ["For help, visit", "如需帮助，请访问"],
     ["Generated media", "生成的媒体"],
+    ["Get more access", "获取更多使用权限"],
     ["GitHub Policies", "GitHub 策略"],
     ["Go Back in Pane", "在窗格中后退"],
     ["Good voice call", "语音通话体验良好"],
@@ -3320,6 +3339,7 @@
     ["Missing Folders", "缺失文件夹"],
     ["Model selection", "模型选择"],
     ["Modified files:", "已修改文件："],
+    ["Move to Project", "移到项目"],
     ["Needs attention", "需要关注"],
     ["Needs reconnect", "需要重新连接"],
     ["New CL Uploaded", "已上传新的更改列表"],
@@ -3358,6 +3378,7 @@
     ["Show in Sidebar", "在侧边栏中显示"],
     ["Sidebar Updates", "侧边栏更新"],
     ["Sign-in failed:", "登录失败："],
+    ["Sort Workspaces", "工作区排序"],
     ["Start it again.", "重新启动它。"],
     ["Text attachment", "文本附件"],
     ["Thinking effort", "推理强度"],
@@ -3411,6 +3432,7 @@
     ["Files to edit:", "要编辑的文件："],
     ["Filter rows...", "筛选行..."],
     ["Fix with Agent", "使用智能体修复"],
+    ["Gemini API Key", "Gemini API 密钥"],
     ["Go to Accounts", "前往账号"],
     ["Go to Projects", "前往项目"],
     ["GoB Repository", "GoB 仓库"],
@@ -3450,6 +3472,7 @@
     ["Quoted message", "引用的消息"],
     ["Read resource:", "读取资源："],
     ["Refresh skills", "刷新技能"],
+    ["Relaunching...", "正在重新启动..."],
     ["Remote Control", "远程控制"],
     ["Reopen Locally", "在本地重新打开"],
     ["Request Review", "请求审核"],
@@ -3520,6 +3543,7 @@
     ["Dismiss error", "关闭错误提示"],
     ["Download File", "下载文件"],
     ["Edit Shortcut", "编辑快捷键"],
+    ["Enter API key", "输入 API 密钥"],
     ["Enter to Send", "按 Enter 发送"],
     ["Every weekday", "每个工作日"],
     ["Export as PDF", "导出为 PDF"],
@@ -3645,12 +3669,14 @@
     ["Full machine", "整机访问模式"],
     ["Fuzzy search", "模糊搜索"],
     ["Hidden hosts", "已隐藏的主机"],
+    ["Hide API key", "隐藏 API 密钥"],
     ["Instructions", "指令"],
     ["Last Updated", "最近更新"],
     ["Leaving Soon", "即将下线"],
     ["Limited time", "限时提供"],
     ["Make default", "设为默认"],
     ["Manage Hooks", "管理钩子"],
+    ["Manual Order", "手动排序"],
     ["Mark as Read", "标记为已读"],
     ["Mention Page", "提及页面"],
     ["More Plugins", "更多插件"],
@@ -3674,6 +3700,7 @@
     ["Replace with", "替换为"],
     ["Report Issue", "报告问题"],
     ["Repositories", "代码仓库"],
+    ["Resetting...", "正在重置..."],
     ["Restart Task", "重启任务"],
     ["Search flags", "搜索标志"],
     ["Search sites", "搜索站点"],
@@ -3683,7 +3710,9 @@
     ["Select Model", "选择模型"],
     ["Send message", "发送消息"],
     ["Sent Message", "已发送消息"],
+    ["Show API key", "显示 API 密钥"],
     ["Show More...", "显示更多..."],
+    ["Show Plugins", "显示插件"],
     ["Show details", "显示详情"],
     ["Stage change", "暂存更改"],
     ["Stop Editing", "停止编辑"],
@@ -3820,6 +3849,7 @@
     ["Create New", "新建"],
     ["Dark Theme", "深色主题"],
     ["Date Added", "添加日期"],
+    ["Delete key", "删除密钥"],
     ["Deprecated", "已弃用"],
     ["Disconnect", "断开连接"],
     ["Edit Model", "编辑模型"],
@@ -3860,6 +3890,8 @@
     ["Reset Zoom", "重置缩放"],
     ["Review tab", "审核标签页"],
     ["SSH Config", "SSH 配置"],
+    ["Save Image", "保存图片"],
+    ["Save Video", "保存视频"],
     ["Select All", "全选"],
     ["Send reply", "发送回复"],
     ["Setting up", "正在配置"],
@@ -3966,6 +3998,7 @@
     ["regrouped", "重新分组"],
     ["1 person", "1 人"],
     ["5h limit", "5 小时限额"],
+    ["API Keys", "API 密钥"],
     ["Accounts", "账号"],
     ["Advanced", "高级"],
     ["All runs", "所有运行记录"],
@@ -4011,6 +4044,7 @@
     ["Projects", "项目"],
     ["Protocol", "协议"],
     ["Read URL", "已读取 URL"],
+    ["Relaunch", "重新启动"],
     ["SSH Host", "SSH 主机"],
     ["Schedule", "计划"],
     ["Searched", "已搜索"],
@@ -5551,6 +5585,17 @@ function translateHighlightedCardDescription(element) {
   return true;
 }
 
+// 派生横幅的父对话名称由用户提供。通过应用的外层提示定位，
+// 也识别已处理过的提示，以便在标题变化后保留新名称。
+function isForkSourceButton(element) {
+  if (element?.tagName !== 'BUTTON') return false;
+  const banner = element.parentElement?.parentElement;
+  const current = banner?.getAttribute?.('title');
+  const tracked = originals.attrs.get(banner)?.get('title');
+  const title = tracked && tracked.zh === current ? tracked.orig : current;
+  return title === 'Open side-by-side view';
+}
+
 function translateElement(element) {
   if (shouldSkip(element)) {
     if (isProtectedRenderedContent(element)) restoreTrackedNode(element);
@@ -5573,6 +5618,12 @@ function translateElement(element) {
     if (!value) continue;
     const tracked = originals.attrs.get(element)?.get(attr);
     if (tracked && tracked.zh === value) continue;
+    if (attr === 'placeholder' && element.matches?.('[data-testid="gemini-api-key-input"]') &&
+        value !== 'Enter API key') continue;
+    if (attr === 'title' && isForkSourceButton(element)) {
+      if (value.startsWith('Open ')) writeAttr(element, attr, '打开：' + value.slice(5));
+      continue;
+    }
     const translated = applyCustomTranslation(value) ??
       translateScopedNavigation(element, value) ??
       (attr === 'aria-label' ? translateAriaLabel(value) : null) ?? translate(value);
@@ -5626,6 +5677,24 @@ function translateTextValue(node) {
   const searchText = translateSettingsSearchText(node, value, tracked);
   if (searchText !== null) return searchText;
   if (tracked && tracked.zh === value) return value;
+  const parent = node.parentElement;
+  if (parent?.matches?.('span.truncate') && isForkSourceButton(parent.parentElement)) {
+    return value;
+  }
+  if (parent?.closest?.('[data-testid="api-keys-section"]')) {
+    // API 返回的错误可能含服务端细节，保留原文以便排查。
+    if (parent.closest('[data-testid="gemini-api-key-error"]')) return value;
+    const suffix = value.match(/^Saved Gemini API key ending in ([\s\S]+)$/);
+    if (suffix) return '已保存的 Gemini API 密钥，末尾为 ' + suffix[1];
+    if (parent.closest('[data-testid="api-keys-status-badge"]')) {
+      const relaunch = value.match(/^Changes take effect after relaunching ([^\r\n]+)\.$/);
+      if (relaunch) return '重新启动 ' + relaunch[1] + ' 后更改生效。';
+      return value === 'Active' ? '已启用' : value;
+    }
+    if (value === ' to use Gemini models at API pricing for chats on this computer.') {
+      return '，即可在本机对话中按 API 价格使用 Gemini 模型。';
+    }
+  }
   const customHit = applyCustomTranslation(value);
   if (customHit !== null) return customHit;
   if (value.trim() === 'in the same conversation' &&

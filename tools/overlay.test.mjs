@@ -4905,3 +4905,110 @@ test('legacy and tabbed file sidebars keep file tree names without skipping side
     assert.equal(textNode.nodeValue, expected);
   }
 });
+
+
+test('2.39.0 desktop fork, sidebar, API key and permission UI labels are localized', () => {
+  for (const [raw, expected] of [
+    ["Fork in Current Folder", "在当前文件夹中派生"],
+    ["Fork in New Git Worktree", "在新 Git 工作树中派生"],
+    ["Rewinds the conversation only. Files in this folder stay as they are now.", "将对话回退到选中的位置。此文件夹中的文件保持原状。"],
+    ["Creates a git worktree of this repository, with a working copy of its own.", "为此 Git 仓库创建一个工作树，使用独立的工作副本。"],
+    ["Creating git worktree for the forked conversation...", "正在为派生对话创建 Git 工作树..."],
+    ["Deleted conversation", "已删除的对话"],
+    ["Original conversation was deleted", "原对话已删除"],
+    ["The conversation this was forked from is no longer available.", "此派生对话的原对话已无法访问。"],
+    ["Close split view", "关闭分屏视图"],
+    ["Move to Project", "移到项目"],
+    ["Move to Workspace", "移到工作区"],
+    ["Remove from Project", "移出项目"],
+    ["Remove from Workspace", "移出工作区"],
+    ["API Keys", "API 密钥"],
+    ["Gemini API Key", "Gemini API 密钥"],
+    ["Enter API key", "输入 API 密钥"],
+    ["Saved Gemini API key", "已保存的 Gemini API 密钥"],
+    ["Show API key", "显示 API 密钥"],
+    ["Hide API key", "隐藏 API 密钥"],
+    ["Resetting...", "正在重置..."],
+    ["Delete key", "删除密钥"],
+    ["Relaunch", "重新启动"],
+    ["Relaunching...", "正在重新启动..."],
+    ["your Google AI Studio key", "你的 Google AI Studio 密钥"],
+    ["Run commands in sandbox; ask before sensitive operations.", "在沙箱中运行命令，执行敏感操作前请求审核。"],
+    ["Get more access", "获取更多使用权限"],
+    ["Customize Sidebar", "自定义侧栏"],
+    ["Manual Order", "手动排序"],
+    ["Filter projects", "筛选项目"],
+    ["Filter workspaces", "筛选工作区"],
+    ["Sort Workspaces", "工作区排序"],
+    ["Sort Projects", "项目排序"],
+    ["Save Image", "保存图片"],
+    ["Save Video", "保存视频"],
+    ["Show Plugins", "显示插件"],
+  ]) {
+    assert.equal(translate(raw), expected, raw);
+    assert.equal(translate(expected), expected, raw);
+  }
+  assert.equal(translate('Every command requires approval.'), '每条命令都需要审核。');
+  assert.equal(translate('Search settings...'), '搜索设置...');
+  assert.equal(translate('Forked from New Conversation'), '派生自 New Conversation');
+});
+
+test('2.39.0 fork banner and API key settings preserve values and raw service errors', () => {
+  context.Node = { ELEMENT_NODE: 1, TEXT_NODE: 3 };
+  function element(tagName, parentElement = null, attrs = {}, selectors = []) {
+    const attributes = new Map(Object.entries(attrs));
+    return {
+      nodeType: 1, tagName, parentElement,
+      matches: selector => selectors.includes(selector),
+      closest(selector) {
+        for (let current = this; current; current = current.parentElement) {
+          if (selector.split(',').some(part => current.matches(part.trim()))) return current;
+        }
+        return null;
+      },
+      getAttribute: name => attributes.get(name) ?? null,
+      setAttribute: (name, value) => attributes.set(name, value),
+    };
+  }
+  function textValue(value, parentElement) {
+    const node = { nodeType: 3, nodeValue: value, parentElement };
+    context.translateNodeForTest(node);
+    node.__zh_patched = false;
+    context.translateNodeForTest(node);
+    return node.nodeValue;
+  }
+
+  const banner = element('DIV', null, { title: 'Open side-by-side view' });
+  const row = element('DIV', banner);
+  const button = element('BUTTON', row, { title: 'Open Settings' });
+  const name = element('SPAN', button, {}, ['span.truncate']);
+  assert.equal(textValue('Settings', name), 'Settings');
+  context.translateElementForTest(banner);
+  context.translateElementForTest(button);
+  assert.equal(banner.getAttribute('title'), '打开并排视图');
+  assert.equal(button.getAttribute('title'), '打开：Settings');
+  assert.equal(textValue('New Conversation $&', name), 'New Conversation $&');
+  button.setAttribute('title', 'Open New Conversation $&');
+  context.translateElementForTest(button);
+  assert.equal(button.getAttribute('title'), '打开：New Conversation $&');
+  banner.setAttribute('title', 'Settings');
+  assert.equal(textValue('Open File', name), '打开文件');
+
+  const panel = element('DIV', null, {}, ['[data-testid="api-keys-section"]']);
+  const status = element('SPAN', panel, {}, ['[data-testid="api-keys-status-badge"]']);
+  const error = element('SPAN', panel, {}, ['[data-testid="gemini-api-key-error"]']);
+  const input = element('INPUT', panel, { placeholder: 'Enter API key', 'aria-label': 'Gemini API key' },
+    ['[data-testid="gemini-api-key-input"]']);
+  input.value = 'synthetic-value';
+  assert.equal(textValue('Saved Gemini API key ending in Read', panel), '已保存的 Gemini API 密钥，末尾为 Read');
+  assert.equal(textValue('Changes take effect after relaunching Antigravity.', status), '重新启动 Antigravity 后更改生效。');
+  assert.equal(textValue('Active', status), '已启用');
+  assert.equal(textValue('Settings', error), 'Settings');
+  context.translateElementForTest(input);
+  assert.equal(input.getAttribute('placeholder'), '输入 API 密钥');
+  assert.equal(input.getAttribute('aria-label'), 'Gemini API 密钥');
+  input.setAttribute('placeholder', '••••Read');
+  context.translateElementForTest(input);
+  assert.equal(input.getAttribute('placeholder'), '••••Read');
+  assert.equal(input.value, 'synthetic-value');
+});
