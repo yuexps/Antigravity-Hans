@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.39.0-20261210-r1';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.39.0-20261210-r2';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -5590,7 +5590,9 @@ function translateHighlightedCardDescription(element) {
 function isForkSourceButton(element) {
   if (element?.tagName !== 'BUTTON') return false;
   const banner = element.parentElement?.parentElement;
-  const title = originals.attrs.get(banner)?.get('title')?.orig ?? banner?.getAttribute?.('title');
+  const current = banner?.getAttribute?.('title');
+  const tracked = originals.attrs.get(banner)?.get('title');
+  const title = tracked && tracked.zh === current ? tracked.orig : current;
   return title === 'Open side-by-side view';
 }
 

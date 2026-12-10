@@ -4991,6 +4991,8 @@ test('2.39.0 fork banner and API key settings preserve values and raw service er
   button.setAttribute('title', 'Open New Conversation $&');
   context.translateElementForTest(button);
   assert.equal(button.getAttribute('title'), '打开：New Conversation $&');
+  banner.setAttribute('title', 'Settings');
+  assert.equal(textValue('Open File', name), '打开文件');
 
   const panel = element('DIV', null, {}, ['[data-testid="api-keys-section"]']);
   const status = element('SPAN', panel, {}, ['[data-testid="api-keys-status-badge"]']);
