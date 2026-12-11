@@ -151,6 +151,10 @@ func ensureTargetInjectedWithOptions(ctx context.Context, target Target, overlay
 		return injectResult{injected: true, liveURL: liveURL}, nil
 	}
 
+	if agentPort == 0 && isChromiumErrorDocument(readPageHrefOnConn(conn)) {
+		return injectResult{permanent: true}, fmt.Errorf("页面处于加载失败状态（chrome-error），已跳过注入")
+	}
+
 	if isLegacy, err := rejectLegacyOverlay(conn); err != nil {
 		return injectResult{permanent: isLegacy}, err
 	}
@@ -245,6 +249,11 @@ func injectOverlayInContext(ctx context.Context, bc *bridgeConn, target Target, 
 		}
 	}
 	return false, fmt.Errorf("上下文 %d 内未确认汉化脚本已安装", contextID)
+}
+
+// isChromiumErrorDocument 判断页面是否停留在 Chromium 加载失败页，此状态下注入无法确认且重试无意义。
+func isChromiumErrorDocument(href string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(href)), "chrome-error:")
 }
 
 func rejectLegacyOverlay(conn *websocket.Conn) (bool, error) {

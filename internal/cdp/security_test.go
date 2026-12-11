@@ -1374,26 +1374,135 @@ func TestNormalAppWSLRemoteWindowTrust(t *testing.T) {
 				connections = tt.change(connections, processes)
 			}
 			lookup := func(pid int32) (ideAgentProcess, bool) { p, ok := processes[pid]; return p, ok }
-			listPIDs := func() []int32 {
-				pids := make([]int32, 0, len(processes))
-				for pid := range processes {
-					pids = append(pids, pid)
+			listProcesses := func() []wslProcessCandidate {
+				candidates := make([]wslProcessCandidate, 0, len(processes))
+				for pid, p := range processes {
+					candidates = append(candidates, wslProcessCandidate{pid: pid, name: p.name})
 				}
-				return pids
+				return candidates
 			}
 			ep, ok := normalAppPageEndpoint(Target{Type: "page", URL: tt.url})
 			if !ok {
 				t.Fatalf("normalAppPageEndpoint(%q) failed", tt.url)
 			}
 			opts := wslTrustOptions{
-				enabled:  true,
-				roots:    trustRoots,
-				listPIDs: listPIDs,
+				enabled:       true,
+				roots:         trustRoots,
+				listProcesses: listProcesses,
 			}
 			if got := trustedNormalAppPageOwnerWith(connections, ep, debugPort, "", cfg, lookup, opts); got != tt.want {
 				t.Fatalf("trustedNormalAppPageOwnerWith(%+v) = %v, want %v", ep, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestWSLTrustPrefiltersNonWSLProcesses(t *testing.T) {
+	root := t.TempDir()
+	cfg := app.DefaultNormal()
+	var mainExe string
+	if app.IsMac {
+		mainExe = filepath.Join(root, "Antigravity.app", "Contents", "MacOS", cfg.Exe)
+	} else {
+		mainExe = filepath.Join(root, "Antigravity", cfg.Exe)
+	}
+	system32Dir := filepath.Join(root, "Windows", "System32")
+	wslExe := filepath.Join(system32Dir, "wsl.exe")
+	for _, p := range []string{mainExe, wslExe} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("bin"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cmdline := []string{
+		wslExe,
+		"-d", "Ubuntu",
+		"--exec", "sh", "-c",
+		`ANTIGRAVITY_VSCODE_HOST=1 exec "$HOME/.antigravity-server/bin/2.39.0/language_server" "$@"`,
+		"sh",
+		"--standalone",
+		"--override_ide_name", "antigravity",
+		"--subclient_type", "hub",
+		"--enable_sidecars",
+		"--exit_on_stdin_close",
+	}
+	processes := map[int32]ideAgentProcess{
+		100: {name: cfg.Exe, exe: mainExe},
+		300: {parent: 100, name: "wsl.exe", exe: wslExe, cmdline: cmdline},
+		400: {parent: 100, name: "notepad.exe", exe: wslExe, cmdline: cmdline},
+	}
+	inspected := map[int32]int{}
+	lookup := func(pid int32) (ideAgentProcess, bool) {
+		inspected[pid]++
+		p, ok := processes[pid]
+		return p, ok
+	}
+	candidates := []wslProcessCandidate{
+		{pid: 100, name: cfg.Exe},
+		{pid: 300, name: "wsl.exe"},
+		{pid: 400, name: "notepad.exe"},
+	}
+	opts := wslTrustOptions{
+		enabled:       true,
+		roots:         []string{system32Dir},
+		listProcesses: func() []wslProcessCandidate { return candidates },
+	}
+
+	matched := findTrustedNormalAppWSLServers(100, opts, lookup)
+	if len(matched) != 1 || !matched[300] {
+		t.Fatalf("matched = %v, want only pid 300", matched)
+	}
+	if inspected[400] != 0 {
+		t.Fatalf("非 WSL 名称的进程被读取了 %d 次，预筛失效", inspected[400])
+	}
+}
+
+func TestInjectionSkipsChromiumErrorDocument(t *testing.T) {
+	var mutated atomic.Bool
+	upgrader := websocket.Upgrader{}
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			var cmd struct {
+				ID     int64                  `json:"id"`
+				Method string                 `json:"method"`
+				Params map[string]interface{} `json:"params"`
+			}
+			if conn.ReadJSON(&cmd) != nil {
+				return
+			}
+			result := map[string]interface{}{}
+			if cmd.Method == "Runtime.evaluate" {
+				expression, _ := cmd.Params["expression"].(string)
+				if strings.Contains(expression, "location.href") {
+					result["result"] = map[string]interface{}{"value": "chrome-error://chromewebdata/"}
+				} else if cmd.Params["returnByValue"] == true {
+					result["result"] = map[string]interface{}{"value": false}
+				} else {
+					mutated.Store(true)
+				}
+			}
+			if conn.WriteJSON(map[string]interface{}{"id": cmd.ID, "result": result}) != nil {
+				return
+			}
+		}
+	}))
+	defer s.Close()
+
+	target := Target{ID: "err", DebugPort: serverPort(s), WebSocketDebuggerURL: fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/err", serverPort(s))}
+	ok, permanent, err := EnsureTargetInjected(target, string(resources.OverlayJS))
+	if ok || !permanent || err == nil || !strings.Contains(err.Error(), "加载失败") {
+		t.Fatalf("加载失败页必须永久跳过: ok=%v permanent=%v err=%v", ok, permanent, err)
+	}
+	if mutated.Load() {
+		t.Fatal("加载失败页不应执行注入脚本")
 	}
 }
 

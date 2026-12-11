@@ -234,6 +234,7 @@ type sessionWatcher struct {
 	inFlightInject      map[string]*pendingInjection
 	verificationPending map[string]bool
 	permanentWarnings   map[string]bool
+	failedTargets       map[string]failedTargetEntry
 	bridgeSessions      map[string]*bridgeSession
 	knownTopTargets     map[string]Target
 	knownSubTargets     map[string]Target
@@ -271,6 +272,7 @@ func newSessionWatcher(parentCtx context.Context, cfg app.Config, overlaySource,
 		inFlightInject:      make(map[string]*pendingInjection),
 		verificationPending: make(map[string]bool),
 		permanentWarnings:   make(map[string]bool),
+		failedTargets:       make(map[string]failedTargetEntry),
 		bridgeSessions:      make(map[string]*bridgeSession),
 		knownTopTargets:     make(map[string]Target),
 		knownSubTargets:     make(map[string]Target),
@@ -602,6 +604,35 @@ func (w *sessionWatcher) cancelInFlightLocked(targetID string) {
 	}
 }
 
+// failedTargetEntry 记录目标页最近一次永久性注入失败的标识与时间，用于冷却期内跳过重复尝试。
+type failedTargetEntry struct {
+	signature string
+	at        time.Time
+}
+
+// injectionFailureCooldown 是永久性注入失败后同一目标同一标识的重试冷却时间。
+const injectionFailureCooldown = 2 * time.Second
+
+func injectionFailureSignature(seq uint64, rawURL string) string {
+	return fmt.Sprintf("%d|%s", seq, rawURL)
+}
+
+func (w *sessionWatcher) skipFailedInjection(targetID string, seq uint64, rawURL string) bool {
+	if targetID == "" {
+		return false
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	record, ok := w.failedTargets[targetID]
+	return ok && record.signature == injectionFailureSignature(seq, rawURL) && time.Since(record.at) < injectionFailureCooldown
+}
+
+func (w *sessionWatcher) recordInjectionFailure(target Target, seq uint64) {
+	w.mu.Lock()
+	w.failedTargets[target.ID] = failedTargetEntry{signature: injectionFailureSignature(seq, target.URL), at: time.Now()}
+	w.mu.Unlock()
+}
+
 func (w *sessionWatcher) injectIfMatch(target Target, rawURL, triggerType string) {
 	if target.ID == "" {
 		return
@@ -619,6 +650,9 @@ func (w *sessionWatcher) injectIfMatch(target Target, rawURL, triggerType string
 func (w *sessionWatcher) injectIfMatchSeq(target Target, rawURL, triggerType string, expectedSeq uint64) {
 	candidate, agentPort := candidateTarget(target, w.cfg)
 	if target.ID == "" || !candidate || w.isStopping() {
+		return
+	}
+	if w.skipFailedInjection(target.ID, expectedSeq, target.URL) {
 		return
 	}
 
@@ -712,6 +746,7 @@ func (w *sessionWatcher) executeInjection(injCtx context.Context, pending *pendi
 			w.injectedSet[target.ID] = true
 			delete(w.dirtyTargets, target.ID)
 			delete(w.pendingRestores, target.ID)
+			delete(w.failedTargets, target.ID)
 			isTopBridgePage := agentPort == 0 && isTopBridgePageURL(effectiveURL)
 			if isTopBridgePage {
 				w.knownTopTargets[target.ID] = effectiveTarget
@@ -739,6 +774,7 @@ func (w *sessionWatcher) executeInjection(injCtx context.Context, pending *pendi
 			if mutated.Load() {
 				w.restoreMutatedTarget(target, seq, true)
 			}
+			w.recordInjectionFailure(target, seq)
 			w.warnOnce(target.ID, err)
 			return
 		}
@@ -1135,6 +1171,7 @@ func (w *sessionWatcher) handleNotification(msg []byte) {
 			delete(w.dirtyTargets, targetID)
 			delete(w.pendingRestores, targetID)
 			delete(w.latestTargets, targetID)
+			delete(w.failedTargets, targetID)
 			delete(w.targetSeq, targetID)
 			sess := w.bridgeSessions[targetID]
 			delete(w.bridgeSessions, targetID)
@@ -1236,6 +1273,9 @@ func (w *sessionWatcher) handleNotification(msg []byte) {
 			w.wg.Add(1)
 			go func(target Target, port int, expectedSeq uint64) {
 				defer w.wg.Done()
+				if w.skipFailedInjection(target.ID, expectedSeq, target.URL) {
+					return
+				}
 				if !w.isTargetTrusted(w.ctx, target, port) {
 					w.mu.Lock()
 					if w.targetSeq[target.ID] != expectedSeq {

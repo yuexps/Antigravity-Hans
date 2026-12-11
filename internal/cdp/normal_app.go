@@ -330,10 +330,16 @@ func hasTrustedNormalAppSSHTunnel(
 	return false
 }
 
+// wslProcessCandidate 保存进程快照中的 PID 与名称，供预筛 WSL 启动器时避免逐个读取 exe 与命令行。
+type wslProcessCandidate struct {
+	pid  int32
+	name string
+}
+
 type wslTrustOptions struct {
-	enabled  bool
-	roots    []string
-	listPIDs func() []int32
+	enabled       bool
+	roots         []string
+	listProcesses func() []wslProcessCandidate
 }
 
 func defaultWSLTrustOptions(ctx context.Context) wslTrustOptions {
@@ -360,18 +366,20 @@ func defaultWSLTrustOptions(ctx context.Context) wslTrustOptions {
 	return wslTrustOptions{
 		enabled: true,
 		roots:   roots,
-		listPIDs: func() []int32 {
+		listProcesses: func() []wslProcessCandidate {
 			procs, err := goprocess.ProcessesWithContext(ctx)
 			if err != nil {
 				return nil
 			}
-			pids := make([]int32, 0, len(procs))
+			candidates := make([]wslProcessCandidate, 0, len(procs))
 			for _, p := range procs {
-				if app.IsProcessOwnedByCurrentLinuxUser(p) {
-					pids = append(pids, p.Pid)
+				if !app.IsProcessOwnedByCurrentLinuxUser(p) {
+					continue
 				}
+				name, _ := p.Name()
+				candidates = append(candidates, wslProcessCandidate{pid: p.Pid, name: name})
 			}
-			return pids
+			return candidates
 		},
 	}
 }
@@ -474,12 +482,18 @@ func isAntigravityWSLServerCmdline(cmdline []string) bool {
 	return hasStandalone && hasOverrideIDEMatch && hasSubclientHub && hasEnableSidecars && hasExitOnStdinClose
 }
 
+// isWSLLauncherName 判断快照进程名是否可能是 WSL 启动器；名称缺失时保留，交由后续严格校验。
+func isWSLLauncherName(name string) bool {
+	trimmed := strings.ToLower(strings.TrimSpace(name))
+	return trimmed == "" || trimmed == "wsl.exe"
+}
+
 func findTrustedNormalAppWSLServers(
 	debugOwnerPID int32,
 	opts wslTrustOptions,
 	lookup func(int32) (ideAgentProcess, bool),
 ) map[int32]bool {
-	if !opts.enabled || debugOwnerPID <= 0 || opts.listPIDs == nil {
+	if !opts.enabled || debugOwnerPID <= 0 || opts.listProcesses == nil {
 		return nil
 	}
 	isDescendantOfDebugOwner := func(ownerPID int32) bool {
@@ -503,21 +517,25 @@ func findTrustedNormalAppWSLServers(
 	}
 
 	var matched map[int32]bool
-	for _, pid := range opts.listPIDs() {
-		if pid <= 0 || pid == debugOwnerPID {
+	for _, candidate := range opts.listProcesses() {
+		if candidate.pid <= 0 || candidate.pid == debugOwnerPID {
 			continue
 		}
-		p, ok := lookup(pid)
+		// 先用快照名称预筛，避免对每个进程执行读取 exe 与命令行等重系统调用。
+		if !isWSLLauncherName(candidate.name) {
+			continue
+		}
+		p, ok := lookup(candidate.pid)
 		if !ok || !isWSLExecutable(p.exe, opts.roots) || !isAntigravityWSLServerCmdline(p.cmdline) {
 			continue
 		}
-		if !isDescendantOfDebugOwner(pid) {
+		if !isDescendantOfDebugOwner(candidate.pid) {
 			continue
 		}
 		if matched == nil {
 			matched = make(map[int32]bool)
 		}
-		matched[pid] = true
+		matched[candidate.pid] = true
 	}
 	return matched
 }

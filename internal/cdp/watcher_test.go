@@ -87,6 +87,34 @@ func TestReconnectBrowserContextCancelsBackoff(t *testing.T) {
 	}
 }
 
+func TestPermanentInjectionFailureSkipsRetriesWithinCooldown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w := newSessionWatcher(ctx, app.DefaultNormal(), "", "", map[string]bool{}, &sync.Mutex{})
+	target := Target{ID: "err", URL: "https://127.0.0.1:45731/"}
+
+	if w.skipFailedInjection("err", 0, target.URL) {
+		t.Fatal("未记录失败前不应跳过")
+	}
+	w.recordInjectionFailure(target, 0)
+	if !w.skipFailedInjection("err", 0, target.URL) {
+		t.Fatal("永久性失败后冷却期内应跳过重复尝试")
+	}
+	if w.skipFailedInjection("err", 1, target.URL) {
+		t.Fatal("序号变化后不应跳过")
+	}
+	if w.skipFailedInjection("err", 0, "https://127.0.0.1:45731/other") {
+		t.Fatal("URL 变化后不应跳过")
+	}
+
+	w.mu.Lock()
+	w.failedTargets["err"] = failedTargetEntry{signature: injectionFailureSignature(0, target.URL), at: time.Now().Add(-3 * time.Second)}
+	w.mu.Unlock()
+	if w.skipFailedInjection("err", 0, target.URL) {
+		t.Fatal("冷却时间结束后应允许重试")
+	}
+}
+
 func TestDialCDPContextCancelsHandshake(t *testing.T) {
 	started := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
