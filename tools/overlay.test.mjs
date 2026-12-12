@@ -5012,3 +5012,505 @@ test('2.39.0 fork banner and API key settings preserve values and raw service er
   assert.equal(input.getAttribute('placeholder'), '••••Read');
   assert.equal(input.value, 'synthetic-value');
 });
+
+test('2.40.0 desktop & IDE 2.10.0 static entries, dynamic templates, and computer-use activities are localized and idempotent', () => {
+  const staticAndTemplatePairs = [
+    // 实机 CDP 捕获的桌面端漏翻项与步骤计划胶囊
+    ['Collapse Plugins', '折叠插件'],
+    ['Expand Plugins', '展开插件'],
+    ['Plugins Options', '插件选项'],
+    ['Response actions', '回复操作'],
+    ['Copy code', '复制代码'],
+    ['Scroll to Top', '滚动到顶部'],
+    ['Scroll to Bottom (3 unread)', '滚动到底部（3 条未读）'],
+    ['4/5 steps', '4/5 步'],
+    ['4/5 steps. Show plan', '4/5 步。显示计划'],
+    ['5/5 steps. Hide plan', '5/5 步。隐藏计划'],
+    ['4/5 steps · 1 failed · 2 skipped. Show plan', '4/5 步 · 1 步失败 · 2 步已跳过。显示计划'],
+    // 侧边栏插件同步、消息立即发送与排队、副问题、表情与会话操作
+    ['Added plugins are available on your next message and sync across your desktop and remote sessions.', "已添加的插件将在下一条消息中可用，并在桌面端和远程会话间同步。"],
+    ['Installed plugins sync across your desktop and remote sessions.', "已安装的插件会在桌面端和远程会话间同步。"],
+    ['Plugins are unavailable until your organization\'s policy loads.', '在组织策略加载完成前，插件暂不可用。'],
+    ['Plugins are disabled by your organization. Built-in plugins remain active.', "你的组织已禁用插件，内置插件仍保持启用。"],
+    ['The plugin marketplace is disabled by your organization.', '你的组织已禁用插件市场。'],
+    ['Instead of queueing, try asking the agent to do something after the current task.', '无需排队，你可以直接让智能体在当前任务完成后继续处理。'],
+    ['Failed to reorder queued messages', "调整排队消息顺序失败"],
+    ['Failed to send queued message', '发送排队消息失败'],
+    ['Queued message deleted', '已删除排队消息'],
+    ['Pending message cancelled', '已取消待发送消息'],
+    ['Moved queued message to position 2 of 4', '已将排队消息移至第 2 / 4 位'],
+    ['Ask a side question', "提出副问题"],
+    ['Side question message', '副问题消息'],
+    ['Image and media attachments are not supported with /btw in remote conversations', "远程对话中的 /btw 不支持图片和媒体附件"],
+    ['Message subagent, @ to mention, / for actions', '向子智能体发消息，@ 引用，/ 执行动作'],
+    ['Insert emoji', "插入表情符号"],
+    ['Pick an emoji', "选择表情符号"],
+    ['Resolve / Return to Inbox', "标记解决 / 返回收件箱"],
+    ['just now', '刚刚'],
+    ['3m ago', '3 分钟前'],
+    ['34m ago', '34 分钟前'],
+    ['2h ago', '2 小时前'],
+    ['5d ago', '5 天前'],
+    ['1w ago', '1 周前'],
+    ['3mo ago', '3 个月前'],
+    ['1y ago', '1 年前'],
+    ['2w', '2周'],
+    ['1y', '1年'],
+    ['3 waiting on you', '3 项待你处理'],
+    ['Unread mention', '未读提及'],
+    ['Agent execution terminated due to error.', '智能体因错误终止执行。'],
+    ['Agent finished', '智能体已完成'],
+    ['Agent finished: Deployed staging check', '智能体已完成：Deployed staging check'],
+    ['Cannot revert a message that is still being sent', '无法回退正在发送的消息'],
+    ['Scrollable table', '可滚动表格'],
+    ['Virtual File Viewer', '虚拟文件查看器'],
+    ['Artifact Viewer', '产物查看器'],
+    ['Browser Subagent Viewer', '浏览器子智能体查看器'],
+    ['Sidecar View', '侧边辅助视图'],
+    ['MCP App', 'MCP 应用'],
+    ['Conversations (Archived)', '对话（已归档）'],
+    ['Projects (Archived)', '项目（已归档）'],
+    ['Workspaces (Archived)', '工作区（已归档）'],
+    ['Project archived', '项目已归档'],
+    ['Workspace archived', '工作区已归档'],
+    ['Failed to archive project', '归档项目失败'],
+    ['Failed to archive workspace', '归档工作区失败'],
+    ['Conversation Link', '对话链接'],
+    ['Sort and filter conversations (2 active)', '排序和筛选对话（已启用 2 项）'],
+    // 模式模型路由、推理强度与储备重置（Banked Resets）
+    ['About thinking effort', '关于推理强度'],
+    ['Max', "最高"],
+    ['Low\u2013Max', '低\u2013最高'],
+    ['Low\u2013Extra', '低\u2013极高'],
+    ['Gemini 4 Neon · Extra', 'Gemini 4 Neon · 极高'],
+    ['Gemini 4 Carbon · Max', 'Gemini 4 Carbon · 最高'],
+    ['Choose model for Planning', '选择模型：规划'],
+    ['Back to modes, choose model for Execution', '返回模式列表，选择模型：执行'],
+    ['Models for Verification', '可用模型：验证'],
+    ['Thinking effort for Gemini 4 Neon', '推理强度：Gemini 4 Neon'],
+    ['Change Planning model, currently Gemini 4 Neon · Extra', '更改规划模型，当前：Gemini 4 Neon · 极高'],
+    [
+      'Change Planning model, currently Gemini 4 Neon · Max. Your quota for this model has been reached.',
+      '更改规划模型，当前：Gemini 4 Neon · 最高。你对此模型的额度已用尽。',
+    ],
+    ['Resets in <1m', '不到 1 分钟后重置'],
+    ['Out of quota · resets in <1m', '额度已用尽 · 不到 1 分钟后重置'],
+    ['Out of quota · resets in 2h 15m', '额度已用尽 · 2 小时 15 分钟后重置'],
+    ['Banked Resets', '储备重置次数'],
+    ['Banked resets vault', '储备重置保险库'],
+    ['Covered by Banked Resets', "支持储备重置"],
+    ['Use 1 banked reset?', '使用 1 次储备重置？'],
+    ['Reset Gemini usage', '重置 Gemini 用量'],
+    ['Resetting Gemini usage', "正在重置 Gemini 用量"],
+    ['Refill your Gemini limits to 100%. The soonest-expiring reset is used first.', '将你的 Gemini 额度恢复至 100%，优先使用最快到期的重置次数。'],
+    ['You still have at least 20% quota remaining. Unused quota won\'t carry over.', '你当前仍剩余至少 20% 的额度，未使用的额度不会结转。'],
+    ['1 banked reset', '1 次储备重置'],
+    ['3 banked resets', '3 次储备重置'],
+    ['Redeemed Gemini quota reset! Gemini 5-hour and weekly limits are back to 100%.', '已兑换 Gemini 配额重置！Gemini 5 小时与每周额度已恢复至 100%。'],
+    ['Gemini 5h + Weekly · Expires Dec 25 (5d left)', 'Gemini 5 小时 + 每周额度 · 12 月 25 日到期（剩余 5 天）'],
+    // 项目邀请、团队智能体、浏览器场地与电脑操作子智能体
+    ['1 invite', '1 个邀请'],
+    ['3 invites', '3 个邀请'],
+    ['1 project invitation', '1 个项目邀请'],
+    ['3 project invitations', '3 个项目邀请'],
+    ['Accept an invitation to add the project to your sidebar.', "接受邀请以将该项目的入口添加到侧边栏。"],
+    ['Close project invitations popover', '关闭项目邀请弹窗'],
+    ['Failed to accept invitation.', '接受邀请失败。'],
+    ['Failed to decline invitation.', '拒绝邀请失败。'],
+    ['1 new team agent available', '有 1 个新团队智能体可用'],
+    ['3 new team agents available', '有 3 个新团队智能体可用'],
+    ['Choose which agents to show in your sidebar.', '选择要在侧边栏中显示的智能体。'],
+    ['Close new agents popover', '关闭新智能体弹窗'],
+    ['Added 1 team agent to sidebar', '已将 1 个团队智能体添加到侧边栏'],
+    ['Hidden 3 team agents from sidebar', '已从侧边栏隐藏 3 个团队智能体'],
+    ['Workspace Browser', '工作区浏览器'],
+    ['Local Chrome', '本地 Chrome'],
+    ['Shared control', '共享控制'],
+    ['Your Chrome tabs', '你的 Chrome 标签页'],
+    ['Open in Workspace', '在工作区中打开'],
+    ['Open in Local Chrome', '在本地 Chrome 中打开'],
+    ['Blocked or slow to embed. Open it in Workspace instead.', '无法内嵌或加载缓慢，请改为在工作区中打开。'],
+    ['Blocked or slow to embed. Open it in Local Chrome instead.', '无法内嵌或加载缓慢，请改为在本地 Chrome 中打开。'],
+    [
+      'Pages load without iframe restrictions. Take control at any time to pause the agent, or open a Local Chrome tab when a site needs your personal sign-in or security key.',
+      '页面加载不受内嵌框架限制。你可随时接管以暂停智能体，或在网站需要个人登录或安全密钥时打开本地 Chrome 标签页。',
+    ],
+    ['Browser is working', '浏览器正在运行'],
+    ['Live preview unavailable', '实时预览不可用'],
+    ['Computer Use', '电脑操作'],
+    ['Computer steps', '电脑操作步骤'],
+    ['Open computer screenshot', '打开电脑截图'],
+    ['Show 1 earlier step', '显示更早的 1 个步骤'],
+    ['Showing latest 5 computer steps', '显示最近 5 个电脑操作步骤'],
+    ['Starting Computer Use, Watch live', '正在启动电脑操作，观看实时画面'],
+    ['Started Computer Use, Watch live', '已启动电脑操作，观看实时画面'],
+    ['Opening localhost:3000/dashboard', '正在打开 localhost:3000/dashboard'],
+    ['Pressing Space', '正在按空格键'],
+    ['Pressing Enter', '正在按 Enter'],
+    ['Pressing Cmd+K', '正在按 Cmd+K'],
+    ['Clicking \u2194 Typing \u00d73', '正在点击 \u2194 正在输入 \u00d73'],
+    ['Opening localhost:5173 \u2194 Pressing Enter \u00d72', '正在打开 localhost:5173 \u2194 正在按 Enter \u00d72'],
+    ['Scrolling down \u00d74', '正在向下滚动 \u00d74'],
+    // 分支、标签页、系统权限、企业策略与 IDE 2.10.0 新增项
+    ['Detached at a1b2c3d', '分离头指针位于 a1b2c3d'],
+    ['Checked out in ../feature-wt', '已在 ../feature-wt 中检出'],
+    ['Line 12 \u2192 28', '第 12 \u2192 28 行'],
+    ['Preview tab, 3 items', '预览 标签页（3 项）'],
+    ['Review tab, 2 comments', '审核 标签页（2 条评论）'],
+    ['Configure what the agent can do in local and cloud conversations.', '配置智能体在本地和云端对话中可以执行的操作。'],
+    ['Controls permissions for cloud conversations.', '控制云端对话的权限。'],
+    ['ABFS Workspace (Beta)', 'ABFS 工作区（测试版）'],
+    ['Daily voice dictation limit reached. Try again later.', '已达到每日语音听写限额，请稍后再试。'],
+    ['Microphone access is blocked by your operating system.', '操作系统已阻止麦克风访问权限。'],
+    ['Hosted remote agents are disabled by your organization administrator.', "托管远程智能体已被你的组织管理员禁用。"],
+    ['No models are enabled by your organization policy. Contact your administrator to allow models.', '你的组织策略未启用任何模型。请联系管理员以允许使用模型。'],
+    ['Remote skill storage limit reached. 2 skills were not uploaded.', '已达到远程技能存储上限。有 2 项技能未上传。'],
+    ['Signed in to Gemini Enterprise', '已登录 Gemini Enterprise'],
+    ['You can close this tab and return to your IDE.', '你可以关闭此标签页并返回 IDE。'],
+    ['We couldn\'t load your available plans. Please try again.', "无法加载可用套餐，请重试。"],
+    ['Download Logs for Support', "下载支持日志"],
+    [
+      'Use VS Code friendly shortcuts (Cmd+L / Ctrl+L for chat, Cmd+Shift+L for new conversation, Cmd+Shift+A for search) to avoid colliding with built-in IDE shortcuts.',
+      '使用兼容 VS Code 的快捷键（Cmd+L / Ctrl+L 打开对话，Cmd+Shift+L 新建对话，Cmd+Shift+A 搜索），避免与 IDE 内置快捷键冲突。',
+    ],
+    [
+      'Additional command line arguments passed to the language server. Only honored from User (or Remote machine) settings; values in Workspace or Folder settings are ignored.',
+      '传递给语言服务器的额外命令行参数。仅在用户（或远程主机）设置中生效，工作区或文件夹设置中的值将被忽略。',
+    ],
+    ['It looks like you do not have a git repository opened.', "当前似乎未打开任何 Git 仓库。"],
+  ];
+
+  for (const [input, expected] of staticAndTemplatePairs) {
+    const out = translate(input);
+    assert.equal(out, expected, input);
+    assert.equal(translate(out), out, `not idempotent: ${input}`);
+  }
+
+  // 动态模板变量中含 $& / $' / 英文短词时必须原样保留且二次扫描幂等
+  const tricky = "Settings $& $$ $' 10 files";
+  for (const [input, expected] of [
+    [`Declined invite to ${tricky}`, `已拒绝加入 ${tricky} 的邀请`],
+    [`Move this conversation to "${tricky}"?`, `将此对话移到“${tricky}”？`],
+    [`Rewind to before ${tricky}`, `回退到以下消息之前：${tricky}`],
+    [`Microphone access for ${tricky} wasn't allowed.`, `未允许 ${tricky} 访问麦克风。`],
+    [`Could not open folder: ${tricky}`, `无法打开文件夹：${tricky}`],
+    [
+      `Can't access "${tricky}". macOS privacy settings are blocking Antigravity from this location. Allow Antigravity in System Settings > Privacy & Security > Files and Folders (or Full Disk Access).`,
+      `无法访问“${tricky}”。macOS 隐私设置阻止了 Antigravity 访问此位置。请在“系统设置 > 隐私与安全性 > 文件与文件夹”（或“完全磁盘访问权限”）中允许 Antigravity。`,
+    ],
+    [`Failed to add server: ${tricky}`, `添加服务器失败：${tricky}`],
+    [`Failed to load MCP servers: ${tricky}`, `加载 MCP 服务器失败：${tricky}`],
+    [`Failed to start sign-in to GitHub: ${tricky}`, `启动 GitHub 登录失败：${tricky}`],
+    [`Failed to update agent: ${tricky}`, `更新智能体失败：${tricky}`],
+    [`Failed to remove plugin: ${tricky}`, `移除插件失败：${tricky}`],
+    [`Failed to remove MyPlugin: ${tricky}`, `移除 MyPlugin 失败：${tricky}`],
+    [`Error generating commit message: ${tricky}`, `生成提交说明时出错：${tricky}`],
+  ]) {
+    const out = translate(input);
+    assert.equal(out, expected, input);
+    assert.equal(translate(out), out, `tricky variable altered on re-run: ${input}`);
+  }
+});
+
+test('2.40.0 aria-labels, englishLabels Max/Extra presets, user-data skips, and split JSX nodes are reversible', () => {
+  const store = new Map();
+  const nodes = [];
+  function makeEl(tag, { attrs = {}, selectors = [], parent = null } = {}) {
+    const attrMap = new Map(Object.entries(attrs));
+    const el = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      parentElement: parent,
+      childNodes: [],
+      matches(sel) {
+        return sel.split(',').some((part) => {
+          const s = part.trim();
+          if (selectors.includes(s)) return true;
+          const prefixMatch = s.match(/^\[data-testid\^="([^"]+)"\]$/);
+          if (prefixMatch && (attrMap.get('data-testid') || '').startsWith(prefixMatch[1])) return true;
+          const containsMatch = s.match(/^\[data-testid\*="([^"]+)"\]$/);
+          if (containsMatch && (attrMap.get('data-testid') || '').includes(containsMatch[1])) return true;
+          const exactMatch = s.match(/^\[data-testid="([^"]+)"\]$/);
+          if (exactMatch && attrMap.get('data-testid') === exactMatch[1]) return true;
+          if (s === '[data-effort]' && attrMap.has('data-effort')) return true;
+          return false;
+        });
+      },
+      closest(sel) {
+        for (let cur = this; cur; cur = cur.parentElement) {
+          if (cur.matches(sel)) return cur;
+        }
+        return null;
+      },
+      getAttribute: (k) => attrMap.get(k) ?? null,
+      setAttribute: (k, v) => attrMap.set(k, String(v)),
+      get textContent() {
+        return this.childNodes.map((c) => (c.nodeType === 3 ? c.nodeValue : c.textContent)).join('');
+      },
+    };
+    if (parent) parent.childNodes.push(el);
+    nodes.push(el);
+    return el;
+  }
+  function makeText(parent, value) {
+    const t = { nodeType: 3, nodeValue: value, parentElement: parent };
+    parent.childNodes.push(t);
+    nodes.push(t);
+    return t;
+  }
+
+  const doc = {
+    nodeType: 9,
+    readyState: 'loading',
+    documentElement: { lang: 'en' },
+    childNodes: [],
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    createTreeWalker(root) {
+      let list = nodes;
+      if (root !== doc) {
+        list = [];
+        const walk = (n) => {
+          for (const c of n.childNodes || []) {
+            list.push(c);
+            if (c.nodeType === 1) walk(c);
+          }
+        };
+        walk(root);
+      }
+      let i = 0;
+      return { nextNode: () => list[i++] ?? null };
+    },
+  };
+  const win = {
+    addEventListener() {},
+    removeEventListener() {},
+    location: { pathname: '/', href: 'http://127.0.0.1/' },
+    localStorage: {
+      getItem: (k) => store.get(k) ?? null,
+      setItem: (k, v) => store.set(k, String(v)),
+    },
+  };
+  const ctx = {
+    window: win,
+    document: doc,
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_NODE: 9 },
+    NodeFilter: { SHOW_TEXT: 4, SHOW_ELEMENT: 1 },
+  };
+  vm.createContext(ctx);
+  vm.runInContext(
+    source.replace(
+      '  function run() {',
+      '  globalThis.hooks = { applyChinese, setLang, setEnglishLabels, translateNode, translateElement };\n  function run() {',
+    ),
+    ctx,
+  );
+
+  // 1. aria-label 优先级（Open in Workspace 不得误落入 Open ...）与运行位置忙碌后缀
+  const tricky = "Project $& $'";
+  const ariaPairs = [
+    [`More options for ${tricky}`, `更多选项：${tricky}`],
+    ['2 waiting on you', '2 项待你处理'],
+    ['Select model, current: Claude Opus 5.5 High. Applies to /btw and messages sent after this turn', '选择模型，当前：Claude Opus 5.5 高。适用于 /btw 和本轮结束后发送的消息'],
+    ['Model: Gemini 2.5 Pro Max. Applies to messages sent after this turn', '模型：Gemini 2.5 Pro 最高。适用于本轮结束后发送的消息'],
+    ['Agent permissions preset: Turbo, Permissions cannot be changed while the agent is running', '智能体权限预设：极速，智能体运行期间无法更改权限'],
+    ['File Viewer header', '文件查看器标题栏'],
+    ['Virtual File Viewer header', '虚拟文件查看器标题栏'],
+    ['Open in Workspace', '在工作区中打开'],
+    ['Open in Local Chrome', '在本地 Chrome 中打开'],
+    ['Open in my-capsule.internal', '在 my-capsule.internal 中打开'],
+    ['3 invites, review project invitations', '查看项目邀请（3 个邀请）'],
+    [`Accept invitation to ${tricky}`, `接受项目邀请：${tricky}`],
+    [`Decline invitation to ${tricky}`, `拒绝项目邀请：${tricky}`],
+    [`Show ${tricky} in sidebar`, `在侧边栏中显示：${tricky}`],
+    [`Hide ${tricky} from sidebar`, `从侧边栏中隐藏：${tricky}`],
+    ['Starting Computer Use, Watch live', '正在启动电脑操作，观看实时画面'],
+    ['Started Computer Use, Watch live', '已启动电脑操作，观看实时画面'],
+    ['Mute tab', '静音标签页'],
+    ['Unmute tab', '取消静音标签页'],
+    [`Mute ${tricky}`, `静音：${tricky}`],
+    [`Unmute ${tricky}`, `取消静音：${tricky}`],
+    [`Unpin ${tricky}`, `取消固定：${tricky}`],
+    ['Where the agent runs, current: Remote (Connecting…)', '智能体运行位置：远程（正在连接…）'],
+    ['Where the agent runs, current: This Computer (Starting…)', '智能体运行位置：此电脑（正在启动…）'],
+    ['Where the agent runs, current: Remote (custom display name)', '智能体运行位置：Remote (custom display name)'],
+  ];
+  const ariaEls = ariaPairs.map(([raw]) => makeEl('button', { attrs: { 'aria-label': raw } }));
+
+  // 2. 用户数据节点保护（插件侧栏菜单项、邀请行显示名/账号、新团队智能体名称/标识）
+  const pluginShowItem = makeText(makeEl('div', { attrs: { 'data-testid': 'plugins-nav-show-item' } }), 'Settings');
+  const inviteRow = makeEl('div', { attrs: { 'data-testid': 'project-invite-row-ag1' } });
+  const inviteDisplayName = makeText(
+    makeEl('span', { parent: inviteRow, selectors: ['[data-testid^="project-invite-row-"] span.text-compact.font-medium.truncate'] }),
+    'Admin',
+  );
+  const inviteBySpan = makeEl('span', { parent: inviteRow });
+  const inviteByPrefix = makeText(inviteBySpan, 'Invited by @');
+  const inviteByUser = makeText(inviteBySpan, 'Admin');
+  const teamAgentRow = makeEl('div', { attrs: { 'data-testid': 'new-team-agent-row-t1' } });
+  const teamAgentName = makeText(
+    makeEl('span', { parent: teamAgentRow, selectors: ['[data-testid^="new-team-agent-row-"] span.text-compact.font-medium.truncate'] }),
+    'Mode',
+  );
+  const teamAgentIdentity = makeText(
+    makeEl('span', { parent: teamAgentRow, selectors: ['[data-testid^="new-team-agent-row-"] span.font-mono.truncate'] }),
+    'default',
+  );
+
+  // 3. NOd 即时发送提示拆分节点（保留内部 settings <button> 实例与事件回调）
+  const sendNotice = makeEl('span');
+  makeText(sendNotice, 'Messages now send immediately. Configure in');
+  makeText(sendNotice, ' ');
+  const sendNoticeTail = makeEl('span', { parent: sendNotice });
+  const settingsBtn = makeEl('button', { parent: sendNoticeTail });
+  const onSettingsClick = () => 'clicked';
+  settingsBtn.onClick = onSettingsClick;
+  makeText(settingsBtn, 'settings');
+  makeText(sendNoticeTail, '.');
+
+  // 4. wzc 储备重置确认弹窗 3 段内联 <span> 描述
+  const confirmContainer = makeEl('div', { attrs: { 'data-testid': 'banked-reset-confirm-description' } });
+  const confirmP = makeEl('p', { parent: confirmContainer });
+  makeText(confirmP, 'This will restore your');
+  makeText(confirmP, ' ');
+  const covSpan = makeEl('span', { parent: confirmP });
+  makeText(covSpan, 'Gemini 5-hour and weekly limits');
+  makeText(confirmP, ' ');
+  makeText(confirmP, 'back to 100% using your');
+  makeText(confirmP, ' ');
+  makeText(confirmP, 'soonest-expiring banked reset');
+  makeText(confirmP, ' ');
+  makeText(confirmP, '(');
+  const resetNameSpan = makeEl('span', { parent: confirmP });
+  makeText(resetNameSpan, 'Gemini quota reset');
+  makeText(confirmP, ', expires Dec 25');
+  makeText(confirmP, '). You will have');
+  makeText(confirmP, ' ');
+  const remainSpan = makeEl('span', { parent: confirmP });
+  makeText(remainSpan, 'no banked resets');
+  makeText(confirmP, ' ');
+  makeText(confirmP, 'remaining afterwards.');
+
+  // 5. 其他拆分计数节点、模型档位 Extra 及 polite 读屏公告
+  const newPill = makeEl('button', { attrs: { 'data-testid': 'new-team-agents-pill' } });
+  const newPillSpan = makeEl('span', { parent: newPill });
+  makeText(newPillSpan, '3');
+  makeText(newPillSpan, ' new');
+  const showAllBtn = makeEl('button', { attrs: { 'data-testid': 'new-team-agents-show-all' } });
+  makeText(showAllBtn, 'Show all (');
+  makeText(showAllBtn, '3');
+  makeText(showAllBtn, ')');
+  const bankedCount = makeEl('div', { attrs: { 'data-testid': 'banked-resets-count' } });
+  makeText(makeEl('span', { parent: bankedCount }), 'available');
+  const bankedRow = makeEl('div', { attrs: { 'data-testid': 'banked-reset-row-r1' } });
+  makeText(makeEl('span', { parent: bankedRow }), '2 left');
+  const effortPill = makeEl('button', { attrs: { 'data-testid': 'model-selector-picker-effort-pill', 'data-effort': 'xhigh' } });
+  const effortExtraText = makeText(effortPill, 'Extra');
+  const modePill = makeEl('button', {
+    attrs: {
+      'data-testid': 'model-selector-mode-pill',
+      'aria-label': 'Change Planning model, currently Gemini 4 Neon · Max',
+    },
+  });
+  const modePillText = makeText(modePill, 'Gemini 4 Neon · Extra');
+  const polite = makeEl('div', { selectors: ['#a11y-live-announcer-polite'] });
+  const politeText = makeText(polite, 'Joined Settings\u00a0');
+  const convoRow = makeEl('div', { attrs: { 'data-testid': 'conversation-row-sidebar' } });
+  const convoTitle = makeText(makeEl('span', { parent: convoRow }), 'Settings');
+  const rowStatus = makeEl('div', { selectors: ['.agy-row-status'], parent: convoRow });
+  const rowStatusH = makeText(makeEl('span', { parent: rowStatus }), '22h');
+  const rowStatusNow = makeText(makeEl('span', { parent: rowStatus }), 'now');
+
+  const userStep = makeEl('div', { attrs: { 'data-testid': 'user-input-step' } });
+  const userBodyText = makeText(makeEl('p', { parent: userStep }), 'Copy Settings');
+  const userActions = makeEl('div', { attrs: { 'data-testid': 'user-message-actions' }, parent: userStep });
+  const userCopyBtn = makeEl('button', { attrs: { 'aria-label': 'Copy' }, parent: userActions });
+  const userRevertBtn = makeEl('button', { attrs: { 'data-testid': 'revert-button', 'aria-label': 'Undo to this point' }, parent: userActions });
+
+  const mdContainer = makeEl('div', {
+    attrs: { 'data-testid': 'agent-response' },
+    selectors: ['[data-testid="agent-response"] [data-markdown-root]'],
+  });
+  const scrollTable = makeEl('div', {
+    attrs: { role: 'region', 'aria-label': 'Scrollable table' },
+    selectors: ['.md-table-scroll[role="region"]', '[data-testid="agent-response"] [data-markdown-root]'],
+    parent: mdContainer,
+  });
+  const tableCellEl = makeEl('td', {
+    selectors: ['[data-testid="agent-response"] [data-markdown-root]'],
+    parent: scrollTable,
+  });
+  const tableCellText = makeText(tableCellEl, 'Settings');
+
+  ctx.hooks.applyChinese(false);
+
+  ariaPairs.forEach(([, expected], idx) => {
+    assert.equal(ariaEls[idx].getAttribute('aria-label'), expected);
+  });
+  assert.equal(pluginShowItem.nodeValue, 'Settings');
+  assert.equal(inviteDisplayName.nodeValue, 'Admin');
+  assert.equal(inviteByPrefix.nodeValue, '邀请人：@');
+  assert.equal(inviteByUser.nodeValue, 'Admin');
+  assert.equal(teamAgentName.nodeValue, 'Mode');
+  assert.equal(teamAgentIdentity.nodeValue, 'default');
+  assert.equal(sendNotice.textContent, '消息现在会立即发送，可在设置中配置。');
+  assert.equal(sendNoticeTail.childNodes[0], settingsBtn);
+  assert.equal(settingsBtn.onClick, onSettingsClick);
+  assert.equal(
+    confirmP.textContent,
+    '这会将你的 Gemini 5 小时与每周额度 恢复至 100%，所使用的是最快到期的储备重置（Gemini 配额重置，12 月 25 日到期）。之后你将剩余 0 次储备重置。',
+  );
+  assert.equal(newPillSpan.textContent, '3 个新智能体');
+  assert.equal(showAllBtn.textContent, '显示全部 (3)');
+  assert.equal(bankedCount.textContent, '次可用');
+  assert.equal(bankedRow.textContent, '剩余 2 次');
+  assert.equal(effortExtraText.nodeValue, '极高');
+  assert.equal(modePillText.nodeValue, 'Gemini 4 Neon · 极高');
+  assert.equal(modePill.getAttribute('aria-label'), '更改规划模型，当前：Gemini 4 Neon · 最高');
+  assert.equal(politeText.nodeValue, '已加入 Settings\u00a0');
+  assert.equal(convoTitle.nodeValue, 'Settings');
+  assert.equal(rowStatusH.nodeValue, '22小时');
+  assert.equal(rowStatusNow.nodeValue, '刚刚');
+  assert.equal(userBodyText.nodeValue, 'Copy Settings');
+  assert.equal(userCopyBtn.getAttribute('aria-label'), '复制');
+  assert.equal(userRevertBtn.getAttribute('aria-label'), '撤销到此处');
+  assert.equal(scrollTable.getAttribute('aria-label'), '可滚动表格');
+  assert.equal(tableCellText.nodeValue, 'Settings');
+
+  // 动态 characterData 更新邀请人用户名或读屏公告，不得误翻用户名称
+  inviteByUser.nodeValue = 'Default';
+  inviteByUser.__zh_patched = false;
+  ctx.hooks.translateNode(inviteByUser);
+  assert.equal(inviteByUser.nodeValue, 'Default');
+  politeText.nodeValue = 'Hidden Admin from sidebar\u00a0';
+  politeText.__zh_patched = false;
+  ctx.hooks.translateNode(politeText);
+  assert.equal(politeText.nodeValue, '已从侧边栏隐藏 Admin\u00a0');
+
+  // 开启「选项名保留英文」后，Extra / Max 档位恢复英文，说明文字保持中文
+  ctx.hooks.setEnglishLabels(true);
+  assert.equal(effortExtraText.nodeValue, 'Extra');
+  assert.equal(modePillText.nodeValue, 'Gemini 4 Neon · Extra');
+  assert.equal(modePill.getAttribute('aria-label'), '更改规划模型，当前：Gemini 4 Neon · Max');
+  ctx.hooks.setEnglishLabels(false);
+  assert.equal(effortExtraText.nodeValue, '极高');
+  assert.equal(modePillText.nodeValue, 'Gemini 4 Neon · 极高');
+
+  // 切回英文时，所有拆分节点与属性 100% 还原原文
+  ctx.hooks.setLang('en');
+  assert.equal(sendNotice.textContent, 'Messages now send immediately. Configure in settings.');
+  assert.equal(
+    confirmP.textContent,
+    'This will restore your Gemini 5-hour and weekly limits back to 100% using your soonest-expiring banked reset (Gemini quota reset, expires Dec 25). You will have no banked resets remaining afterwards.',
+  );
+  assert.equal(newPillSpan.textContent, '3 new');
+  assert.equal(showAllBtn.textContent, 'Show all (3)');
+  assert.equal(bankedCount.textContent, 'available');
+  assert.equal(bankedRow.textContent, '2 left');
+  assert.equal(rowStatusH.nodeValue, '22h');
+  assert.equal(rowStatusNow.nodeValue, 'now');
+  assert.equal(userCopyBtn.getAttribute('aria-label'), 'Copy');
+  assert.equal(userRevertBtn.getAttribute('aria-label'), 'Undo to this point');
+  assert.equal(scrollTable.getAttribute('aria-label'), 'Scrollable table');
+});
+
