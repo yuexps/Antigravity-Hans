@@ -205,19 +205,67 @@ const activityPrefixes = [
   ['Searched for files: ', '已搜索文件：'], ['Invoked subagent: ', '已调用子智能体：'],
   ['Used MCP tool: ', '已使用 MCP 工具：'], ['Forked from ', '派生自 '],
 ];
-function translateActivity(value) {
-  const text = value.trim();
-  if (/^(?:已读取 URL：|已搜索网页：|已搜索文件：|已调用子智能体：|已使用 MCP 工具：|派生自 )/.test(text) ||
-    /^正在使用浏览器(?: · [\s\S]+)?（\d+ 秒）$/.test(text)) return value;
+function translateSingleActivityStep(step) {
+  const exact = matchExactPhrase(step);
+  if (exact) return exact;
   for (const [prefix, translated] of activityPrefixes) {
-    if (text.startsWith(prefix) && text.length > prefix.length) {
-      return value.replace(text, () => translated + text.slice(prefix.length));
+    if (step.startsWith(prefix) && step.length > prefix.length) {
+      return translated + step.slice(prefix.length);
     }
   }
-  const browser = text.match(/^Using browser(?: · ([\s\S]+))? \((\d+)s\)$/);
-  if (browser) return value.replace(text, () => `正在使用浏览器${browser[1] ? ` · ${browser[1]}` : ''}（${browser[2]} 秒）`);
-  const earlier = text.match(/^Show (\d+) earlier steps$/);
+  const browser = step.match(/^Using browser(?: · ([\s\S]+))? \((\d+)s\)$/);
+  if (browser) return `正在使用浏览器${browser[1] ? ` · ${browser[1]}` : ''}（${browser[2]} 秒）`;
+  const openingHost = step.match(/^Opening ((?:localhost|\d{1,3}(?:\.\d{1,3}){3}|(?:[a-z0-9-]+\.)+[a-z]{2,})(?::\d+)?(?:\/[^\s]*)?)$/i);
+  if (openingHost) return `正在打开 ${openingHost[1]}`;
+  const pressingKey = step.match(/^Pressing (Space|Enter|Return|Tab|Escape|Esc|Backspace|Delete|Insert|Home|End|Page ?Up|Page ?Down|Arrow(?:Up|Down|Left|Right)|Up|Down|Left|Right|F(?:[1-9]|1[0-2])|Caps ?Lock|Print ?Screen|(?:(?:Ctrl|Cmd|Command|Alt|Option|Shift|Meta|Super)\+)+\S+|[A-Z0-9])$/);
+  if (pressingKey) return pressingKey[1] === 'Space' ? '正在按空格键' : `正在按 ${pressingKey[1]}`;
+  return null;
+}
+function translateActivity(value) {
+  const text = value.trim();
+  if (/^(?:已读取 URL：|已搜索网页：|已搜索文件：|已调用子智能体：|已使用 MCP 工具：|派生自 |显示更早的 \d+ 个步骤$|显示最近 \d+ 个电脑操作步骤$|(?:正在启动|已启动).+，观看实时画面$|正在打开 (?:localhost|\d{1,3}\.|[a-z0-9-]+\.)|正在按 )/i.test(text) ||
+    /^正在使用浏览器(?: · [\s\S]+)?（\d+ 秒）$/.test(text) ||
+    (/[\u4e00-\u9fff]/.test(text) && (text.includes(' \u2194 ') || / \u00d7\d+$/.test(text)))) return value;
+  const earlier = text.match(/^Show (\d+) earlier steps?$/);
   if (earlier) return value.replace(text, () => `显示更早的 ${earlier[1]} 个步骤`);
+  const latestComp = text.match(/^Showing latest (\d+) computer steps?$/);
+  if (latestComp) return value.replace(text, () => `显示最近 ${latestComp[1]} 个电脑操作步骤`);
+  const watchLive = text.match(/^(Starting|Started) ([^\r\n]+?), Watch live$/);
+  if (watchLive) {
+    const prefix = watchLive[1] === 'Starting' ? '正在启动' : '已启动';
+    const target = watchLive[2] === 'Computer Use' ? '电脑操作' : ` ${watchLive[2]}`;
+    return value.replace(text, () => `${prefix}${target}，观看实时画面`);
+  }
+  const single = translateSingleActivityStep(text);
+  if (single && !phrases.has(text) && !lowerPhrases.has(text.toLowerCase())) {
+    return value.replace(text, () => single);
+  }
+  // 2.40.0 电脑操作子智能体会将连续重复动作折叠为 "A ↔ B ×3" 或 "Clicking ×3"。
+  if (text.includes(' \u2194 ') || / \u00d7\d+$/.test(text)) {
+    const collapsed = text.match(/^([\s\S]+?)(?: \u00d7(\d+))?$/);
+    if (collapsed) {
+      const segments = collapsed[1].split(' \u2194 ');
+      const translatedSegments = [];
+      let changed = false;
+      let allKnown = true;
+      for (const seg of segments) {
+        const hit = translateSingleActivityStep(seg);
+        if (hit) {
+          translatedSegments.push(hit);
+          if (hit !== seg) changed = true;
+        } else if (/[\u4e00-\u9fff]/.test(seg)) {
+          translatedSegments.push(seg);
+        } else {
+          allKnown = false;
+          break;
+        }
+      }
+      if (allKnown && changed) {
+        const suffix = collapsed[2] ? ` \u00d7${collapsed[2]}` : '';
+        return value.replace(text, () => translatedSegments.join(' \u2194 ') + suffix);
+      }
+    }
+  }
   return null;
 }
 
@@ -240,6 +288,13 @@ const dynamicPatterns = [
   [/(\d+)\s*weeks?\s*ago\b/gi, '$1 周前'],
   [/(\d+)\s*months?\s*ago\b/gi, '$1 个月前'],
   [/(\d+)\s*years?\s*ago\b/gi, '$1 年前'],
+  [/^(\d+)\s*s\s+ago$/i, '$1 秒前'],
+  [/^(\d+)\s*m\s+ago$/i, '$1 分钟前'],
+  [/^(\d+)\s*h\s+ago$/i, '$1 小时前'],
+  [/^(\d+)\s*d\s+ago$/i, '$1 天前'],
+  [/^(\d+)\s*w\s+ago$/i, '$1 周前'],
+  [/^(\d+)\s*mo\s+ago$/i, '$1 个月前'],
+  [/^(\d+)\s*y(?:r)?\s+ago$/i, '$1 年前'],
   [/^about (\d+\s*(?:years?|months?|weeks?|days?|hours?|minutes?|seconds?))$/gi, (_m, dur) => '大约 ' + formatRelativeTime(dur)],
   [/^over (\d+\s*(?:years?|months?|weeks?|days?|hours?|minutes?|seconds?))$/gi, (_m, dur) => '超过 ' + formatRelativeTime(dur)],
   [/^almost (\d+\s*(?:years?|months?|weeks?|days?|hours?|minutes?|seconds?))$/gi, (_m, dur) => '将近 ' + formatRelativeTime(dur)],
@@ -286,8 +341,17 @@ const dynamicPatterns = [
   [/^(\d+)h$/g, '$1小时'],
   [/^(\d+)m$/g, '$1分钟'],
   [/^(\d+)s$/g, '$1秒'],
-  [/^Resets in ((?:\d+\s*[dhms]\b\s*)+)$/gi, (_m, dur) => `${formatShortDuration(dur)}后重置`],
+  [/^(\d+)w$/g, '$1周'],
+  [/^(\d+)y$/g, '$1年'],
+  [/^(\d+) waiting on you$/, '$1 项待你处理'],
+  [/^Resets in (<1m|(?:\d+\s*[dhms]\b\s*)+)$/gi, (_m, dur) => `${dur === '<1m' ? '不到 1 分钟' : formatShortDuration(dur)}后重置`],
+  [/^Out of quota \u00b7 resets in (<1m|(?:\d+\s*[dhms]\b\s*)+)$/gi, (_m, dur) => `额度已用尽 · ${dur === '<1m' ? '不到 1 分钟' : formatShortDuration(dur)}后重置`],
   [/^(\d+(?:\.\d+)?)%\s*left$/i, '剩余 $1%'],
+  [/^(\d+) invites?$/, '$1 个邀请'],
+  [/^(\d+) project invitations?$/, '$1 个项目邀请'],
+  [/^(\d+) banked resets?$/, '$1 次储备重置'],
+  [/^(\d+) items?$/, '$1 项'],
+  [/^Show all \((\d+)\)$/i, '显示全部 ($1)'],
   // 额度面板的积分余额与「本组模型」提示都带变量：数字/逗号金额原样保留，
   // 模型名是产品名，只把列表分隔符换成中文顿号。
   [/^Available AI credits:\s*([\d,]+(?:\.\d+)?)$/i, '可用 AI 积分：$1'],
@@ -301,7 +365,7 @@ const dynamicPatterns = [
   [/^Install (.+)$/g, '安装 $1'],
   [/^More actions for (.+)$/g, '$1 的更多操作'],
   [/Select (Next|Previous) (Conversation|对话)/g, (_m, dir) => `选择${dir === 'Next' ? '下一个' : '上一个'}对话`],
-  [/^Select model, current: (.+)$/g, (_m, name) => '选择模型，当前：' + name.replace(/\b(Orchestrator|Extra High|High|Medium|Low)\b/g, (label) => (englishLabels ? label : (phrases.get(label) ?? label)))],
+  [/^Select model, current: (.+)$/g, (_m, name) => '选择模型，当前：' + localizeModelSummary(name)],
   [/^Select project, current: (.+)$/g, (_m, name) => '选择项目，当前：' + (matchExactPhrase(name) ?? name)],
   [/^Branch, current: (.+)$/g, (_m, branch) => '分支，当前：' + branch],
   [/^Agent permissions preset selector, current: (.+)$/g, (_m, name) => '智能体权限预设选择器，当前：' + (englishLabels && englishLabelsPreset.has(name.trim().toLowerCase()) ? name : (matchExactPhrase(name) ?? name))],
@@ -310,15 +374,20 @@ const dynamicPatterns = [
   [/Your Plan:\s*(.+)/g, '你的套餐：$1'],
   [/Autocomplete Speed:\s*(.+)/g, '补全速度: $1'],
   [/Send feedback as (.+)/g, '以 $1 发送反馈'],
-  [/\b(Gemini|GPT-OSS) ([^(]+?) \((Extra High|High|Medium|Low)\)/g, (_match, family, model, effort) => {
+  [/\b(Gemini|GPT-OSS|Claude|Sonnet|Opus|Haiku) ([^(]+?) \((Max|Extra High|Extra|High|Medium|Low)\)/g, (_match, family, model, effort) => {
     if (englishLabels) return _match;
-    const efforts = { 'Extra High': '极高', High: '高', Medium: '中', Low: '低' };
-    return `${family} ${model.trim()} (${efforts[effort] ?? effort})`;
+    return `${family} ${model.trim()} (${localizeEffortToken(effort)})`;
   }],
-  [/^(Gemini [\w. -]+?)\s+(Extra High|High|Medium|Low)$/g, (_match, model, effort) => {
+  [/^(Gemini [\w. -]+?)\s+(Max|Extra High|Extra|High|Medium|Low)$/g, (_match, model, effort) => {
     if (englishLabels) return _match;
-    const efforts = { 'Extra High': '极高', High: '高', Medium: '中', Low: '低' };
-    return model.trim() + ' ' + (efforts[effort] ?? effort);
+    return model.trim() + ' ' + localizeEffortToken(effort);
+  }],
+  [/^((?:Gemini|GPT-OSS|Claude|Sonnet|Opus|Haiku|Orchestrator)[\w. ()-]*?)\s*\u00b7\s*(Max|Extra High|Extra|High|Medium|Low)$/g, (_match, model, effort) => {
+    return `${localizeModelSummary(model.trim())} · ${localizeEffortToken(effort)}`;
+  }],
+  [/^(Low|Medium|High|Extra High|Extra|Max)\u2013(Low|Medium|High|Extra High|Extra|Max)$/g, (_match, fromEffort, toEffort) => {
+    if (englishLabels) return _match;
+    return `${localizeEffortToken(fromEffort)}\u2013${localizeEffortToken(toEffort)}`;
   }],
   [/^(Learn more|了解更多) about\s*(.+)$/g, '了解更多关于 $2'],
 ];
@@ -375,6 +444,119 @@ function formatReactionActors(who) {
   const withOther = text.match(/^([\s\S]+?),? and (\d+) others?$/);
   if (withOther) return `${withOther[1]} 及其他 ${withOther[2]} 人`;
   return text;
+}
+
+const effortTokenMap = new Map([
+  ['max', '最高'],
+  ['extra high', '极高'],
+  ['extra', '极高'],
+  ['high', '高'],
+  ['medium', '中'],
+  ['low', '低'],
+]);
+
+function localizeEffortToken(token) {
+  if (!token || englishLabels) return token;
+  const custom = applyCustomTranslation(token);
+  if (custom !== null) return custom;
+  return effortTokenMap.get(token.trim().toLowerCase()) ?? token;
+}
+
+function localizeModelSummary(raw) {
+  if (!raw) return raw;
+  return raw
+    .replace(/\s*\u00b7\s*(Max|Extra High|Extra|High|Medium|Low)(?=\s*$|[.)])/g, (m, effort) => englishLabels ? m : ` · ${localizeEffortToken(effort)}`)
+    .replace(/\((Max|Extra High|Extra|High|Medium|Low)\)/g, (m, effort) => englishLabels ? m : `(${localizeEffortToken(effort)})`)
+    .replace(/\b(Orchestrator|Max|Extra High|High|Medium|Low)\b/g, (label) => {
+      if (englishLabels && englishLabelsPreset.has(label.toLowerCase())) return label;
+      return effortTokenMap.get(label.toLowerCase()) ?? phrases.get(label) ?? label;
+    });
+}
+
+function localizeModeName(raw) {
+  if (!raw) return raw;
+  const custom = applyCustomTranslation(raw);
+  if (custom !== null) return custom;
+  const trimmed = raw.trim();
+  if (englishLabels && englishLabelsPreset.has(trimmed.toLowerCase())) return raw;
+  return matchExactPhrase(trimmed) ?? raw;
+}
+
+function formatBrowserVenueInline(raw) {
+  const trimmed = raw.trim();
+  if (trimmed === 'Workspace') return '工作区';
+  if (trimmed === 'Local Chrome') return '本地 Chrome ';
+  if (trimmed === 'Workspace Browser') return '工作区浏览器';
+  const padL = /^[A-Za-z0-9]/.test(trimmed) ? ' ' : '';
+  const padR = /[A-Za-z0-9]$/.test(trimmed) ? ' ' : '';
+  return `${padL}${trimmed}${padR}`;
+}
+
+function formatGeminiCoverage(raw) {
+  const text = raw.trim();
+  if (text === 'Gemini limits' || text === 'Gemini limit') return 'Gemini 额度';
+  const shortMatch = text.match(/^Gemini ((?:(?:\d+\s*[smhd]|Daily|Weekly)(?:\s*\+\s*)?)+)$/i);
+  if (shortMatch) {
+    const parts = shortMatch[1].split(/\s*\+\s*/).map((part) => {
+      if (/^daily$/i.test(part)) return '每日';
+      if (/^weekly$/i.test(part)) return '每周';
+      return formatShortDuration(part);
+    });
+    return `Gemini ${parts.join(' + ')}额度`;
+  }
+  const longMatch = text.match(/^Gemini (.+?) limits?$/i);
+  if (longMatch) {
+    const tokens = longMatch[1].split(/,\s*|\s+and\s+/i);
+    const mapped = [];
+    let ok = tokens.length > 0;
+    for (const token of tokens) {
+      const t = token.trim();
+      let m;
+      if (/^daily$/i.test(t)) mapped.push('每日');
+      else if (/^weekly$/i.test(t)) mapped.push('每周');
+      else if ((m = t.match(/^(\d+)-(second|minute|hour|day)$/i))) {
+        const unit = { second: '秒', minute: '分钟', hour: '小时', day: '天' }[m[2].toLowerCase()];
+        mapped.push(`${m[1]} ${unit}`);
+      } else {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      const joined = mapped.length <= 1
+        ? mapped.join('')
+        : `${mapped.slice(0, -1).join('、')}与${mapped[mapped.length - 1]}`;
+      return `Gemini ${joined}额度`;
+    }
+  }
+  return raw;
+}
+
+function formatBankedResetLabel(raw) {
+  const trimmed = raw.trim();
+  if (trimmed === 'Gemini quota reset') return matchExactPhrase(trimmed) ?? 'Gemini 配额重置';
+  return matchExactPhrase(trimmed) ?? raw;
+}
+
+function formatDaysLeftNarrow(raw) {
+  const trimmed = raw.trim();
+  const narrow = trimmed.match(/^(\d+)\s*(?:d|days?|天)$/i);
+  if (narrow) return `${narrow[1]} 天`;
+  return formatShortDuration(trimmed);
+}
+
+function formatAgentRunLocation(raw) {
+  const trimmed = raw.trim();
+  if (trimmed === 'This Computer') return '此电脑';
+  if (trimmed === 'Remote') return '远程';
+  if (trimmed === 'Cloud') return '云端';
+  const busy = trimmed.match(/^([\s\S]+?) \((Connecting\u2026|Cloning\u2026|Starting\u2026|Preparing\u2026|Provisioning\u2026|Stopping\u2026|Reconnecting\u2026|Disconnecting\u2026)\)$/);
+  if (busy) {
+    const base = busy[1] === 'This Computer' ? '此电脑' : busy[1] === 'Remote' ? '远程' : busy[1] === 'Cloud' ? '云端' : busy[1];
+    const status = matchExactPhrase(busy[2]) ?? busy[2];
+    return `${base}（${status}）`;
+  }
+  return raw;
 }
 
 // 核心翻译流水线：精准完全匹配优先 -> 动态进度栏 -> 长句及复合短语子串 -> 动态变量规则
@@ -526,6 +708,142 @@ function translate(value) {
   if ((wsl = trimmed.match(/^Installing into ([\s\S]+)…$/))) return value.replace(trimmed, () => '正在安装到 ' + wsl[1] + '…');
   if (/^(正在设置 WSL：|正在安装到 )/.test(trimmed)) return value;
 
+  // 2.40.0 步骤计划胶囊、模式模型切换、储备重置、项目邀请、浏览器场地及系统错误模板（全部保护变量并保幂等）
+  if (/^(?:\d+\/\d+ 步(?: · \d+ 步失败)?(?: · \d+ 步已跳过)?(?:。(?:显示计划|隐藏计划))?|滚动到底部（\d+ 条未读）|选择模型：|返回模式列表，选择模型：|可用模型：|推理强度：|更改.+模型，当前：|无法内嵌或加载缓慢，请改为在.+中打开。|页面加载不受内嵌框架限制。[\s\S]+|有 \d+ 个新(?:团队)?智能体可用|已将 \d+ 个(?:团队)?智能体添加到侧边栏|已从侧边栏隐藏 \d+ 个(?:团队)?智能体|已拒绝加入 .+ 的邀请|(?:接受|拒绝)邀请失败。|排序和筛选对话（已启用 \d+ 项）|将此对话移到“[\s\S]+”？|已将排队消息移至第 \d+ \/ \d+ 位|回退到以下消息之前：[\s\S]*|分离头指针位于 [0-9a-f]+|已在 .+ 中检出|第 \d+ \u2192 \d+ 行|.+ 标签页（\d+ (?:项|条评论|条未读)）|未允许 .+ 访问麦克风。|无法打开文件夹：[\s\S]*|无法访问“[\s\S]+”。macOS 隐私设置阻止了 Antigravity 访问此位置。[\s\S]+|添加服务器失败：[\s\S]*|加载 MCP 服务器失败：[\s\S]*|启动 .+ 登录失败：[\s\S]*|(?:更新|移除)(?:智能体|插件)失败：[\s\S]*|移除 .+ 失败：[\s\S]*|生成提交说明时出错：[\s\S]*|智能体已完成：[\s\S]*|[\s\S]+有 \d+ 项技能未上传。|已兑换.+！.+已恢复至 100%。|.+ · .+到期（剩余 .+）)$/.test(trimmed)) return value;
+  const stepPlan = trimmed.match(/^(\d+\/\d+) steps(?: \u00b7 (\d+) failed)?(?: \u00b7 (\d+) skipped)?(?:\. (Show|Hide) plan)?$/);
+  if (stepPlan) {
+    const failedPart = stepPlan[2] ? ` · ${stepPlan[2]} 步失败` : '';
+    const skippedPart = stepPlan[3] ? ` · ${stepPlan[3]} 步已跳过` : '';
+    const planAction = stepPlan[4] ? `。${stepPlan[4] === 'Show' ? '显示计划' : '隐藏计划'}` : '';
+    return value.replace(trimmed, () => `${stepPlan[1]} 步${failedPart}${skippedPart}${planAction}`);
+  }
+  const scrollUnread = trimmed.match(/^Scroll to Bottom \((\d+) unread\)$/);
+  if (scrollUnread) return value.replace(trimmed, () => `滚动到底部（${scrollUnread[1]} 条未读）`);
+  const chooseModeModel = trimmed.match(/^Choose model for ([^\r\n]+)$/);
+  if (chooseModeModel) return value.replace(trimmed, () => `选择模型：${localizeModeName(chooseModeModel[1])}`);
+  const backToModes = trimmed.match(/^Back to modes, choose model for ([^\r\n]+)$/);
+  if (backToModes) return value.replace(trimmed, () => `返回模式列表，选择模型：${localizeModeName(backToModes[1])}`);
+  const modelsForMode = trimmed.match(/^Models for ([^\r\n]+)$/);
+  if (modelsForMode) return value.replace(trimmed, () => `可用模型：${localizeModeName(modelsForMode[1])}`);
+  const effortForModel = trimmed.match(/^Thinking effort for ([^\r\n]+)$/);
+  if (effortForModel) return value.replace(trimmed, () => `推理强度：${effortForModel[1]}`);
+  const changeModeModel = trimmed.match(/^Change ([^\r\n]+?) model, currently ([^\r\n]+?)(?:\. (Your quota for this model [\s\S]+))?$/);
+  if (changeModeModel) {
+    const modeZh = localizeModeName(changeModeModel[1]);
+    const padL = /^[A-Za-z0-9]/.test(modeZh) ? ' ' : '';
+    const padR = /[A-Za-z0-9]$/.test(modeZh) ? ' ' : '';
+    const modelZh = localizeModelSummary(changeModeModel[2]);
+    const quotaTail = changeModeModel[3] ? `。${translate(changeModeModel[3]).replace(/^[。\s]+/, '')}` : '';
+    return value.replace(trimmed, () => `更改${padL}${modeZh}${padR}模型，当前：${modelZh}${quotaTail}`);
+  }
+  const openInVenue = trimmed.match(/^Open in (Workspace|Local Chrome)$/);
+  if (openInVenue) {
+    return value.replace(trimmed, () => openInVenue[1] === 'Workspace' ? '在工作区中打开' : '在本地 Chrome 中打开');
+  }
+  const blockedEmbed = trimmed.match(/^Blocked or slow to embed\. Open it in ([^\r\n]+) instead\.$/);
+  if (blockedEmbed) {
+    const venue = formatBrowserVenueInline(blockedEmbed[1]).trimEnd();
+    const padR = /[A-Za-z0-9]$/.test(venue) ? ' ' : '';
+    return value.replace(trimmed, () => `无法内嵌或加载缓慢，请改为在${venue}${padR}中打开。`);
+  }
+  const sharedControlBody = trimmed.match(/^Pages load without iframe restrictions\. Take control at any time to pause the agent, or open a ([^\r\n]+) tab when a site needs your personal sign-in or security key\.$/);
+  if (sharedControlBody) {
+    const venue = formatBrowserVenueInline(sharedControlBody[1]);
+    return value.replace(trimmed, () => `页面加载不受内嵌框架限制。你可随时接管以暂停智能体，或在网站需要个人登录或安全密钥时打开${venue}标签页。`);
+  }
+  const newTeamAgents = trimmed.match(/^(\d+) new (team )?agents? available$/);
+  if (newTeamAgents) return value.replace(trimmed, () => `有 ${newTeamAgents[1]} 个新${newTeamAgents[2] ? '团队' : ''}智能体可用`);
+  const addedTeamAgents = trimmed.match(/^Added (\d+) (team )?agents? to sidebar$/);
+  if (addedTeamAgents) return value.replace(trimmed, () => `已将 ${addedTeamAgents[1]} 个${addedTeamAgents[2] ? '团队' : ''}智能体添加到侧边栏`);
+  const hiddenTeamAgents = trimmed.match(/^Hidden (\d+) (team )?agents? from sidebar$/);
+  if (hiddenTeamAgents) return value.replace(trimmed, () => `已从侧边栏隐藏 ${hiddenTeamAgents[1]} 个${hiddenTeamAgents[2] ? '团队' : ''}智能体`);
+  const declinedInvite = trimmed.match(/^Declined invite to ([^\r\n]+)$/);
+  if (declinedInvite) return value.replace(trimmed, () => `已拒绝加入 ${declinedInvite[1]} 的邀请`);
+  const failedInvite = trimmed.match(/^Failed to (accept|decline) invitation\.$/);
+  if (failedInvite) return value.replace(trimmed, () => `${failedInvite[1] === 'accept' ? '接受' : '拒绝'}邀请失败。`);
+  const sortFilterActive = trimmed.match(/^Sort and filter conversations \((\d+) active\)$/);
+  if (sortFilterActive) return value.replace(trimmed, () => `排序和筛选对话（已启用 ${sortFilterActive[1]} 项）`);
+  const moveConvoTo = trimmed.match(/^Move this conversation to "([\s\S]+)"\?$/);
+  if (moveConvoTo) return value.replace(trimmed, () => `将此对话移到“${moveConvoTo[1]}”？`);
+  const movedQueued = trimmed.match(/^Moved queued message to position (\d+) of (\d+)$/);
+  if (movedQueued) return value.replace(trimmed, () => `已将排队消息移至第 ${movedQueued[1]} / ${movedQueued[2]} 位`);
+  const rewindBefore = trimmed.match(/^Rewind to before ([\s\S]+)$/);
+  if (rewindBefore) return value.replace(trimmed, () => `回退到以下消息之前：${rewindBefore[1]}`);
+  const detachedAt = trimmed.match(/^Detached at ([0-9a-f]{7,40})$/i);
+  if (detachedAt) return value.replace(trimmed, () => `分离头指针位于 ${detachedAt[1]}`);
+  const checkedOutIn = trimmed.match(/^Checked out in ([^\r\n]+)$/);
+  if (checkedOutIn) return value.replace(trimmed, () => `已在 ${checkedOutIn[1]} 中检出`);
+  const diffLineRange = trimmed.match(/^Line (\d+) \u2192 (\d+)$/);
+  if (diffLineRange) return value.replace(trimmed, () => `第 ${diffLineRange[1]} \u2192 ${diffLineRange[2]} 行`);
+  const auxTabBadge = trimmed.match(/^([^\r\n]+?) tab, (\d+) (items?|comments?|unread)$/);
+  if (auxTabBadge) {
+    const tabName = matchExactPhrase(auxTabBadge[1]) ?? auxTabBadge[1];
+    const badgeUnit = auxTabBadge[3].startsWith('item') ? '项' : auxTabBadge[3].startsWith('comment') ? '条评论' : '条未读';
+    return value.replace(trimmed, () => `${tabName} 标签页（${auxTabBadge[2]} ${badgeUnit}）`);
+  }
+  const surfacePerms = trimmed.match(/^Configure what the agent can do in local and (remote|cloud) conversations\.$/);
+  if (surfacePerms && surfacePerms[1] === 'cloud') {
+    return value.replace(trimmed, () => '配置智能体在本地和云端对话中可以执行的操作。');
+  }
+  const controlsPerms = trimmed.match(/^Controls permissions for (remote|cloud) conversations\.$/);
+  if (controlsPerms) {
+    return value.replace(trimmed, () => `控制${controlsPerms[1] === 'cloud' ? '云端' : '远程'}对话的权限。`);
+  }
+  const micDeniedFor = trimmed.match(/^Microphone access for ([^\r\n]+) wasn't allowed\.$/);
+  if (micDeniedFor) return value.replace(trimmed, () => `未允许 ${micDeniedFor[1]} 访问麦克风。`);
+  const couldNotOpenFolder = trimmed.match(/^Could not open folder: ([\s\S]+)$/);
+  if (couldNotOpenFolder) return value.replace(trimmed, () => `无法打开文件夹：${couldNotOpenFolder[1]}`);
+  const macPrivacyBlock = trimmed.match(/^Can't access "([\s\S]+)"\. macOS privacy settings are blocking Antigravity from this location\. Allow Antigravity in System Settings > Privacy & Security > Files and Folders \(or Full Disk Access\)\.$/);
+  if (macPrivacyBlock) {
+    return value.replace(trimmed, () => `无法访问“${macPrivacyBlock[1]}”。macOS 隐私设置阻止了 Antigravity 访问此位置。请在“系统设置 > 隐私与安全性 > 文件与文件夹”（或“完全磁盘访问权限”）中允许 Antigravity。`);
+  }
+  const failedAddServer = trimmed.match(/^Failed to add server: ([\s\S]+)$/);
+  if (failedAddServer) return value.replace(trimmed, () => `添加服务器失败：${failedAddServer[1]}`);
+  const failedLoadMcp = trimmed.match(/^Failed to load MCP servers: ([\s\S]+)$/);
+  if (failedLoadMcp) {
+    const errMsg = failedLoadMcp[1] === 'Unknown error' ? '未知错误' : failedLoadMcp[1];
+    return value.replace(trimmed, () => `加载 MCP 服务器失败：${errMsg}`);
+  }
+  const failedSignInTo = trimmed.match(/^Failed to start sign-in to ([^\r\n:]+): ([\s\S]+)$/);
+  if (failedSignInTo) {
+    const reason = matchExactPhrase(failedSignInTo[2].trim()) ?? failedSignInTo[2];
+    return value.replace(trimmed, () => `启动 ${failedSignInTo[1]} 登录失败：${reason}`);
+  }
+  const failedCustomizationOp = trimmed.match(/^Failed to (update|remove) (agent|plugin): ([\s\S]+)$/);
+  if (failedCustomizationOp) {
+    const verb = failedCustomizationOp[1] === 'update' ? '更新' : '移除';
+    const kind = failedCustomizationOp[2] === 'agent' ? '智能体' : '插件';
+    return value.replace(trimmed, () => `${verb}${kind}失败：${failedCustomizationOp[3]}`);
+  }
+  const failedRemoveTarget = trimmed.match(/^Failed to remove ([^\r\n:]+): ([\s\S]+)$/);
+  if (failedRemoveTarget) {
+    return value.replace(trimmed, () => `移除 ${failedRemoveTarget[1]} 失败：${failedRemoveTarget[2]}`);
+  }
+  const commitMsgErr = trimmed.match(/^Error generating commit message: ([\s\S]+)$/);
+  if (commitMsgErr) return value.replace(trimmed, () => `生成提交说明时出错：${commitMsgErr[1]}`);
+  const skillsNotUploaded = trimmed.match(/^([\s\S]+?[.!?。！？]) (\d+) skills? (?:was|were) not uploaded\.$/);
+  if (skillsNotUploaded) {
+    const reasonZh = translate(skillsNotUploaded[1]);
+    const sep = /[.!?]$/.test(reasonZh) ? ' ' : '';
+    return value.replace(trimmed, () => `${reasonZh}${sep}有 ${skillsNotUploaded[2]} 项技能未上传。`);
+  }
+  const redeemedReset = trimmed.match(/^Redeemed ([^\r\n!]+)! ([^\r\n]+?) (?:is|are) back to 100%\.$/);
+  if (redeemedReset) {
+    const resetName = formatBankedResetLabel(redeemedReset[1]);
+    const pad = /^[A-Za-z0-9]/.test(resetName) ? ' ' : '';
+    const coverage = formatGeminiCoverage(redeemedReset[2]);
+    return value.replace(trimmed, () => `已兑换${pad}${resetName}！${coverage}已恢复至 100%。`);
+  }
+  const bankedResetRowDesc = trimmed.match(/^([^\r\n\u00b7]+?) \u00b7 Expires ([^\r\n()]+?) \(([^\r\n()]+) left\)$/);
+  if (bankedResetRowDesc) {
+    const coverage = formatGeminiCoverage(bankedResetRowDesc[1].trim());
+    const dateText = localizeEnglishDates(bankedResetRowDesc[2].trim());
+    const daysLeft = formatDaysLeftNarrow(bankedResetRowDesc[3].trim());
+    return value.replace(trimmed, () => `${coverage} · ${dateText}到期（剩余 ${daysLeft}）`);
+  }
+  const agentFinished = trimmed.match(/^Agent finished: ([\s\S]+)$/);
+  if (agentFinished) return value.replace(trimmed, () => `智能体已完成：${agentFinished[1]}`);
+
   // 1. 精准完全匹配（独立按钮、菜单项、短词、快捷键与标点，彻底杜绝短词在未知长句中途破坏）
   const exact = matchExactPhrase(trimmed);
   if (exact) {
@@ -571,6 +889,13 @@ const dynamicAriaLabels = [
   [/^([\s\S]+) — restore split view$/, (_m, status) => `恢复分屏视图：${translate(status)}`, '恢复分屏视图：'],
   [/^Playback speed (\d+(?:\.\d+)?)x$/, (_m, n) => `播放速度：${n}x`, '播放速度：'],
   [/^Zoom (\d+(?:\.\d+)?)%, reset to fit$/, (_m, n) => `缩放：${n}%，重置为适应窗口`, '缩放：'],
+  [/^(\d+ invites?), review project invitations$/, (_m, count) => `查看项目邀请（${translate(count)}）`, '查看项目邀请（'],
+  [/^Accept invitation to ([\s\S]+)$/, (_m, name) => `接受项目邀请：${name}`, '接受项目邀请：'],
+  [/^Decline invitation to ([\s\S]+)$/, (_m, name) => `拒绝项目邀请：${name}`, '拒绝项目邀请：'],
+  [/^Show ([\s\S]+) in sidebar$/, (_m, name) => `在侧边栏中显示：${name}`, '在侧边栏中显示：'],
+  [/^Hide ([\s\S]+) from sidebar$/, (_m, name) => `从侧边栏中隐藏：${name}`, '从侧边栏中隐藏：'],
+  [/^(Starting|Started) ([^\r\n]+?), Watch live$/, (_m, state, target) => `${state === 'Starting' ? '正在启动' : '已启动'}${target === 'Computer Use' ? '电脑操作' : ` ${target}`}，观看实时画面`, '正在启动'],
+  [/^Open in ([^\r\n]+)$/, (_m, venue) => venue === 'Workspace' ? '在工作区中打开' : venue === 'Local Chrome' ? '在本地 Chrome 中打开' : `在 ${venue} 中打开`, '在工作区中打开'],
   [/^Open ([\s\S]+) skill$/, (_m, name) => `打开技能：${name}`, '打开技能：'],
   [/^([\s\S]+)\. View site information$/, (_m, site) => `查看网站信息：${site}`, '查看网站信息：'],
   [/^([\s\S]+) download progress$/, (_m, name) => `下载进度：${name}`, '下载进度：'],
@@ -609,7 +934,7 @@ const dynamicAriaLabels = [
   [/^More actions for ([\s\S]+)$/, (_m, name) => `更多操作：${name}`, '更多操作：'],
   [/^Account this MCP server uses: ([\s\S]+)$/, (_m, name) => `此 MCP 服务器使用的账号：${name}`, '此 MCP 服务器使用的账号：'],
   [/^(Enable|Disable) ([\s\S]+) tool for ([\s\S]+)$/, (_m, action, tool, owner) => `${action === 'Enable' ? '启用' : '停用'}工具：${tool}（${owner}）`, '启用工具：'],
-  [/^Where the agent runs, current: ([\s\S]+)$/, (_m, name) => `智能体运行位置：${name === 'This Computer' ? '此电脑' : name === 'Remote' ? '远程' : name}`, '智能体运行位置：'],
+  [/^Where the agent runs, current: ([\s\S]+)$/, (_m, name) => `智能体运行位置：${formatAgentRunLocation(name)}`, '智能体运行位置：'],
   [/^Select project, current: ([\s\S]+)$/, (_m, name) => `选择项目，当前：${matchExactPhrase(name) ?? name}`, '选择项目，当前：'],
   [/^Remove context from ([\s\S]+)$/, (_m, name) => `移除上下文：${name}`, '移除上下文：'],
   [/^Question (\d+) of (\d+)$/, (_m, n, total) => `问题 ${n} / ${total}`, '问题 '],
@@ -649,14 +974,25 @@ const dynamicAriaLabels = [
   [/^Remove ([\s\S]+)$/, (_m, name) => `移除：${name}`, '移除：'],
   [/^Delete ([\s\S]+)$/, (_m, name) => `删除：${name}`, '删除：'],
   [/^Enable ([\s\S]+)$/, (_m, name) => `启用：${name}`, '启用：'],
+  [/^More options for ([\s\S]+)$/, (_m, name) => `更多选项：${name}`, '更多选项：'],
+  [/^(\d+) waiting on you$/, (_m, count) => `${count} 项待你处理`, ' 项待你处理'],
+  [/^(Select model, current|Model): ([\s\S]+?)(?:\. ([A-Z\u4e00-\u9fff][\s\S]+))?$/, (_m, prefix, model, note) => `${prefix === 'Model' ? '模型' : '选择模型，当前'}：${localizeModelSummary(model)}${note ? `。${translate(note).replace(/^[。.\s]+/, '')}` : ''}`, '选择模型，当前：'],
+  [/^Agent permissions preset: ([^,\r\n]+)(?:, ([\s\S]+))?$/, (_m, preset, reason) => `智能体权限预设：${localizeModeName(preset)}${reason ? `，${translate(reason)}` : ''}`, '智能体权限预设：'],
+  [/^(File Viewer|Virtual File Viewer|Artifact Viewer|Review Changes|Browser Subagent Viewer|Background Task Output|Custom View|Sidecar View|MCP App|Side Panel) header$/, (_m, panel) => `${matchExactPhrase(panel) ?? panel}标题栏`, '标题栏'],
   [/^Restart ([\s\S]+)$/, (_m, name) => `重新启动：${name}`, '重新启动：'],
+  [/^Mute ([\s\S]+)$/, (_m, name) => `静音：${name}`, '静音：'],
+  [/^Unmute ([\s\S]+)$/, (_m, name) => `取消静音：${name}`, '取消静音：'],
+  [/^Unpin ([\s\S]+)$/, (_m, name) => `取消固定：${name}`, '取消固定：'],
   [/^Add ([\s\S]+)$/, (_m, name) => `添加：${name}`, '添加：'],
 ];
 
 function translateAriaLabel(value) {
   if (!value || !/[A-Za-z]/.test(value)) return null;
   const text = value.trim();
-  if (text.startsWith('停用工具：')) return value;
+  if (text.startsWith('停用工具：') || text.startsWith('模型：') || text === '在本地 Chrome 中打开' ||
+    (text.startsWith('在 ') && text.endsWith(' 中打开')) ||
+    text.endsWith('，观看实时画面') || text.endsWith(' 项待你处理') ||
+    text.endsWith('标题栏')) return value;
   if (dynamicAriaLabels.some(([, , prefix]) => text.startsWith(prefix))) return value;
   // 完整静态词条优先，避免把“Open File”等控件的后半段误当成变量。
   if (matchExactPhrase(text)) return null;
@@ -703,6 +1039,80 @@ function automationManagedParts(element) {
   return { prefix, kind, join, name, suffix };
 }
 
+function trackedOriginalText(node) {
+  const record = originals.texts.get(node);
+  return record && record.zh === node.nodeValue ? record.orig : (node.nodeValue || '');
+}
+
+// 2.40.0 输入区即时发送提示拆为外层 span + 内层 nowrap span（含可点击 settings 按钮 + 句号），原位改写文本保留按钮与还原能力。
+function sendImmediatelyNoticeParts(element) {
+  if (!element || element.tagName !== 'SPAN' || element.childNodes?.length !== 3) return null;
+  const [lead, space, tailSpan] = Array.from(element.childNodes);
+  if (lead?.nodeType !== Node.TEXT_NODE || space?.nodeType !== Node.TEXT_NODE) return null;
+  if ((space.nodeValue || '').trim()) return null;
+  if (tailSpan?.nodeType !== Node.ELEMENT_NODE || tailSpan.tagName !== 'SPAN' || tailSpan.childNodes?.length !== 2) return null;
+  const leadOrig = trackedOriginalText(lead).trim();
+  if (leadOrig !== 'Messages now send immediately. Configure in') return null;
+  const [target, period] = Array.from(tailSpan.childNodes);
+  if (period?.nodeType !== Node.TEXT_NODE || trackedOriginalText(period).trim() !== '.') return null;
+  let settingsText = null;
+  if (target?.nodeType === Node.TEXT_NODE) {
+    settingsText = target;
+  } else if (target?.nodeType === Node.ELEMENT_NODE && target.tagName === 'BUTTON' &&
+    target.childNodes?.length === 1 && target.childNodes[0]?.nodeType === Node.TEXT_NODE) {
+    settingsText = target.childNodes[0];
+  }
+  if (!settingsText || trackedOriginalText(settingsText).trim() !== 'settings') return null;
+  return { lead, space, settingsText, period };
+}
+
+// 2.40.0 储备重置确认弹窗描述含 3 个内联高亮 span（覆盖额度、重置项名称、剩余次数），原位重组中文语序并保持可逆。
+function bankedResetConfirmParts(element) {
+  if (!element || element.tagName !== 'P' || !element.childNodes?.length) return null;
+  if (!element.closest?.('[data-testid="banked-reset-confirm-description"]')) return null;
+  const spans = [];
+  const segments = [[]];
+  for (const child of Array.from(element.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      segments[segments.length - 1].push(child);
+    } else if (child.nodeType === Node.ELEMENT_NODE && child.tagName === 'SPAN' &&
+      child.childNodes?.length === 1 && child.childNodes[0]?.nodeType === Node.TEXT_NODE) {
+      spans.push(child);
+      segments.push([]);
+    } else {
+      return null;
+    }
+  }
+  if (spans.length !== 3 || segments.length !== 4 || segments.some((seg) => seg.length === 0)) return null;
+  const orig0 = segments[0].map(trackedOriginalText).join('');
+  const orig1 = segments[1].map(trackedOriginalText).join('');
+  const orig2 = segments[2].map(trackedOriginalText).join('');
+  const orig3 = segments[3].map(trackedOriginalText).join('');
+  if (orig0.trim() !== 'This will restore your') return null;
+  const m1 = orig1.match(/^\s*back to 100% using your (soonest-expiring banked reset|banked reset)\s*\($/);
+  if (!m1) return null;
+  const m2 = orig2.match(/^(?:, expires ([^\r\n)]+))?\)\. You will have\s*$/);
+  if (!m2) return null;
+  if (orig3.trim() !== 'remaining afterwards.') return null;
+  return {
+    segments,
+    spanTexts: spans.map((sp) => sp.childNodes[0]),
+    soonest: m1[1] === 'soonest-expiring banked reset',
+    expireDate: m2[1] ? m2[1].trim() : null,
+  };
+}
+
+function findComposedMutationRoot(element) {
+  for (let cur = element, depth = 0; cur && depth < 3; cur = cur.parentElement, depth++) {
+    if (cur.nodeType !== Node.ELEMENT_NODE) continue;
+    if (projectDeletionParts(cur) || automationManagedParts(cur) ||
+      sendImmediatelyNoticeParts(cur) || bankedResetConfirmParts(cur)) {
+      return cur;
+    }
+  }
+  return null;
+}
+
 const protectedCustomizationNameSelector = [
   '[data-testid="workspace-customizations-view"] span[data-tooltip-id].text-sm.font-medium.truncate',
   '[data-testid="workspace-customizations-view"] .group.flex.items-start.justify-between span.font-medium.truncate',
@@ -746,6 +1156,11 @@ const markdownControlSelector = [
 ].join(', ');
 
 function isProtectedRenderedContent(node) {
+  if (node.nodeType === Node.ELEMENT_NODE &&
+      node.matches?.('.md-table-scroll[role="region"]') &&
+      /^(?:Scrollable table|可滚动表格)$/.test(node.getAttribute?.('aria-label') || '')) {
+    return false;
+  }
   const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
   return !!element?.closest(protectedRenderedContentSelector) && !element.closest(markdownControlSelector);
 }
@@ -779,7 +1194,7 @@ function shouldSkipSubtree(node) {
   // 这些界面节点显示用户自定义名称、文件路径或资源，而不是固定控件文案。
   // 旧文件侧栏没有 tab-file-tree-sidebar，使用两种侧栏共用的图标和名称节点定位。
   if (element.closest('[role="treeitem"] [data-testid="file-tree-node-icon"] + div')) return true;
-  if (element.closest('[data-testid="file-title-name"], [data-testid="file-title-name"] + div:not([data-testid]), [data-testid="tab-file-tree-sidebar"] [role="treeitem"], [data-testid="branch-pill-label"], [data-testid="branch-repo-label"], [data-testid="automation-name"], [data-testid="webview-download-filename"], [data-testid="side-question-tab-header-name"], [data-testid="subagent-tab-header-title"], [data-testid="project-selector-item"] span[title], [data-testid="branch-option"] span[title], [data-testid="project-selector-github-repo-item"], [data-testid="resource-link"]')) {
+  if (element.closest('[data-testid="file-title-name"], [data-testid="file-title-name"] + div:not([data-testid]), [data-testid="tab-file-tree-sidebar"] [role="treeitem"], [data-testid="branch-pill-label"], [data-testid="branch-repo-label"], [data-testid="automation-name"], [data-testid="webview-download-filename"], [data-testid="side-question-tab-header-name"], [data-testid="subagent-tab-header-title"], [data-testid="project-selector-item"] span[title], [data-testid="branch-option"] span[title], [data-testid="project-selector-github-repo-item"], [data-testid="resource-link"], [data-testid="plugins-nav-show-item"], [data-testid^="project-invite-row-"] span.text-compact.font-medium.truncate, [data-testid^="project-invite-row-"] span.font-mono.truncate, [data-testid^="new-team-agent-row-"] span.text-compact.font-medium.truncate, [data-testid^="new-team-agent-row-"] span.font-mono.truncate')) {
     return true;
   }
 
@@ -806,8 +1221,9 @@ function shouldSkipSubtree(node) {
     if (!isFixedCustomizationRoot) return true;
   }
 
-  // 跳过用户输入
-  if (element.closest('[data-testid="user-input-step"], [data-testid="side-question-followup-user"], [aria-label="User message"], [aria-label="用户消息"]')) {
+  // 跳过用户输入（保留悬浮操作栏按钮如复制与撤销）
+  if (element.closest('[data-testid="user-input-step"], [data-testid="side-question-followup-user"], [aria-label="User message"], [aria-label="用户消息"]') &&
+      !element.closest('[data-testid="user-message-actions"]')) {
     return true;
   }
 
@@ -829,11 +1245,11 @@ function shouldSkip(node) {
     if (projectName != null && (node.nodeValue || '').trim() === projectName.trim()) return true;
   }
 
-  // 跳过侧边栏会话历史列表中的会话名称（保留行内操作按钮）；排除承载整个对话的 conversation-view 容器
+  // 跳过侧边栏会话历史列表中的会话名称（保留行内操作按钮与右侧状态时间）；排除承载整个对话的 conversation-view 容器
   const historyItem = element.closest('[data-testid="conversation-row-sidebar"], [data-cascade-id]:not([data-testid="conversation-view"]), .past-conversations, .conversation-list, .history-list, .conversations-list, [data-testid="history-list"], [data-testid="past-conversations"], .conversation-item, .convo-item, .history-item, [class*="history-item"], [class*="convo-item"]');
   if (historyItem) {
     const isActionBtn = element.closest('button[aria-label], button[title], [class*="delete"], [class*="pin"], [class*="archive"]');
-    const isHistoryMeta = node.nodeType === Node.TEXT_NODE && element.closest('span.text-xs');
+    const isHistoryMeta = node.nodeType === Node.TEXT_NODE && element.closest('span.text-xs, .agy-row-status');
     if (!isActionBtn && !isHistoryMeta) return true;
   }
 
@@ -1025,6 +1441,39 @@ function translateSplitVariableText(element) {
     return false;
   }
 
+  if (len === 2 && element.closest?.('[data-testid^="project-invite-row-"]')) {
+    const first = nodes[0].nodeValue || '';
+    if (first === 'Invited by @') {
+      writeText(nodes[0], '邀请人：@');
+      nodes[0].__zh_patched = true;
+      nodes[1].__zh_patched = true;
+      return true;
+    }
+    if (first === '邀请人：@') {
+      nodes[0].__zh_patched = true;
+      nodes[1].__zh_patched = true;
+      return true;
+    }
+    return false;
+  }
+
+  if (len === 2 && element.closest?.('[data-testid="new-team-agents-pill"]') &&
+      /^\d+$/.test((nodes[0].nodeValue || '').trim())) {
+    const second = nodes[1].nodeValue || '';
+    if (second === ' new') {
+      writeText(nodes[1], ' 个新智能体');
+      nodes[0].__zh_patched = true;
+      nodes[1].__zh_patched = true;
+      return true;
+    }
+    if (second === ' 个新智能体') {
+      nodes[0].__zh_patched = true;
+      nodes[1].__zh_patched = true;
+      return true;
+    }
+    return false;
+  }
+
   if (len === 3) {
     const first = nodes[0].nodeValue || '';
     const last = nodes[2].nodeValue || '';
@@ -1049,6 +1498,13 @@ function translateSplitVariableText(element) {
         enLast: '”.',
         zhFirst: '没有匹配“',
         zhLast: '”的站点。',
+      },
+      {
+        match: () => element.matches?.('[data-testid="new-team-agents-show-all"]'),
+        enFirst: 'Show all (',
+        enLast: ')',
+        zhFirst: '显示全部 (',
+        zhLast: ')',
       },
     ];
     for (const spec of specs) {
@@ -1091,6 +1547,45 @@ function translateComposedElement(element) {
       writeText(deletion.punctuation, '。');
       deletion.punctuation.__zh_patched = true;
     }
+    return true;
+  }
+  const sendImmediately = sendImmediatelyNoticeParts(element);
+  if (sendImmediately) {
+    for (const [node, text] of [
+      [sendImmediately.lead, '消息现在会立即发送，可在'],
+      [sendImmediately.space, ''],
+      [sendImmediately.settingsText, '设置'],
+      [sendImmediately.period, '中配置。'],
+    ]) {
+      if (node.nodeValue !== text) writeText(node, text);
+      node.__zh_patched = true;
+    }
+    return true;
+  }
+  const bankedConfirm = bankedResetConfirmParts(element);
+  if (bankedConfirm) {
+    const rewriteSegment = (nodes, text) => {
+      nodes.forEach((node, idx) => {
+        const nextVal = idx === 0 ? text : '';
+        if (node.nodeValue !== nextVal) writeText(node, nextVal);
+        node.__zh_patched = true;
+      });
+    };
+    const [covNode, resetNode, remainNode] = bankedConfirm.spanTexts;
+    const covZh = formatGeminiCoverage(trackedOriginalText(covNode));
+    const resetZh = formatBankedResetLabel(trackedOriginalText(resetNode));
+    const remainOrig = trackedOriginalText(remainNode).trim();
+    const remainZh = remainOrig === 'no banked resets' ? '0 次储备重置' : translate(remainOrig);
+    rewriteSegment(bankedConfirm.segments[0], '这会将你的 ');
+    if (covNode.nodeValue !== covZh) writeText(covNode, covZh);
+    covNode.__zh_patched = true;
+    rewriteSegment(bankedConfirm.segments[1], ` 恢复至 100%，所使用的是${bankedConfirm.soonest ? '最快到期的储备重置' : '储备重置'}（`);
+    if (resetNode.nodeValue !== resetZh) writeText(resetNode, resetZh);
+    resetNode.__zh_patched = true;
+    rewriteSegment(bankedConfirm.segments[2], `${bankedConfirm.expireDate ? `，${localizeEnglishDates(bankedConfirm.expireDate)}到期` : ''}）。之后你将剩余 `);
+    if (remainNode.nodeValue !== remainZh) writeText(remainNode, remainZh);
+    remainNode.__zh_patched = true;
+    rewriteSegment(bankedConfirm.segments[3], '。');
     return true;
   }
   if (translateSplitVariableText(element)) return true;
@@ -1341,15 +1836,27 @@ function translateSettingsSearchText(node, value, tracked) {
   }
   // 读屏公告通过共享 polite live region 发出。保留原应用交替追加的 NBSP，
   // 以及完整搜索词，仅处理设置搜索的结果模板。
-  if (parent?.closest?.('#a11y-live-announcer-polite') &&
-    document.querySelector?.('[data-testid="settings-search-input"]')) {
+  if (parent?.closest?.('#a11y-live-announcer-polite')) {
     const trailing = value.endsWith('\u00a0') ? '\u00a0' : '';
     const message = trailing ? value.slice(0, -1) : value;
-    const noMatch = message.match(/^No settings match ([\s\S]+)$/);
-    if (noMatch) return `未找到与“${noMatch[1]}”匹配的设置${trailing}`;
-    const results = message.match(/^(\d+) results?$/);
-    if (results) return `${results[1]} 项结果${trailing}`;
-    if (/^(?:未找到与“[\s\S]*”匹配的设置|\d+ 项结果)$/.test(message)) return value;
+    if (document.querySelector?.('[data-testid="settings-search-input"]')) {
+      const noMatch = message.match(/^No settings match ([\s\S]+)$/);
+      if (noMatch) return `未找到与“${noMatch[1]}”匹配的设置${trailing}`;
+      const results = message.match(/^(\d+) results?$/);
+      if (results) return `${results[1]} 项结果${trailing}`;
+      if (/^(?:未找到与“[\s\S]*”匹配的设置|\d+ 项结果)$/.test(message)) return value;
+    }
+    if (/^(?:已加入 [\s\S]+|已将 [\s\S]+ 添加到侧边栏|已从侧边栏隐藏 [\s\S]+)$/.test(message)) return value;
+    const joined = message.match(/^Joined ([^\r\n]+)$/);
+    if (joined) return `已加入 ${joined[1]}${trailing}`;
+    if (!/^Added \d+ (?:team )?agents? to sidebar$/.test(message)) {
+      const addedAgent = message.match(/^Added ([^\r\n]+) to sidebar$/);
+      if (addedAgent) return `已将 ${addedAgent[1]} 添加到侧边栏${trailing}`;
+    }
+    if (!/^Hidden \d+ (?:team )?agents? from sidebar$/.test(message)) {
+      const hiddenAgent = message.match(/^Hidden ([^\r\n]+) from sidebar$/);
+      if (hiddenAgent) return `已从侧边栏隐藏 ${hiddenAgent[1]}${trailing}`;
+    }
   }
   return null;
 }
@@ -1425,6 +1932,28 @@ function translateTextValue(node) {
   }
   if (value.trim() === 'Added' && node.parentElement?.closest('[data-testid="plugin-detail-added-badge"]')) {
     return value.replace('Added', '已添加');
+  }
+  if (parent?.closest?.('[data-testid^="project-invite-row-"]') && parent.childNodes?.length === 2 &&
+      parent.childNodes[0]?.nodeType === Node.TEXT_NODE) {
+    if (node === parent.childNodes[0] && (value === 'Invited by @' || value === '邀请人：@')) return '邀请人：@';
+    if (node === parent.childNodes[1] && ['Invited by @', '邀请人：@'].includes(parent.childNodes[0].nodeValue)) return value;
+  }
+  if (value === ' new' && parent?.closest?.('[data-testid="new-team-agents-pill"]')) {
+    return ' 个新智能体';
+  }
+  if (value.trim() === 'available' && parent?.closest?.('[data-testid="banked-resets-count"]')) {
+    return value.replace('available', '次可用');
+  }
+  const resetRowLeft = value.trim().match(/^(\d+) left$/);
+  if (resetRowLeft && parent?.closest?.('[data-testid^="banked-reset-row-"]')) {
+    return value.replace(value.trim(), () => `剩余 ${resetRowLeft[1]} 次`);
+  }
+  if (value.trim() === 'Extra' && !englishLabels &&
+      parent?.closest?.('[data-testid*="model-selector"], [data-effort]')) {
+    return value.replace('Extra', '极高');
+  }
+  if (value.trim() === 'now' && parent?.closest?.('.agy-row-status')) {
+    return value.replace('now', '刚刚');
   }
   const navigation = node.parentElement ? translateScopedNavigation(node.parentElement, value) : null;
   if (navigation !== null) return navigation;

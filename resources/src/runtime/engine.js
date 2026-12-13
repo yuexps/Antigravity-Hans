@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.39.0-20261210-r2';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.40.0-20261213-r2';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -78,7 +78,7 @@
     // 对话权限预设菜单
     'This Conversation', 'Request Review', 'Default', 'Auto', 'Turbo',
     // 模型推理强度档位
-    'Extra High', 'High', 'Medium', 'Low',
+    'Max', 'Extra High', 'Extra', 'High', 'Medium', 'Low',
     // 模型选择器选项
     'Orchestrator',
   ].map((item) => item.toLowerCase()));
@@ -156,7 +156,7 @@
     /* __IDE_NLS_ENTRIES__ */
   ];
 
-  // 仅在已验证的 IDE 2.6.0-2.8.0 工作台布局下补充未翻译的原生 NLS 条目
+  // 仅在已验证的 IDE 2.6.0-2.10.0 工作台布局下补充未翻译的原生 NLS 条目
   function applyIdeNlsMessages() {
     if (!window.location?.pathname?.endsWith('workbench.html') ||
       typeof window._VSCODE_NLS_LANGUAGE !== 'string' ||
@@ -2208,12 +2208,13 @@
             nodesToTranslate.push(description);
           } else {
             const cardDescription = parent?.closest?.('[data-testid="customization-card"] .text-sm.text-muted-foreground.truncate');
+            const composedRoot = !cardDescription && parent ? findComposedMutationRoot(parent) : null;
             if (cardDescription) {
               cardDescription.__zh_patched = false;
               nodesToTranslate.push(cardDescription);
-            } else if (parent && (projectDeletionParts(parent) || automationManagedParts(parent))) {
-              parent.__zh_patched = false;
-              nodesToTranslate.push(parent);
+            } else if (composedRoot) {
+              composedRoot.__zh_patched = false;
+              nodesToTranslate.push(composedRoot);
             } else {
               nodesToTranslate.push(target);
             }
@@ -2253,10 +2254,12 @@
             nodesToTranslate.push(cardDescription);
             continue;
           }
-          if (mutation.target.nodeType === Node.ELEMENT_NODE &&
-            (projectDeletionParts(mutation.target) || automationManagedParts(mutation.target))) {
-            mutation.target.__zh_patched = false;
-            nodesToTranslate.push(mutation.target);
+          const composedRoot = mutation.target.nodeType === Node.ELEMENT_NODE
+            ? findComposedMutationRoot(mutation.target)
+            : null;
+          if (composedRoot) {
+            composedRoot.__zh_patched = false;
+            nodesToTranslate.push(composedRoot);
           }
           for (const node of mutation.addedNodes) {
             nodesToTranslate.push(node);
