@@ -188,6 +188,31 @@ func TestSelectFreePortSkipsOccupied(t *testing.T) {
 	}
 }
 
+func TestSelectFreePortFallsBackWhenCandidatesUnavailable(t *testing.T) {
+	var listeners []net.Listener
+	defer func() {
+		for _, ln := range listeners {
+			_ = ln.Close()
+		}
+	}()
+	for _, port := range candidatePorts(58321) {
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		if err == nil {
+			listeners = append(listeners, ln)
+		}
+	}
+
+	got, ok := selectFreePort(58321)
+	if !ok {
+		t.Fatal("候选端口都不可用时应退回系统分配的回环端口")
+	}
+	for _, port := range candidatePorts(58321) {
+		if got == port {
+			t.Fatalf("候选端口 %d 应为不可用，却仍被选中", got)
+		}
+	}
+}
+
 func freeTCPPort(t *testing.T) int {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
