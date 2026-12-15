@@ -5212,7 +5212,7 @@ test('2.40.0 desktop & IDE 2.10.0 static entries, dynamic templates, and compute
   }
 });
 
-test('2.40.0 aria-labels, englishLabels Max/Extra presets, user-data skips, and split JSX nodes are reversible', () => {
+test('2.40–2.41 aria-labels, sidebar counts, englishLabels presets, user-data skips, and split JSX nodes are reversible', () => {
   const store = new Map();
   const nodes = [];
   function makeEl(tag, { attrs = {}, selectors = [], parent = null } = {}) {
@@ -5417,6 +5417,12 @@ test('2.40.0 aria-labels, englishLabels Max/Extra presets, user-data skips, and 
   const politeText = makeText(polite, 'Joined Settings\u00a0');
   const convoRow = makeEl('div', { attrs: { 'data-testid': 'conversation-row-sidebar' } });
   const convoTitle = makeText(makeEl('span', { parent: convoRow }), 'Settings');
+  const sidebarList = makeEl('div', { attrs: { 'data-testid': 'conversation-list-sidebar' } });
+  const moreRows = makeText(makeEl('button', { parent: sidebarList }), 'Show 3 More');
+  const sameTitle = makeText(makeEl('span', { parent: convoRow }), 'Show 3 More');
+  const otherButton = makeText(makeEl('button'), 'Show 3 More');
+  const refreshButton = makeEl('button', { attrs: { 'aria-label': 'Refresh plan and quota', title: 'Refresh plan and quota' } });
+  const searchBox = makeEl('input', { attrs: { placeholder: 'Search conversations and commands...' } });
   const rowStatus = makeEl('div', { selectors: ['.agy-row-status'], parent: convoRow });
   const rowStatusH = makeText(makeEl('span', { parent: rowStatus }), '22h');
   const rowStatusNow = makeText(makeEl('span', { parent: rowStatus }), 'now');
@@ -5441,8 +5447,21 @@ test('2.40.0 aria-labels, englishLabels Max/Extra presets, user-data skips, and 
     parent: scrollTable,
   });
   const tableCellText = makeText(tableCellEl, 'Settings');
+  const originalContent = makeText(tableCellEl, 'Refresh plan and quota');
 
   ctx.hooks.applyChinese(false);
+
+  assert.equal(moreRows.nodeValue, '再显示 3 项');
+  assert.equal(sameTitle.nodeValue, 'Show 3 More');
+  assert.equal(otherButton.nodeValue, 'Show 3 More');
+  assert.equal(refreshButton.getAttribute('aria-label'), '刷新套餐和额度');
+  assert.equal(refreshButton.getAttribute('title'), '刷新套餐和额度');
+  assert.equal(searchBox.getAttribute('placeholder'), '搜索对话和命令...');
+  assert.equal(originalContent.nodeValue, 'Refresh plan and quota');
+  moreRows.nodeValue = 'Show 12 More';
+  moreRows.__zh_patched = false;
+  ctx.hooks.translateNode(moreRows);
+  assert.equal(moreRows.nodeValue, '再显示 12 项');
 
   ariaPairs.forEach(([, expected], idx) => {
     assert.equal(ariaEls[idx].getAttribute('aria-label'), expected);
@@ -5512,5 +5531,56 @@ test('2.40.0 aria-labels, englishLabels Max/Extra presets, user-data skips, and 
   assert.equal(userCopyBtn.getAttribute('aria-label'), 'Copy');
   assert.equal(userRevertBtn.getAttribute('aria-label'), 'Undo to this point');
   assert.equal(scrollTable.getAttribute('aria-label'), 'Scrollable table');
+  assert.equal(moreRows.nodeValue, 'Show 12 More');
+  assert.equal(refreshButton.getAttribute('aria-label'), 'Refresh plan and quota');
+  assert.equal(searchBox.getAttribute('placeholder'), 'Search conversations and commands...');
+});
+
+test('2.41.0 / 2.41.1 desktop controls and upload limits preserve dynamic data on repeated translation', () => {
+  for (const [input, expected] of [
+    ["Refresh plan and quota", "刷新套餐和额度"],
+    ["Refresh models", "刷新模型列表"],
+    ["Your models and quota now reflect your new plan.", "模型列表和额度已按新套餐更新。"],
+    ["Floating chat input", "浮动对话输入框"],
+    ["Show a floating input bar at the bottom when the side panel is maximized.", "侧面板最大化时，在底部显示浮动输入栏。"],
+    ["Context window indicator", "上下文窗口用量指示器"],
+    ["Show how full the context window is next to the send button. Click it for a breakdown.", "在发送按钮旁显示上下文窗口使用情况。点击可查看用量明细。"],
+    ["Too many files to upload", "上传的文件过多"],
+    ["Upload exceeds size limit", "上传内容超出大小限制"],
+    ["Folder is nested too deeply", "文件夹嵌套层级过深"],
+    ["Try attaching fewer files at once or splitting large folders into smaller uploads.", "请减少单次添加的文件数量，或将大文件夹拆分后分批上传。"],
+    ["Use Google Drive for large uploads", "通过 Google 云端硬盘上传大量文件"],
+    ["Set up Google Drive", "设置 Google 云端硬盘"],
+    ["Sign in to Google Drive", "登录 Google 云端硬盘"],
+    ["Use @drive", "使用 @drive"],
+    ["Put large folders or batches of files in Google Drive, then set up the Google Drive plugin to reference them directly with @drive.", "将大文件夹或多份文件放入 Google 云端硬盘，然后设置 Google 云端硬盘插件，即可通过 @drive 直接引用。"],
+    ["Put large folders or batches of files in Google Drive, then sign in to your Google Drive account to reference them directly with @drive.", "将大文件夹或多份文件放入 Google 云端硬盘，然后登录 Google 云端硬盘账号，即可通过 @drive 直接引用。"],
+    ["Upload large folders or batches of files to Google Drive, then reference them directly in your prompt with @drive.", "将大文件夹或多份文件上传到 Google 云端硬盘，即可在提示词中通过 @drive 直接引用。"],
+    ["Search conversations, commands, and settings...", "搜索对话、命令和设置..."],
+    ["Search conversations, commands, settings, and code...", "搜索对话、命令、设置和代码..."],
+    ["Search conversations and commands...", "搜索对话和命令..."],
+    ["Search conversations, commands, and code...", "搜索对话、命令和代码..."],
+    ["Exit split", "退出分屏"],
+    ["Exit side-by-side mode and restore layout", "退出并排模式并恢复布局"],
+    ["Connection lost. Showing the last loaded version while reconnecting…", "连接已断开。正在重新连接，暂时显示上次加载的版本…"],
+    ["Show in File Explorer", "在文件资源管理器中显示"],
+    ["Show in File Manager", "在文件管理器中显示"],
+    ["Reveal in Finder", "在访达中显示"],
+    ["You are now on Google AI Pro", "当前套餐：Google AI Pro"],
+    ["You are now on Refresh plan and quota $&", "当前套餐：Refresh plan and quota $&"],
+    ["This file exceeds the 2.5 MB upload limit.", "此文件超过了 2.5 MB 的上传限制。"],
+    ["Combined attachments can't exceed 20 MB per message.", "每条消息的附件总大小不能超过 20 MB。"],
+    ["The folder \"docs\" exceeds the 100 MB upload limit.", "文件夹“docs”超过了 100 MB 的上传限制。"],
+    ["The folder \"Read $&\" exceeds the 1 file upload limit.", "文件夹“Read $&”超过了 1 个文件的上传限制。"],
+    ["The folder \"Refresh plan and quota\" exceeds the 1,000 file upload limit.", "文件夹“Refresh plan and quota”超过了 1,000 个文件的上传限制。"],
+    ["The folder \"New Conversation\" is nested deeper than 1 level.", "文件夹“New Conversation”的嵌套深度超过了 1 层。"],
+    ["The folder \"Use\" is nested deeper than 10 levels.", "文件夹“Use”的嵌套深度超过了 10 层。"],
+    ["You can attach up to 1 file per message.", "每条消息最多可附加 1 个文件。"],
+    ["You can attach up to 10 files per message.", "每条消息最多可附加 10 个文件。"],
+    ["Direct upload limits: up to 10 files and 20 MB per message, or 1,000 files per folder.", "直接上传限制：每条消息最多 10 个文件，总大小不超过 20 MB，每个文件夹最多 1,000 个文件。"],
+  ]) {
+    assert.equal(translate(input), expected, input);
+    assert.equal(translate(expected), expected, input);
+  }
 });
 

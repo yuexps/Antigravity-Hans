@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.40.0-20261213-r2';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.41.1-20261216-r1';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -1457,6 +1457,7 @@
     ["Build, deploy and manage apps on Cloudflare Workers, storage and AI, with platform skills and the Cloudflare API through one MCP server.", "通过一个 MCP 服务器使用 Cloudflare 平台技能和 API，在 Workers、存储和人工智能服务上构建、部署和管理应用。"],
     ["Connect your agent to invideo's AI-native video editor. It trims, grades and mixes on a real timeline while you watch every change land.", "将智能体连接到 invideo 的人工智能视频编辑器，在真实时间线上剪辑、调色和混音，并实时查看每项更改。"],
     ["Note: A change to this setting will only apply to new messages sent to Agent. In-progress responses will use the previous setting value.", "注意：对此设置的更改将仅适用于发送给智能体的新消息。正在进行的回复将使用之前的设置值。"],
+    ["Put large folders or batches of files in Google Drive, then sign in to your Google Drive account to reference them directly with @drive.", "将大文件夹或多份文件放入 Google 云端硬盘，然后登录 Google 云端硬盘账号，即可通过 @drive 直接引用。"],
     ["Search and read your Wispr Flow meeting notes, transcripts, scratchpad notes, and calendar events. Read-only access to your own account.", "搜索和阅读 Wispr Flow 会议笔记、转录、草稿笔记和日历活动；仅对您自己的账户提供只读访问。"],
     ["Changes the base URL for marketplace search results. You must restart Antigravity to use the new marketplace after changing this value.", "更改插件市场搜索结果的基准 URL。更改此值后，您必须重启 Antigravity 才能使用新的插件市场。"],
     ["Messages now send immediately. Configure in settings. Instead of queueing, try asking the agent to do something after the current task.", "消息现在会立即发送，可在设置中配置。无需排队，你可以直接让智能体在当前任务完成后继续处理。"],
@@ -1472,6 +1473,7 @@
     ["Create, run and debug Leapwork Play tests and runlists, build agents, and hand work to Play's AI workflows, right from Antigravity.", "直接在 Antigravity 中创建、运行和调试 Leapwork Play 测试与运行列表、构建智能体，并将任务交给 Play 的 AI 工作流。"],
     ["Manage your Bigin CRM from Antigravity: review pipelines, find contacts and deals, log calls, plan follow-ups, and email customers.", "在 Antigravity 中管理 Bigin 客户关系系统：查看销售流程，查找联系人和交易，记录通话，安排跟进并给客户发送邮件。"],
     ["Triage SonarQube SCA dependency risks by CVE reachability, prepare safe UI writeups, and optionally bundle confirmed package fixes.", "按 CVE 可达性对 SonarQube SCA 依赖风险进行分级，准备安全的界面说明，并可选择打包已确认的依赖包修复。"],
+    ["Put large folders or batches of files in Google Drive, then set up the Google Drive plugin to reference them directly with @drive.", "将大文件夹或多份文件放入 Google 云端硬盘，然后设置 Google 云端硬盘插件，即可通过 @drive 直接引用。"],
     ["Manage Any.do personal tasks, workspace boards and sections, subtasks, reminders, and connected calendar events from your agent.", "从智能体管理 Any.do 的个人任务、工作区看板与分区、子任务、提醒及已连接的日历活动。"],
     ["Changes the base URL on each extension page. You must restart Antigravity to use the new marketplace after changing this value.", "更改每个插件页面的基准 URL。更改此值后，您必须重启 Antigravity 才能使用新的插件市场。"],
     ["Enable fine-grained GitHub permissions and define the org, repository, and resource-level access the agent is allowed to use.", "启用细粒度 GitHub 权限，并定义允许智能体使用的组织、仓库和资源级访问权限。"],
@@ -1505,6 +1507,7 @@
     ["Recommended: 64,000–256,000 tokens. Actual compaction threshold may differ since max output tokens are subtracted.", "建议范围：64,000–256,000 个 Token。由于会减去最大输出 Token 数，实际压缩阈值可能有所不同。"],
     ["Show how full the context window is next to the send button. Click it for a breakdown and to see your model quota.", "在发送按钮旁显示上下文窗口的使用进度。点击可查看明细及模型配额。"],
     ["The AI notepad for meetings. Connect to your meeting history and use your conversation context to get things done.", "用于会议记录的人工智能笔记工具。连接会议历史，利用对话上下文跟进工作。"],
+    ["Upload large folders or batches of files to Google Drive, then reference them directly in your prompt with @drive.", "将大文件夹或多份文件上传到 Google 云端硬盘，即可在提示词中通过 @drive 直接引用。"],
     ["The app will be accessible from the menu bar and will keep running in the background when all windows are closed.", "应用可从菜单栏访问，并会在所有窗口关闭后继续在后台运行。"],
     ["A nickname for identifying this application in the companion website. Changing this will restart the connection.", "用于在配套网站中标识此应用的昵称。更改此项将重新建立连接。"],
     ["By default, agents work in folders you choose and ask before sensitive changes. Adjust this anytime in Settings.", "默认情况下，智能体仅在你选定的文件夹中工作，并在执行敏感更改前请求确认。你可随时在设置中调整此项。"],
@@ -1596,6 +1599,7 @@
     ["Agent can retrieve console logs from the browser and return it for further processing.", "智能体可以读取浏览器控制台日志并返回，以供后续处理。"],
     ["Choose whether to be notified when the agent needs your attention or completes a task.", "选择是否在智能体需要您关注或完成任务时收到通知。"],
     ["Create, edit, review, resize, and brand-check Canva designs with the Canva MCP server.", "使用 Canva MCP 服务器创建、编辑、审阅和调整 Canva 设计，并检查品牌一致性。"],
+    ["Show how full the context window is next to the send button. Click it for a breakdown.", "在发送按钮旁显示上下文窗口使用情况。点击可查看用量明细。"],
     ["This error is likely temporary. You can prompt the model to try again after some time.", "此错误可能是暂时的。稍后可以提示模型重试。"],
     ["When enabled, Antigravity will play a sound when Agent finishes generating a response.", "启用后，Antigravity 会在智能体完成回复生成时播放提示音。"],
     ["When enabled, the agent will include default customizations, including default skills.", "启用后，智能体将包含默认自定义项（包括默认技能）。"],
@@ -1615,6 +1619,7 @@
     ["You cannot sign out from Remote Control. Please sign out on your local application.", "无法通过远程控制退出登录。请在本地应用中退出登录。"],
     ["Predict the location of your next edit and navigate you there with a tab keypress.", "预测您下一次编辑的位置，并在按下 Tab 键时导航至该处。"],
     ["Predict the location of your next edit and navigates you there with a tab keypress", "预测下一处编辑位置，按 Tab 键可跳转到该位置"],
+    ["Try attaching fewer files at once or splitting large folders into smaller uploads.", "请减少单次添加的文件数量，或将大文件夹拆分后分批上传。"],
     ["Are you sure you want to delete this side question? This action cannot be undone.", "确定要删除此副问题吗？此操作无法撤销。"],
     ["Connect to Google Workspace, including Docs, Sheets, Slides, Drive, and Calendar.", "连接 Google Workspace，包括文档、表格、演示文稿、云端硬盘和日历。"],
     ["Instead of queueing, try asking the agent to do something after the current task.", "无需排队，你可以直接让智能体在当前任务完成后继续处理。"],
@@ -1664,6 +1669,7 @@
     ["Plan work, track issues, sign documents, and manage your notes and files.", "规划工作、跟踪问题、签署文档并管理笔记和文件。"],
     ["Rewinds the conversation only. Files in this folder stay as they are now.", "将对话回退到选中的位置。此文件夹中的文件保持原状。"],
     ["Setup may take over 5 minutes. Please keep this screen open during setup.", "配置可能需要 5 分钟以上，请在此过程中保持此界面打开。"],
+    ["Show a floating input bar at the bottom when the side panel is maximized.", "侧面板最大化时，在底部显示浮动输入栏。"],
     ["This prompt is straightforward and does not need alternative comparisons.", "此提示较为直接，无需比较其他方案。"],
     ["Configure workspace-specific permissions, resources, and customizations.", "配置工作区专属的权限、资源和自定义项。"],
     ["Controls whether terminal commands require your approval before running.", "控制终端命令在执行前是否需要你的审批。"],
@@ -1704,6 +1710,7 @@
     ["APIs, services, and tools to build, test, secure, and run your apps.", "用于构建、测试、保护和运行应用的 API、服务与工具。"],
     ["Compacted since the last response; counts update after the next one.", "自上次回复后已压缩上下文，计数将在下一次回复后更新。"],
     ["Configure agent execution, queued message delivery, and permissions.", "配置智能体执行、排队消息发送以及权限。"],
+    ["Connection lost. Showing the last loaded version while reconnecting…", "连接已断开。正在重新连接，暂时显示上次加载的版本…"],
     ["Default the agent sidebar to no grouping until a grouping is picked.", "在选择分组方式前，智能体侧边栏默认不分组。"],
     ["Microphone off in System Settings > Privacy & Security > Microphone.", "“系统设置 > 隐私与安全性 > 麦克风”中未开启麦克风权限。"],
     ["Pick order sets the harness for each response; the rest run control.", "选择顺序决定每个回复使用的执行框架；其余回复作为对照运行。"],
@@ -1891,6 +1898,7 @@
     ["Failed to load your customizations. Please try again.", "加载自定义项失败，请重试。"],
     ["Manage your conversations from the companion website.", "从配套网站管理您的对话。"],
     ["Modify permissions for file, terminal, and MCP tools.", "修改文件、终端和 MCP 工具的权限。"],
+    ["Search conversations, commands, settings, and code...", "搜索对话、命令、设置和代码..."],
     ["This option is disabled while strict mode is enabled.", "启用严格模式时此选项已禁用。"],
     ["Ask about your code or any topic, get clear answers.", "针对你的代码或任意话题提问，获取清晰解答。"],
     ["Configure external tools via Model Context Protocol.", "配置通过 Model Context Protocol 使用的外部工具。"],
@@ -1971,6 +1979,7 @@
     ["URLs the agent can actuate on in this workspace.", "智能体在此工作区中可执行操作的 URL。"],
     ["URLs the agent can actuate on using the browser.", "智能体可通过浏览器执行操作的 URL。"],
     ["Uses your local files and tools. Schedules only.", "使用本地文件和工具，仅支持定时运行。"],
+    ["Your models and quota now reflect your new plan.", "模型列表和额度已按新套餐更新。"],
     ["Absolute path to the Chrome/Chromium executable", "Chrome 可执行文件的绝对路径"],
     ["Agent will always ask to review in strict mode.", "严格模式下，智能体始终会请求你审核。"],
     ["Allow a one-time administrator (UAC) elevation?", "允许一次性管理员 (UAC) 提权？"],
@@ -1986,6 +1995,7 @@
     ["Press Ctrl+Enter to send, Enter for a new line.", "按 Ctrl+Enter 发送，按 Enter 换行。"],
     ["Project 4K interface without developer tooling.", "专为非开发工具场景设计的 Project 4K 极简界面。"],
     ["Save rule to always allow running this command?", "保存规则以始终允许运行此命令？"],
+    ["Search conversations, commands, and settings...", "搜索对话、命令和设置..."],
     ["Select light, dark, or inherit system settings.", "选择浅色、深色或继承系统设置。"],
     ["Settings for conversations outside of projects.", "项目之外的对话设置。"],
     ["URLs the agent can read or open in the browser.", "智能体可以在浏览器中读取或打开的 URL。"],
@@ -2056,6 +2066,7 @@
     ["No customizations found for this workspace.", "此工作区没有找到自定义内容。"],
     ["Paused. Resume it to schedule the next run.", "已暂停。恢复后将安排下次执行。"],
     ["Save rule to always allow reading this URL?", "保存规则以始终允许读取此 URL？"],
+    ["Search conversations, commands, and code...", "搜索对话、命令和代码..."],
     ["Work with local agents from another device.", "从其他设备连接并使用本地智能体。"],
     ["Your quota for this model has been reached.", "你对此模型的额度已用尽。"],
     ["broadcast Go Live, Click to run live server", "广播 Go Live，点击运行实时服务器"],
@@ -2078,6 +2089,7 @@
     ["Cannot revert messages with file comments", "无法回退包含文件评论的消息"],
     ["Could not apply the selected permissions.", "无法应用选定的权限。"],
     ["Credential expired. Click to refresh TDAT", "凭据已过期。点击刷新 TDAT"],
+    ["Exit side-by-side mode and restore layout", "退出并排模式并恢复布局"],
     ["Finish onboarding to start using the IDE.", "完成入门设置后即可开始使用 IDE。"],
     ["Interrupt the agent and send immediately.", "打断智能体并立即发送。"],
     ["Missing a repository? Configure on GitHub", "缺少仓库？在 GitHub 上配置"],
@@ -2173,6 +2185,7 @@
     ["No customizations match your search.", "没有与搜索条件匹配的自定义项。"],
     ["Organization prepaid wallet is empty", "组织预付余额已耗尽"],
     ["Scan the code to open this device in", "扫描二维码以在远程控制中打开此设备"],
+    ["Search conversations and commands...", "搜索对话和命令..."],
     ["The Hub sent an unexpected response.", "Hub 返回了意外响应。"],
     ["There are no customizations enabled.", "没有启用任何自定义项。"],
     ["Unable to verify organization policy", "无法验证组织策略"],
@@ -2214,6 +2227,7 @@
     ["Sends after agent finishes working", "在智能体完成工作后发送"],
     ["Submit Prompt (Alternate to Enter)", "发送提示词（Enter 备用快捷键）"],
     ["Unable to resolve audio source URL", "无法解析音频源 URL"],
+    ["Use Google Drive for large uploads", "通过 Google 云端硬盘上传大量文件"],
     ["all commands without restrictions.", "无限制运行所有命令。"],
     ["to have the agent generate a plan.", "让智能体生成计划。"],
     ["Chief of Staff voice mode stopped", "统筹助手语音模式已停止"],
@@ -2466,6 +2480,7 @@
     ["Failed to read file content", "读取文件内容失败"],
     ["Failed to stop conversation", "停止对话失败"],
     ["Finalizing transcription...", "正在完成转录..."],
+    ["Folder is nested too deeply", "文件夹嵌套层级过深"],
     ["Gemini 4 Argon Weekly Limit", "Gemini 4 Argon 周额度"],
     ["Generate CitC Workspace VCS", "生成 CitC 工作区 VCS"],
     ["Generate personalized rules", "生成个性化规则"],
@@ -2579,6 +2594,7 @@
     ["Something else (optional)", "其他原因（可选）"],
     ["Sync JJ Worktrees to Head", "将 JJ 工作树同步到最新提交"],
     ["Toggle Agent (Ctrl+Alt+B)", "切换智能体 (Ctrl+Alt+B)"],
+    ["Upload exceeds size limit", "上传内容超出大小限制"],
     ["What counts as a document", "哪些内容算作文档"],
     ["Work in a CitC workspace.", "在 CitC 工作区中工作。"],
     ["your Google AI Studio key", "你的 Google AI Studio 密钥"],
@@ -2591,6 +2607,7 @@
     ["Close new agents popover", "关闭新智能体弹窗"],
     ["Commands Outside Sandbox", "沙盒外命令执行"],
     ["Complete Onboarding Step", "完成引导步骤"],
+    ["Context window indicator", "上下文窗口用量指示器"],
     ["Conversation unavailable", "对话不可用"],
     ["Conversations (Archived)", "对话（已归档）"],
     ["Could not create project", "无法创建项目"],
@@ -2636,6 +2653,7 @@
     ["Select Next Conversation", "选择下一个对话"],
     ["Show Conversation Picker", "显示对话选择器"],
     ["Show Third Party Notices", "显示第三方声明"],
+    ["Too many files to upload", "上传的文件过多"],
     ["Updated sidebar grouping", "已更新侧边栏分组方式"],
     ["Uploaded to Google Drive", "已上传到 Google 云端硬盘"],
     ["View could not be opened", "无法打开视图"],
@@ -2704,6 +2722,7 @@
     ["Show Whitespace Changes", "显示空白字符更改"],
     ["Show or Hide Extensions", "显示或隐藏扩展"],
     ["Side Question Selection", "侧边提问选择"],
+    ["Sign in to Google Drive", "登录 Google 云端硬盘"],
     ["Standalone Conversation", "独立对话"],
     ["Subagent needs approval", "子智能体需要批准"],
     ["Switch to This Computer", "切换到此电脑"],
@@ -2763,6 +2782,7 @@
     ["Previous side question", "上一个侧边问题"],
     ["Queued message deleted", "已删除排队消息"],
     ["Refresh customizations", "刷新自定义项"],
+    ["Refresh plan and quota", "刷新套餐和额度"],
     ["Remote agents are busy", "远程智能体正忙"],
     ["Resetting Gemini usage", "正在重置 Gemini 用量"],
     ["Search across files...", "跨文件搜索..."],
@@ -2859,6 +2879,7 @@
     ["Select Default Branch", "选择默认分支"],
     ["Send Terminal to Chat", "将终端发送到聊天"],
     ["Set up authentication", "设置身份验证"],
+    ["Show in File Explorer", "在文件资源管理器中显示"],
     ["Side question message", "副问题消息"],
     ["Signed in with Google", "已使用 Google 账号登录"],
     ["Something went wrong!", "出现问题！"],
@@ -2964,6 +2985,7 @@
     ["Select another model", "选择其他模型"],
     ["Settings Unavailable", "设置不可用"],
     ["Setup script failed.", "设置脚本运行失败。"],
+    ["Show in File Manager", "在文件管理器中显示"],
     ["Show or Hide Plugins", "显示或隐藏插件"],
     ["Show settings anyway", "仍要显示设置"],
     ["Software Engineering", "软件工程"],
@@ -3017,6 +3039,7 @@
     ["Failed to read file", "读取文件失败"],
     ["Filter log lines...", "筛选日志行..."],
     ["Filter resources...", "筛选资源..."],
+    ["Floating chat input", "浮动对话输入框"],
     ["Follow the guide at", "请按照以下指南"],
     ["Forked conversation", "派生的对话"],
     ["Get More AI Credits", "获取更多 AI 积分"],
@@ -3069,6 +3092,7 @@
     ["Search shortcuts...", "搜索快捷键..."],
     ["Select an option...", "选择一个选项..."],
     ["Select your license", "选择许可证"],
+    ["Set up Google Drive", "设置 Google 云端硬盘"],
     ["Show 1 earlier step", "显示更早的 1 个步骤"],
     ["Snooze for 24 Hours", "稍后提醒 24 小时"],
     ["Typing into Browser", "正在浏览器中输入"],
@@ -3391,6 +3415,7 @@
     ["Reset Onboarding", "重置入门设置"],
     ["Reset to Default", "恢复默认值"],
     ["Response actions", "回复操作"],
+    ["Reveal in Finder", "在访达中显示"],
     ["Screen Recording", "屏幕录制"],
     ["Scroll to Bottom", "滚动到底部"],
     ["Scroll to bottom", "滚动到底部"],
@@ -3616,6 +3641,7 @@
     ["Push succeeded", "推送成功"],
     ["Quoted message", "引用的消息"],
     ["Read resource:", "读取资源："],
+    ["Refresh models", "刷新模型列表"],
     ["Refresh skills", "刷新技能"],
     ["Relaunching...", "正在重新启动..."],
     ["Reloading page", "正在重新加载网页"],
@@ -4026,6 +4052,7 @@
     ["Edit Model", "编辑模型"],
     ["Every hour", "每小时"],
     ["Every week", "每周"],
+    ["Exit split", "退出分屏"],
     ["Expand All", "全部展开"],
     ["Extensions", "扩展"],
     ["Extra High", "极高"],
@@ -4078,6 +4105,7 @@
     ["Turbo mode", "极速模式"],
     ["UI Actions", "界面操作"],
     ["Unmute Tab", "取消静音标签页"],
+    ["Use @drive", "使用 @drive"],
     ["View Debug", "查看调试信息"],
     ["View Usage", "查看用量"],
     ["View plans", "查看套餐"],
@@ -5067,6 +5095,25 @@ function formatAgentRunLocation(raw) {
   return raw;
 }
 
+// 2.41 上传弹窗在渲染前已完成复数和数字格式化。只翻译模板，保留目录名和格式化后的限制值。
+function translateUploadLimit(text) {
+  const count = text.match(/^You can attach up to (\d[\d,]*) files? per message\.$/);
+  if (count) return `每条消息最多可附加 ${count[1]} 个文件。`;
+  const size = text.match(/^This file exceeds the (\d[\d,.]*\s*MB) upload limit\.$/);
+  if (size) return `此文件超过了 ${size[1]} 的上传限制。`;
+  const total = text.match(/^Combined attachments can't exceed (\d[\d,.]*\s*MB) per message\.$/);
+  if (total) return `每条消息的附件总大小不能超过 ${total[1]}。`;
+  const folderSize = text.match(/^The folder "([\s\S]+)" exceeds the (\d[\d,.]*\s*MB) upload limit\.$/);
+  if (folderSize) return `文件夹“${folderSize[1]}”超过了 ${folderSize[2]} 的上传限制。`;
+  const folderCount = text.match(/^The folder "([\s\S]+)" exceeds the (\d[\d,]*) file upload limit\.$/);
+  if (folderCount) return `文件夹“${folderCount[1]}”超过了 ${folderCount[2]} 个文件的上传限制。`;
+  const depth = text.match(/^The folder "([\s\S]+)" is nested deeper than (\d[\d,]*) levels?\.$/);
+  if (depth) return `文件夹“${depth[1]}”的嵌套深度超过了 ${depth[2]} 层。`;
+  const limits = text.match(/^Direct upload limits: up to (\d[\d,]*) files? and (\d[\d,.]*\s*MB) per message, or (\d[\d,]*) files per folder\.$/);
+  if (limits) return `直接上传限制：每条消息最多 ${limits[1]} 个文件，总大小不超过 ${limits[2]}，每个文件夹最多 ${limits[3]} 个文件。`;
+  return null;
+}
+
 // 核心翻译流水线：精准完全匹配优先 -> 动态进度栏 -> 长句及复合短语子串 -> 动态变量规则
 function translate(value) {
   if (!value || !/[A-Za-z]/.test(value)) return value;
@@ -5085,6 +5132,11 @@ function translate(value) {
   const trimmed = value.trim();
 
   // 文件夹路径、项目名、会话 ID 和产品名称是变量，先处理已确认的完整控件模板。
+  if (/^(?:当前套餐：|文件夹“[\s\S]+”(?:超过了 |的嵌套深度超过了 ))/.test(trimmed)) return value;
+  const currentPlan = trimmed.match(/^You are now on (.+)$/);
+  if (currentPlan) return value.replace(trimmed, () => `当前套餐：${currentPlan[1]}`);
+  const uploadLimit = translateUploadLimit(trimmed);
+  if (uploadLimit !== null) return value.replace(trimmed, () => uploadLimit);
   if (/^(?:无法定位文件夹：[\s\S]*|请在 .+ 面板中登录。|登录后即可使用 .+！|项目：[\s\S]*|打开对话 [0-9a-f-]+|更新于 \d{1,2}:\d{2}(?:\s*[AP]M)?)$/i.test(trimmed)) return value;
   const folderFailure = trimmed.match(/^Failed to resolve folder: ([\s\S]+)$/);
   if (folderFailure) return value.replace(trimmed, () => '无法定位文件夹：' + folderFailure[1]);
@@ -6462,6 +6514,10 @@ function translateTextValue(node) {
   }
   if (value.trim() === 'now' && parent?.closest?.('.agy-row-status')) {
     return value.replace('now', '刚刚');
+  }
+  if (parent?.tagName === 'BUTTON' && /^Show \d+ More$/.test(value.trim()) &&
+      parent.closest?.('[data-testid="conversation-list-sidebar"]')) {
+    return value.replace(/Show (\d+) More/, '再显示 $1 项');
   }
   const navigation = node.parentElement ? translateScopedNavigation(node.parentElement, value) : null;
   if (navigation !== null) return navigation;
