@@ -559,6 +559,25 @@ function formatAgentRunLocation(raw) {
   return raw;
 }
 
+// 2.41 上传弹窗在渲染前已完成复数和数字格式化。只翻译模板，保留目录名和格式化后的限制值。
+function translateUploadLimit(text) {
+  const count = text.match(/^You can attach up to (\d[\d,]*) files? per message\.$/);
+  if (count) return `每条消息最多可附加 ${count[1]} 个文件。`;
+  const size = text.match(/^This file exceeds the (\d[\d,.]*\s*MB) upload limit\.$/);
+  if (size) return `此文件超过了 ${size[1]} 的上传限制。`;
+  const total = text.match(/^Combined attachments can't exceed (\d[\d,.]*\s*MB) per message\.$/);
+  if (total) return `每条消息的附件总大小不能超过 ${total[1]}。`;
+  const folderSize = text.match(/^The folder "([\s\S]+)" exceeds the (\d[\d,.]*\s*MB) upload limit\.$/);
+  if (folderSize) return `文件夹“${folderSize[1]}”超过了 ${folderSize[2]} 的上传限制。`;
+  const folderCount = text.match(/^The folder "([\s\S]+)" exceeds the (\d[\d,]*) file upload limit\.$/);
+  if (folderCount) return `文件夹“${folderCount[1]}”超过了 ${folderCount[2]} 个文件的上传限制。`;
+  const depth = text.match(/^The folder "([\s\S]+)" is nested deeper than (\d[\d,]*) levels?\.$/);
+  if (depth) return `文件夹“${depth[1]}”的嵌套深度超过了 ${depth[2]} 层。`;
+  const limits = text.match(/^Direct upload limits: up to (\d[\d,]*) files? and (\d[\d,.]*\s*MB) per message, or (\d[\d,]*) files per folder\.$/);
+  if (limits) return `直接上传限制：每条消息最多 ${limits[1]} 个文件，总大小不超过 ${limits[2]}，每个文件夹最多 ${limits[3]} 个文件。`;
+  return null;
+}
+
 // 核心翻译流水线：精准完全匹配优先 -> 动态进度栏 -> 长句及复合短语子串 -> 动态变量规则
 function translate(value) {
   if (!value || !/[A-Za-z]/.test(value)) return value;
@@ -577,6 +596,11 @@ function translate(value) {
   const trimmed = value.trim();
 
   // 文件夹路径、项目名、会话 ID 和产品名称是变量，先处理已确认的完整控件模板。
+  if (/^(?:当前套餐：|文件夹“[\s\S]+”(?:超过了 |的嵌套深度超过了 ))/.test(trimmed)) return value;
+  const currentPlan = trimmed.match(/^You are now on (.+)$/);
+  if (currentPlan) return value.replace(trimmed, () => `当前套餐：${currentPlan[1]}`);
+  const uploadLimit = translateUploadLimit(trimmed);
+  if (uploadLimit !== null) return value.replace(trimmed, () => uploadLimit);
   if (/^(?:无法定位文件夹：[\s\S]*|请在 .+ 面板中登录。|登录后即可使用 .+！|项目：[\s\S]*|打开对话 [0-9a-f-]+|更新于 \d{1,2}:\d{2}(?:\s*[AP]M)?)$/i.test(trimmed)) return value;
   const folderFailure = trimmed.match(/^Failed to resolve folder: ([\s\S]+)$/);
   if (folderFailure) return value.replace(trimmed, () => '无法定位文件夹：' + folderFailure[1]);
@@ -1954,6 +1978,10 @@ function translateTextValue(node) {
   }
   if (value.trim() === 'now' && parent?.closest?.('.agy-row-status')) {
     return value.replace('now', '刚刚');
+  }
+  if (parent?.tagName === 'BUTTON' && /^Show \d+ More$/.test(value.trim()) &&
+      parent.closest?.('[data-testid="conversation-list-sidebar"]')) {
+    return value.replace(/Show (\d+) More/, '再显示 $1 项');
   }
   const navigation = node.parentElement ? translateScopedNavigation(node.parentElement, value) : null;
   if (navigation !== null) return navigation;
