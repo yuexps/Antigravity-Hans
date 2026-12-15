@@ -18,7 +18,7 @@ const portFallbackCount = 4
 // FindCDPPort 查找已经开启且归属于目标应用的调试端口。
 func FindCDPPort(cfg app.Config) (int, bool) { return findCDPPort(cfg) }
 
-// SelectFreePort 从首选端口及其备用端口中寻找一个空闲端口。
+// SelectFreePort 从首选端口及其备用端口中寻找一个空闲端口；都不可用时退回系统分配的端口。
 func SelectFreePort(preferred int) (int, bool) { return selectFreePort(preferred) }
 
 // candidatePorts 返回首选端口及其备用端口。
@@ -128,12 +128,23 @@ func findCDPPortWithOwnerContext(ctx context.Context, cfg app.Config, browserOnl
 	return 0, false
 }
 
-// selectFreePort 返回第一个可绑定的候选端口；全部被占用时返回 (preferred, false)。
+// selectFreePort 返回第一个可绑定的候选端口；候选都不可用时退回系统分配的空闲回环端口。
 func selectFreePort(preferred int) (int, bool) {
 	for _, port := range candidatePorts(preferred) {
 		if isPortFree(port) {
 			return port, true
 		}
+	}
+	// Windows 上 Hyper-V/WinNAT 会在开机时从动态端口范围中划走若干段，
+	// 候选端口可能正好落在其中：绑定失败但没有任何监听进程。此时让系统
+	// 分配一个当前可用的回环端口，避免固定端口导致启动被中止。
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return preferred, false
+	}
+	defer ln.Close()
+	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
+		return tcpAddr.Port, true
 	}
 	return preferred, false
 }
