@@ -731,10 +731,11 @@ func trustedNormalAppPageOwnerWith(
 		if !hasUntrusted && matched > 0 {
 			return true
 		}
-		if endpoint.scheme != "https" || !endpoint.explicitPort {
+		if !endpoint.explicitPort {
 			return false
 		}
-		if !hasUntrusted && matched == 0 && hasTrustedNormalAppSSHTunnel(connections, debugOwnerPID, debugPort, lookup) {
+		if !hasUntrusted && matched == 0 && endpoint.scheme == "https" &&
+			hasTrustedNormalAppSSHTunnel(connections, debugOwnerPID, debugPort, lookup) {
 			return true
 		}
 		if wslOpts.enabled {

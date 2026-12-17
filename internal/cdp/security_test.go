@@ -1255,9 +1255,9 @@ func TestNormalAppWSLRemoteWindowTrust(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "http scheme rejected for WSL remote window",
+			name: "trusted WSL remote window over http",
 			url:  fmt.Sprintf("http://127.0.0.1:%d/", remotePort),
-			want: false,
+			want: true,
 		},
 		{
 			name: "localhost host rejected for WSL remote window",
