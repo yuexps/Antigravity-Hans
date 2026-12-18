@@ -5515,9 +5515,19 @@ test('2.40–2.42 aria-labels, sidebar counts, englishLabels presets, user-data 
   const required = makeText(makeEl('span', { attrs: { 'data-testid': 'schedule-editor-instructions-required' } }), 'Required');
   const permission = makeText(makeEl('span', { attrs: { 'data-testid': 'computer-permissions-badge-screen' } }), 'Required');
   const setup = makeText(makeEl('h2', { attrs: { 'data-testid': 'declared-permissions-dialog' } }), 'Set up Settings');
+  const hydrogenRow = makeEl('div', { attrs: { 'data-testid': 'model-selector-effort-group-row', 'data-model-base': 'Gemini Hydrogen' } });
+  const hydrogenLabel = makeText(makeEl('span', { parent: hydrogenRow, attrs: { 'data-testid': 'model-selector-effort-group' } }), 'Gemini Hydrogen');
+  const description = 'The precursor to Helium for speed and efficiency';
+  const infoIcon = makeEl('span', { parent: hydrogenRow, attrs: { role: 'img', 'aria-label': description, 'aria-describedby': 'hydrogen-tip' } });
+  const tooltip = makeEl('div', { attrs: { role: 'tooltip', id: 'hydrogen-tip' } });
+  const tooltipText = makeText(makeEl('div', { parent: tooltip }), description);
 
   ctx.hooks.applyChinese(false);
 
+  assert.equal(hydrogenLabel.nodeValue, 'Gemini Hydrogen');
+  assert.equal(infoIcon.getAttribute('aria-label'), 'Helium 的前代模型，兼顾速度与效率');
+  assert.equal(infoIcon.getAttribute('aria-describedby'), 'hydrogen-tip');
+  assert.equal(tooltipText.nodeValue, infoIcon.getAttribute('aria-label'));
   assert.equal(taskName.nodeValue, 'Preferences');
   assert.equal(taskOpen.getAttribute('aria-label'), '打开自动化任务详情：Preferences');
   assert.equal(taskInstructions.nodeValue, 'Stop & send');
@@ -5626,6 +5636,9 @@ test('2.40–2.42 aria-labels, sidebar counts, englishLabels presets, user-data 
   assert.equal(required.nodeValue, 'Required');
   assert.equal(permission.nodeValue, 'Required');
   assert.equal(setup.nodeValue, 'Set up Settings');
+  assert.equal(hydrogenLabel.nodeValue, 'Gemini Hydrogen');
+  assert.equal(infoIcon.getAttribute('aria-label'), description);
+  assert.equal(tooltipText.nodeValue, description);
   assert.equal(refreshButton.getAttribute('aria-label'), 'Refresh plan and quota');
   assert.equal(searchBox.getAttribute('placeholder'), 'Search conversations and commands...');
 });
@@ -5773,6 +5786,21 @@ test('2.42.0 Gemini Helium announcement preserves the model name and paragraph b
   const zh = '全新推出 Gemini Helium\n\n新一代 Gemini 模型，助您快速、高效地完成任务。';
   assert.equal(translate(en), zh);
   assert.equal(translate(zh), zh);
+  assert.equal(translate('Gemini Helium'), 'Gemini Helium');
+});
+
+test('2.42.0 desktop model picker covers the revised Hydrogen description and existing model hints', () => {
+  for (const [en, zh] of [
+    ['The precursor to Helium for speed and efficiency', 'Helium 的前代模型，兼顾速度与效率'],
+    ['For speed and efficiency in execution tasks', '适用于强调速度与效率的执行任务'],
+    ['For most deep reasoning and complex problems', '适用于大多数深度推理与复杂问题'],
+    ['For your hardest, long-horizon tasks', '适用于最艰难、长周期的任务'],
+    ['Offloads routine steps to a faster executor. Same quality, fewer tokens used.', '将常规步骤交由更快的执行器处理。质量不变，消耗的 token 更少。'],
+  ]) {
+    assert.equal(translate(en), zh);
+    assert.equal(translate(zh), zh);
+  }
+  assert.equal(translate('Gemini Hydrogen'), 'Gemini Hydrogen');
   assert.equal(translate('Gemini Helium'), 'Gemini Helium');
 });
 

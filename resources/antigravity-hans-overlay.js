@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.42.0-20261219-r2';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.42.0-20261219-r3';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -2311,6 +2311,7 @@
     ["Subagent stopped with an error before finishing.", "子智能体在完成前因错误而停止。"],
     ["Suggested sending termination request to command", "已建议向命令发送终止请求"],
     ["The certificate has expired or is not yet valid.", "此证书已过期或尚未生效。"],
+    ["The precursor to Helium for speed and efficiency", "Helium 的前代模型，兼顾速度与效率"],
     ["There may be agents or background tasks running.", "可能仍有智能体或后台任务正在运行。"],
     ["These come with the plugin and can't be revoked.", "这些权限随插件附带，无法撤销。"],
     ["This undo action will not make any code changes.", "此撤销操作不会进行任何代码更改。"],
