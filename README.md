@@ -14,8 +14,6 @@
 
 **适配版本**　**Antigravity `2.42.0`** 与 **Antigravity IDE `2.10.0`**
 
-桌面版 2.42.0 已核对 Windows x64 客户端资源并通过离线回归，完整实机注入待验证。[查看本地适配记录](docs/LOCAL-UPDATE-2026-12-19-2.42.0.md)
-
 [效果预览](#效果预览) · [快速使用](#快速使用) · [方案对比](#社区汉化方案对比) · [汉化模式与切换](#汉化模式与切换) · [命令行参数](#命令行参数) · [常见问题](#常见问题)
 
 </div>
@@ -30,7 +28,7 @@
 
 ## 快速使用
 
-前往 [Releases](../../releases) 下载对应平台单文件（未测试最新构建见 [GitHub Actions Artifacts](https://github.com/yuexps/Antigravity-Hans/actions/workflows/test.yml)）：
+前往 [Releases](https://github.com/yuexps/Antigravity-Hans/releases) 下载对应平台单文件（未测试最新构建见 [GitHub Actions Artifacts](https://github.com/yuexps/Antigravity-Hans/actions/workflows/test.yml)）：
 
 - **Windows**：双击 `antigravity-hans-windows-amd64.exe` 按菜单选择（ARM64 用 `arm64`）。
 - **macOS**：`chmod +x antigravity-hans-macos-* && ./antigravity-hans-macos-arm64`（Intel 用 `amd64`）。
