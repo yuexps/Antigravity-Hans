@@ -2935,6 +2935,33 @@ test('rendered replies, thinking and document previews preserve content through 
   assert.equal(fileCell.nodeValue, 'New Conversation');
   assert.equal(originals.texts.has(fileCell), false);
   assertLocalizedControls();
+
+  // 2.42.0 实机的模型公告由运行时插入，说明用普通 Markdown 渲染，与对话正文分开处理。
+  const title = 'Introducing Gemini Helium';
+  const description = 'The next evolution of Gemini models for efficient, fast tasks.';
+  const notice = element(doc, ['[role="status"]'], { role: 'status' });
+  const headline = text(element(notice), title);
+  const body = element(notice, [], { 'data-markdown-root': '' });
+  const detail = text(element(body, [], {}, 'P'), description);
+  const dismiss = text(element(notice, [], {}, 'BUTTON'), 'Dismiss');
+  const quoted = text(element(markdown, [], {}, 'P'), description);
+  trigger([
+    { type: 'childList', target: doc, addedNodes: [notice] },
+    { type: 'childList', target: markdown, addedNodes: [quoted.parentElement] },
+  ]);
+  flush();
+  assert.equal(headline.nodeValue, '全新推出 Gemini Helium');
+  assert.equal(detail.nodeValue, '新一代 Gemini 模型，助您快速、高效地完成任务。');
+  assert.equal(dismiss.nodeValue, '忽略');
+  assert.equal(quoted.nodeValue, description);
+  window.__antigravityZhSetLang('en');
+  assert.equal(headline.nodeValue, title);
+  assert.equal(detail.nodeValue, description);
+  assert.equal(dismiss.nodeValue, 'Dismiss');
+  window.__antigravityZhSetLang('zh');
+  assert.equal(headline.nodeValue, '全新推出 Gemini Helium');
+  assert.equal(detail.nodeValue, '新一代 Gemini 模型，助您快速、高效地完成任务。');
+  assert.equal(quoted.nodeValue, description);
 });
 
 
@@ -5739,5 +5766,13 @@ test('each desktop dictionary entry wins over partial matches and survives a sec
       assert.equal(translate(zh), zh, en);
     }
   }
+});
+
+test('2.42.0 Gemini Helium announcement preserves the model name and paragraph break', () => {
+  const en = 'Introducing Gemini Helium\n\nThe next evolution of Gemini models for efficient, fast tasks.';
+  const zh = '全新推出 Gemini Helium\n\n新一代 Gemini 模型，助您快速、高效地完成任务。';
+  assert.equal(translate(en), zh);
+  assert.equal(translate(zh), zh);
+  assert.equal(translate('Gemini Helium'), 'Gemini Helium');
 });
 

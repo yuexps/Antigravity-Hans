@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.42.0-20261219-r1';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.42.0-20261219-r2';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -1994,6 +1994,7 @@
     ["Play a sound when your action is needed or the agent finishes.", "在需要您处理或智能体完成任务时播放提示音。"],
     ["Search tabs, files, extensions, subagents, artifacts, tasks...", "搜索标签页、文件、扩展、子智能体、产物、任务..."],
     ["The conversation was compacted while generating this response.", "生成此回答时，系统已压缩对话。"],
+    ["The next evolution of Gemini models for efficient, fast tasks.", "新一代 Gemini 模型，助您快速、高效地完成任务。"],
     ["The selected project can't be found. Switch locations to send.", "找不到所选项目。请切换位置后再发送。"],
     ["Tip: Complex tasks get better results with multiple responses.", "提示：对于复杂任务，多个回答可带来更好的效果。"],
     ["Updating will restart the server and apply the latest changes.", "更新将重启服务器并应用最新更改。"],
@@ -3389,6 +3390,7 @@
     ["Five Hour Limit Remaining", "剩余 5 小时限额"],
     ["Forked conversation ready", "Fork 对话已就绪"],
     ["Higher limits on AI Ultra", "AI Ultra 提供更高用量限额"],
+    ["Introducing Gemini Helium", "全新推出 Gemini Helium"],
     ["Link copied to clipboard.", "链接已复制到剪贴板。"],
     ["Loading customizations...", "正在加载自定义项..."],
     ["Local Windows environment", "本地 Windows 环境"],
