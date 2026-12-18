@@ -35,46 +35,57 @@ func TestMain(m *testing.M) {
 	}
 }
 
-func runOnMainThread(fn func()) {
+// testing 会在独立协程中运行每个测试。把 Cocoa 操作和自动释放池的整个
+// 生命周期放在 TestMain 锁定的线程上。回调中用 Error 和 return 报错，
+// 不能调用只允许在测试协程中使用的 Fatal 或 FailNow。
+func runCocoaTest(t *testing.T, fn func()) {
+	t.Helper()
 	done := make(chan struct{})
 	mainThreadTasks <- func() {
 		defer close(done)
+		if _, err := purego.Dlopen(cocoaPath, purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
+			t.Error(err)
+			return
+		}
+		if !objc.Send[bool](cocoaClass("NSThread"), selector("isMainThread")) {
+			t.Error("Cocoa 测试必须在 macOS 主线程执行")
+			return
+		}
+		defer drainPool()()
 		fn()
 	}
 	<-done
 }
 
-func loadCocoaForTest(t *testing.T) {
-	t.Helper()
-	if _, err := purego.Dlopen(cocoaPath, purego.RTLD_LAZY|purego.RTLD_GLOBAL); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestDarwinNSStringUTF8(t *testing.T) {
-	loadCocoaForTest(t)
-	defer drainPool()()
-	for _, original := range []string{"", "汉", "立即重启并汉化 Antigravity IDE", "运行日志 🧪"} {
-		if got := objc.Send[string](nsString(original), selector("UTF8String")); got != original {
-			t.Fatalf("NSString 中文往返得到 %q，期望 %q", got, original)
+	runCocoaTest(t, func() {
+		for _, original := range []string{"", "汉", "立即重启并汉化 Antigravity IDE", "运行日志 🧪"} {
+			if got := objc.Send[string](nsString(original), selector("UTF8String")); got != original {
+				t.Errorf("NSString 中文往返得到 %q，期望 %q", got, original)
+			}
 		}
-	}
+	})
 }
 
 func TestDarwinDelegateAndMenu(t *testing.T) {
-	loadCocoaForTest(t)
-	defer drainPool()()
+	runCocoaTest(t, func() { checkDarwinDelegateAndMenu(t) })
+}
+
+func checkDarwinDelegateAndMenu(t *testing.T) {
 	registration := darwinDelegateClass{}
 	class, err := registration.register()
 	if err != nil || class == 0 {
-		t.Fatalf("注册 delegate 失败: %v", err)
+		t.Errorf("注册 delegate 失败: %v", err)
+		return
 	}
 	if again, err := registration.register(); err != nil || again != class {
-		t.Fatalf("重复注册得到 %v, %v", again, err)
+		t.Errorf("重复注册得到 %v, %v", again, err)
+		return
 	}
 	another := darwinDelegateClass{}
 	if again, err := another.register(); err != nil || again != class {
-		t.Fatalf("重复创建注册器得到 %v, %v", again, err)
+		t.Errorf("重复创建注册器得到 %v, %v", again, err)
+		return
 	}
 	var calls []string
 	snap := Snapshot{Version: "v-test", AutoTakeover: true, Targets: []TargetState{
@@ -101,7 +112,8 @@ func TestDarwinDelegateAndMenu(t *testing.T) {
 	state.delegate.SetIvar(state.stateIvar, state.stateReference)
 	state.delegate.Send(selector("refreshMenu"))
 	if objc.Send[bool](state.menu, selector("autoenablesItems")) {
-		t.Fatal("原生菜单应保留手动设置的禁用状态")
+		t.Error("原生菜单应保留手动设置的禁用状态")
+		return
 	}
 	want := []struct {
 		title, action string
@@ -119,7 +131,8 @@ func TestDarwinDelegateAndMenu(t *testing.T) {
 		{"退出汉化助手", "onQuit:", true},
 	}
 	if count := objc.Send[int](state.menu, selector("numberOfItems")); count != len(want) {
-		t.Fatalf("菜单项数量得到 %d，期望 %d", count, len(want))
+		t.Errorf("菜单项数量得到 %d，期望 %d", count, len(want))
+		return
 	}
 	for i, row := range want {
 		item := state.menu.Send(selector("itemAtIndex:"), i)
@@ -142,50 +155,52 @@ func TestDarwinDelegateAndMenu(t *testing.T) {
 		}
 	}
 	if !slices.Equal(calls, []string{"toggle", "Antigravity", "Antigravity IDE", "log", "quit"}) {
-		t.Fatalf("回调或 tag 错误: %v", calls)
+		t.Errorf("回调或 tag 错误: %v", calls)
+		return
 	}
 	if got := objc.Send[int](state.menu.Send(selector("itemAtIndex:"), 4), selector("state")); got != 1 {
-		t.Fatalf("勾选态应为 1，得到 %d", got)
+		t.Errorf("勾选态应为 1，得到 %d", got)
+		return
 	}
 	snap.AttachOnly = true
 	state.delegate.Send(selector("refreshMenu"))
 	if got := objc.Send[int](state.menu, selector("numberOfItems")); got != 7 {
-		t.Fatalf("重新构建应移除两个接管项及自动开关，得到 %d 项", got)
+		t.Errorf("重新构建应移除两个接管项及自动开关，得到 %d 项", got)
 	}
 }
 
 func TestDarwinWakeEventABI(t *testing.T) {
-	loadCocoaForTest(t)
-	defer drainPool()()
-	want := nsPoint{X: 12.5, Y: 34.25}
-	event := macWakeEvent(want)
-	if got := objc.Send[uint](event, selector("type")); got != 15 {
-		t.Fatalf("唤醒事件类型得到 %d，期望 15", got)
-	}
-	if got := objc.Send[nsPoint](event, selector("locationInWindow")); got != want {
-		t.Fatalf("NSPoint 传参得到 %+v，期望 %+v", got, want)
-	}
+	runCocoaTest(t, func() {
+		want := nsPoint{X: 12.5, Y: 34.25}
+		event := macWakeEvent(want)
+		if got := objc.Send[uint](event, selector("type")); got != 15 {
+			t.Errorf("唤醒事件类型得到 %d，期望 15", got)
+		}
+		if got := objc.Send[nsPoint](event, selector("locationInWindow")); got != want {
+			t.Errorf("NSPoint 传参得到 %+v，期望 %+v", got, want)
+		}
+	})
 }
 
 func TestDarwinTemplateIcon(t *testing.T) {
-	loadCocoaForTest(t)
-	defer drainPool()()
-	icon := newMacTemplateIcon(darwinIconData)
-	if icon == 0 {
-		t.Fatal("无法加载嵌入的矢量模板图标")
-	}
-	defer icon.Send(selector("release"))
-	size := objc.Send[nsSize](icon, selector("size"))
-	if size != (nsSize{Width: 18, Height: 18}) {
-		t.Fatalf("图标尺寸得到 %+v，期望 18x18", size)
-	}
-	if !objc.Send[bool](icon, selector("isTemplate")) {
-		t.Fatal("菜单栏图标必须启用模板模式以自适应深浅外观")
-	}
+	runCocoaTest(t, func() {
+		icon := newMacTemplateIcon(darwinIconData)
+		if icon == 0 {
+			t.Error("无法加载嵌入的矢量模板图标")
+			return
+		}
+		defer icon.Send(selector("release"))
+		size := objc.Send[nsSize](icon, selector("size"))
+		if size != (nsSize{Width: 18, Height: 18}) {
+			t.Errorf("图标尺寸得到 %+v，期望 18x18", size)
+		}
+		if !objc.Send[bool](icon, selector("isTemplate")) {
+			t.Error("菜单栏图标必须启用模板模式以自适应深浅外观")
+		}
+	})
 }
 
 func TestDarwinDispatchMacTrayRefreshesInCommonModes(t *testing.T) {
-	loadCocoaForTest(t)
 	cf, err := purego.Dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", purego.RTLD_LAZY|purego.RTLD_GLOBAL)
 	if err != nil {
 		t.Fatal(err)
@@ -195,13 +210,11 @@ func TestDarwinDispatchMacTrayRefreshesInCommonModes(t *testing.T) {
 	purego.RegisterLibFunc(&cfRunLoopGetMain, cf, "CFRunLoopGetMain")
 	purego.RegisterLibFunc(&cfRunLoopAddCommonMode, cf, "CFRunLoopAddCommonMode")
 
-	var testErr error
-	runOnMainThread(func() {
-		defer drainPool()()
+	runCocoaTest(t, func() {
 		registration := darwinDelegateClass{}
 		class, err := registration.register()
 		if err != nil || class == 0 {
-			testErr = err
+			t.Errorf("注册 delegate 失败: %v", err)
 			return
 		}
 
@@ -305,7 +318,4 @@ func TestDarwinDispatchMacTrayRefreshesInCommonModes(t *testing.T) {
 			t.Errorf("公共模式刷新后的菜单项得到 %q，期望 %q", got, "○ Antigravity：已暂停自动汉化")
 		}
 	})
-	if testErr != nil {
-		t.Fatalf("注册 delegate 失败: %v", testErr)
-	}
 }
