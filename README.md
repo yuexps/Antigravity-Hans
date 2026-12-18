@@ -12,7 +12,9 @@
 [![CI](https://github.com/yuexps/Antigravity-Hans/actions/workflows/ci.yml/badge.svg)](https://github.com/yuexps/Antigravity-Hans/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-555555)](#快速使用)
 
-**适配版本**：**Antigravity `2.41.1`** 与 **Antigravity IDE `2.10.0`**
+**适配版本**　**Antigravity `2.42.0`** 与 **Antigravity IDE `2.10.0`**
+
+桌面版 2.42.0 已核对 Windows x64 客户端资源并通过离线回归，完整实机注入待验证。[查看本地适配记录](docs/LOCAL-UPDATE-2026-12-19-2.42.0.md)
 
 [效果预览](#效果预览) · [快速使用](#快速使用) · [方案对比](#社区汉化方案对比) · [汉化模式与切换](#汉化模式与切换) · [命令行参数](#命令行参数) · [常见问题](#常见问题)
 

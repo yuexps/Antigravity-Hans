@@ -63,15 +63,15 @@ test('permission targets survive both initial translation and observer reprocess
 test('2.23.0 normal app controls and safety policies are localized', () => {
   for (const [input, expected] of [
     ['Code Search', '代码搜索'], ['Add to Chat', '添加到对话'], ['Chief of Staff', '统筹助手'],
-    ['Manage Hooks', '管理钩子'], ['Sandbox Allow Network', '允许沙盒访问网络'],
-    ['Agent always asks for review.', '智能体始终请求审核。'], ['Reject Step', '拒绝此步骤'],
+    ['Manage Hooks', '管理 Hook'], ['Sandbox Allow Network', '允许沙盒访问网络'],
+    ['Agent always asks for review.', '智能体始终请求审查。'], ['Reject Step', '拒绝步骤'],
     ['New Window', '新建窗口'], ['Select branch', '选择分支'],
     ['Vetted (Preview)', '安全审核（预览）'], ['Automatic Check for Updates', '自动检查更新'],
     ['Browser Actuation Permissions', '浏览器操作权限'], ['Terms of Service & Data Use', '服务条款与数据使用'],
     ['Allow read access to this path?', '允许读取此路径？'], ['Save rule to always allow running this command?', '保存规则以始终允许运行此命令？'],
     ['Explored, ran command', '已探索，已运行命令'], ['Explored, edited files', '已探索，已编辑文件'],
     ['Worked for 1h 20m', '已工作 1 小时 20 分钟'], ['Stopped after 45s', '工作 45 秒后停止'],
-    ['Thinking for 3s', '已思考 3 秒'], ['3 files changed', '3 个文件已更改'],
+    ['Thinking for 3s', '正在思考（3 秒）'], ['3 files changed', '3 个文件已更改'],
   ]) assert.equal(translate(input), expected);
 });
 
@@ -79,13 +79,13 @@ test('2.26.0 normal app settings and popovers are localized', () => {
   for (const [input, expected] of [
     ['Give Feedback', '提供反馈'],
     ['Open Editor Settings', '打开编辑器设置'],
-    ['Inherit Global', '继承全局设置'],
-    ['Strong', '严格'],
+    ['Inherit Global', '继承全局权限'],
+    ['Strong', '增强'],
     ['Volume', '音量'],
     ['Notice', '提示'],
     ['Unavailable', '不可用'],
     ['View Usage', '查看用量'],
-    ['View plans', '查看套餐'],
+    ['View plans', '查看方案'],
     ['Use Global Settings', '使用全局设置'],
     ['Search Projects', '搜索项目'],
     ['Other Customizations', '其他自定义项'],
@@ -125,7 +125,7 @@ test('recent-day filters translate fully and repair partially translated labels'
     assert.equal(translate(output), output, 'observer reprocessing changed a translated time filter');
   }
   assert.equal(translate('Last Updated'), '最近更新');
-  assert.equal(translate('Last Prompt'), '上次提示词');
+  assert.equal(translate('Last Prompt'), '最近提示词');
 });
 
 test('attribute mutations inside skipped code/user content are not translated', () => {
@@ -144,7 +144,7 @@ test('attribute mutations inside skipped code/user content are not translated', 
     setAttribute(name, val) { attrs.set(name, val); },
   };
   context.translateElementForTest(textarea);
-  assert.equal(attrs.get('placeholder'), '（告诉智能体改做什么）');
+  assert.equal(attrs.get('placeholder'), '（告诉智能体接下来该做什么）');
   assert.equal(attrs.get('aria-label'), '编辑权限目标');
 });
 
@@ -177,7 +177,7 @@ test('2.5.5 IDE chrome strings are localized', () => {
     ['Agent Conversation', '智能体对话'],
     ['AI Shortcuts', 'AI 快捷方式'],
     ['Agent', '智能体'],
-    ['Start', '开始'],
+    ['Start', '启动'],
     ['Antigravity - Settings', 'Antigravity - 设置'],
     ['Back to Agent', '返回智能体'],
     ['Workflows', '工作流'],
@@ -222,22 +222,22 @@ test('2.6.0 IDE settings options and placeholders preserve commands and identifi
 
 test('2.6.0 IDE account, quota and settings controls are localized', () => {
   const pairs = [
-    ['You cannot sign out from Remote Control. Please sign out on your local application.', '无法通过远程控制退出登录。请在本地应用中退出登录。'],
-    ['You are logged in using Application Default Credentials (ADC). To log out, undo any changes to ~/.gemini/config/config.json (or unset AGY_ADC_AUTH if launched from terminal) and restart the application.', '你使用应用默认凭据（ADC）登录。如需退出，请撤销对 ~/.gemini/config/config.json 的修改（如果从终端启动，也可取消设置 AGY_ADC_AUTH），然后重启应用。'],
-    ['You are logged in using environment credentials and cannot sign out from the application.', '你使用环境凭据登录，无法在应用中退出登录。'],
-    ['Enterprise Gateway', '企业网关'], ['Your Plan', '你的套餐'],
-    ['Authenticated via Enterprise Gateway', '已通过企业网关身份验证'],
+    ['You cannot sign out from Remote Control. Please sign out on your local application.', '您无法通过远程控制退出账号。请在本地应用中退出账号。'],
+    ['You are logged in using Application Default Credentials (ADC). To log out, undo any changes to ~/.gemini/config/config.json (or unset AGY_ADC_AUTH if launched from terminal) and restart the application.', '您已使用应用默认凭据 (ADC) 登录。如要退出账号，请撤销对 ~/.gemini/config/config.json 所做的任何更改（如果从终端启动，则取消设置 AGY_ADC_AUTH），然后重启应用。'],
+    ['You are logged in using environment credentials and cannot sign out from the application.', '您已使用环境凭据登录，无法在应用中退出账号。'],
+    ['Enterprise Gateway', '企业网关'], ['Your Plan', '您的方案'],
+    ['Authenticated via Enterprise Gateway', '已通过 Enterprise Gateway 进行身份验证'],
     ['Google One Referral', 'Google One 推荐计划'], ['Invite a Friend', '邀请好友'],
-    ['Project Required', '需要项目'], ['License Required', '需要许可证'],
+    ['Project Required', '需要选择项目'], ['License Required', '需要选择许可证'],
     ['A Google Cloud project is required to use Antigravity.', '使用 Antigravity 需要 Google Cloud 项目。'],
-    ['A license or project selection is required to use Antigravity.', '使用 Antigravity 需要许可证或选择项目。'],
-    ['Manage License', '管理许可证'], ['Signing Out...', '正在退出登录...'], ['Sign In', '登录'],
-    ['See Activity', '查看活动记录'], ['Get More AI Credits', '获取更多 AI 积分'],
+    ['A license or project selection is required to use Antigravity.', '使用 Antigravity 需要选择许可证或项目。'],
+    ['Manage License', '管理许可证'], ['Signing Out...', '正在退出账号…'], ['Sign In', '登录'],
+    ['See Activity', '查看活动记录'], ['Get More AI Credits', '获取更多 AI 点数'],
     ['For Antigravity Business consumption options, see', '有关 Antigravity Business 的用量选项，请参阅'],
-    ['documentation', '文档'], ['Reset all shortcuts to defaults', '将所有快捷键恢复为默认值'],
-    ['Resources', '资源'], ['No resources added yet.', '尚未添加资源。'],
-    ['No folders added yet.', '尚未添加文件夹。'], ['Google3 Configuration', 'Google3 配置'],
-    ['No project selected or project management not available.', '未选择项目，或项目管理不可用。'],
+    ['documentation', '文档'], ['Reset all shortcuts to defaults', '将所有快捷键重置为默认设置'],
+    ['Resources', '资源'], ['No resources added yet.', '尚未添加任何资源。'],
+    ['No folders added yet.', '尚未添加任何文件夹。'], ['Google3 Configuration', 'Google3 配置'],
+    ['No project selected or project management not available.', '未选择项目或项目管理不可用。'],
     ['Copied to clipboard', '已复制到剪贴板'], ['Show Less', '收起'],
     ['Open settings menu', '打开设置菜单'], ['Dismiss error', '关闭错误提示'],
     ['Duplicate project name', '项目名称重复'], ['Duplicate workspace name', '工作区名称重复'],
@@ -259,9 +259,9 @@ test('ambiguous control labels use their actual interface context', () => {
   context.Node = { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_NODE: 9 };
   assert.equal(translate('Type'), '类型');
   assert.equal(translate('View'), '查看');
-  assert.equal(translate('Plan'), '套餐');
+  assert.equal(translate('Plan'), '方案');
   assert.equal(translate('Scheduled'), '定时运行');
-  assert.equal(translate('Choose where links open by default when clicked.'), '选择点击链接时默认在哪里打开。');
+  assert.equal(translate('Choose where links open by default when clicked.'), '选择点击链接时默认在何处打开。');
   const planHint = {
     nodeType: 1,
     closest(selector) { return selector === '[data-testid="plan-command-fyi-alert"]' ? this : null; },
@@ -371,11 +371,11 @@ test('merged case variants still translate through the lowercase fallback', () =
     ['Mark as Unread', 'Mark As Unread', '标记为未读'],
     ['Stop Subagent', 'Stop subagent', '停止子智能体'],
     ['conversations', 'Conversations', '对话'],
-    ['Recent Files', 'Recent files', '最近文件'],
+    ['Recent Files', 'Recent files', '近期文件'],
     ['Edit comment', 'Edit Comment', '编辑评论'],
     ['conversation', 'Conversation', '对话'],
     ['Mark as Read', 'Mark As Read', '标记为已读'],
-    ['Cancel Step', 'Cancel step', '取消此步骤'],
+    ['Cancel Step', 'Cancel step', '取消步骤'],
     ['Allow once', 'Allow Once', '允许一次'],
     ['workspaces', 'Workspaces', '工作区'],
     ['Try Again', 'Try again', '重试'],
@@ -539,9 +539,9 @@ test('unknown project permission layouts and skipped content remain untouched', 
 
 test('2.26.0 normal app model availability tooltips are localized', () => {
   for (const [input, expected] of [
-    ['Sonnet 5.5 is now available on paid Pro and Ultra plans. Third-party model access will no longer be available on your current plan starting on November 2, 2026.', 'Sonnet 5.5 已面向付费 Pro 与 Ultra 套餐开放。自 2026 年 11 月 2 日 起，您当前使用的套餐将不再提供第三方模型访问。'],
-    ['Opus 5.5 is now available on paid Pro and Ultra plans. Third-party model access will no longer be available on your current plan starting on November 2, 2026.', 'Opus 5.5 已面向付费 Pro 与 Ultra 套餐开放。自 2026 年 11 月 2 日 起，您当前使用的套餐将不再提供第三方模型访问。'],
-    ['Gemini 4 Argon is currently available to Ultra and paid Pro plan subscribers.', 'Gemini 4 Argon 目前仅向 Ultra 及付费 Pro 套餐订阅用户开放。'],
+    ['Sonnet 5.5 is now available on paid Pro and Ultra plans. Third-party model access will no longer be available on your current plan starting on November 2, 2026.', 'Sonnet 5.5 已面向付费 Pro 与 Ultra 方案开放。自 2026 年 11 月 2 日 起，您当前使用的方案将不再提供第三方模型访问。'],
+    ['Opus 5.5 is now available on paid Pro and Ultra plans. Third-party model access will no longer be available on your current plan starting on November 2, 2026.', 'Opus 5.5 已面向付费 Pro 与 Ultra 方案开放。自 2026 年 11 月 2 日 起，您当前使用的方案将不再提供第三方模型访问。'],
+    ['Gemini 4 Argon is currently available to Ultra and paid Pro plan subscribers.', 'Gemini 4 Argon 目前仅向 Ultra 及付费 Pro 方案订阅用户开放。'],
     ['GPT-OSS will be removed from Antigravity on November 2, 2026.', 'GPT-OSS 将于 2026 年 11 月 2 日 从 Antigravity 中移除。'],
   ]) {
     assert.equal(translate(input), expected);
@@ -559,16 +559,16 @@ test('2.26.0 normal app notification and project deletion toasts are localized',
 
 test('2.29.0 observed controls and marketplace text are localized', () => {
   for (const [input, expected] of [
-    ['This Computer', '此电脑'], ['Remote', '远程'],
+    ['This Computer', '此计算机'], ['Remote', '远程'],
     ['Configure what the agent can do in local and remote conversations.', '配置智能体在本地和远程对话中可以执行的操作。'],
     ['Built-in Browser', '内置浏览器'], ['Voice mode', '语音模式'], ['Microphone', '麦克风'],
-    ['Conversation Steps', '对话步骤'], ['Choose how much detail is shown during a conversation.', '选择对话过程中显示的详细程度。'],
-    ['Search shortcuts...', '搜索快捷键...'], ['Reopen Closed Tab', '重新打开已关闭的标签页'],
-    ['Uses your local files and tools. Schedules only.', '使用本地文件和工具，仅支持定时运行。'],
-    ['Trigger', '触发条件'], ['Every weekday', '每个工作日'], ['Instructions', '指令'],
+    ['Conversation Steps', '对话步骤'], ['Choose how much detail is shown during a conversation.', '选择在对话期间显示的详细程度。'],
+    ['Search shortcuts...', '搜索快捷键…'], ['Reopen Closed Tab', '重新打开关闭的标签页'],
+    ['Uses your local files and tools. Schedules only.', '使用您的本地文件和工具。仅支持定时触发。'],
+    ['Trigger', '触发器'], ['Every weekday', '每个工作日'], ['Instructions', '指令'],
     ['Design, Creative & Media', '设计、创意与媒体'], ['More Plugins', '更多插件'],
     ['Search customizations...', '搜索自定义项...'],
-    ["Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.", '按计划运行提示词，例如每天早晨汇总昨天的更改。运行记录会显示在这里。'],
+    ["Run a prompt on a schedule, like a morning summary of yesterday's changes. Runs show up here.", '定时运行提示词，例如每天早晨汇总昨天的更改。运行记录会显示在此处。'],
   ]) {
     assert.equal(translate(input), expected);
     assert.equal(translate(expected), expected);
@@ -583,8 +583,8 @@ test('2.29.0 greeting and shortcut labels preserve dynamic values', () => {
   }
   for (const [input, expected] of [
     ['Shortcut ⌘[ for Go Back', '快捷键 ⌘[：后退'],
-    ['Remove shortcut ⇧⌘T for Reopen Closed Tab', '移除快捷键 ⇧⌘T：重新打开已关闭的标签页'],
-    ['Add shortcut for Move Conversation Up', '添加快捷键：上移对话'],
+    ['Remove shortcut ⇧⌘T for Reopen Closed Tab', '移除快捷键 ⇧⌘T：重新打开关闭的标签页'],
+    ['Add shortcut for Move Conversation Up', '添加快捷键：向上移动对话'],
     ['Shortcut $& for unknown action', '快捷键 $&：unknown action'],
   ]) {
     assert.equal(translate(input), expected);
@@ -686,20 +686,20 @@ test('2.30.0 Turbo permission, full access descriptions and long texts are local
   for (const [input, expected] of [
     ['Turbo mode', '极速模式'],
     ['Turbo', '极速'],
-    ['Disables all safety barriers for maximal iteration velocity.', '禁用所有安全屏障，以最大程度提高迭代速度。'],
-    ['Run all commands without restrictions.', '不受限制地运行所有命令。'],
-    ['Always Proceed', '始终继续'],
-    ['Always Ask', '始终询问'],
+    ['Disables all safety barriers for maximal iteration velocity.', '停用所有安全屏障，以实现最快的迭代速度。'],
+    ['Run all commands without restrictions.', '无限制运行所有命令。'],
+    ['Always Proceed', '总是直接继续'],
+    ['Always Ask', '总是询问'],
     ['Full access', '完整访问权限'],
-    ['When Turbo mode is on, the agent will automatically capture screenshots in the Browser without explicit user input. You can toggle this setting in Antigravity\'s settings.', '开启 Turbo 模式后，智能体将在浏览器中自动截图，无需用户明确操作。你可以在 Antigravity 设置中调整此项。'],
-    ['Context and Quota Indicator', '上下文与配额指示器'],
-    ['Show how full the context window is next to the send button. Click it for a breakdown and to see your model quota.', '在发送按钮旁显示上下文窗口的使用进度。点击可查看明细及模型配额。'],
-    ['Enter to Send', '按 Enter 发送'],
+    ['When Turbo mode is on, the agent will automatically capture screenshots in the Browser without explicit user input. You can toggle this setting in Antigravity\'s settings.', '在 Turbo 模式下，智能体会自动在浏览器中截取屏幕截图，无需您主动操作。您可以在 Antigravity 设置中更改此选项。'],
+    ['Context and Quota Indicator', '上下文和配额指示器'],
+    ['Show how full the context window is next to the send button. Click it for a breakdown and to see your model quota.', '在发送按钮旁显示上下文窗口的占用情况。点击即可查看明细和模型配额。'],
+    ['Enter to Send', '按 Enter 键发送'],
     ['Screen Reader Mode', '屏幕阅读器模式'],
     ['Link Settings', '链接设置'],
-    ['Commands Outside Sandbox', '沙盒外命令执行'],
-    ['Allow/deny agent browser file downloads from specific sites.', '允许或拒绝智能体浏览器从特定网站下载文件。'],
-    ['Keep In Menu Bar', '保留在菜单栏'],
+    ['Commands Outside Sandbox', '沙箱外命令'],
+    ['Allow/deny agent browser file downloads from specific sites.', '允许或拒绝智能体通过浏览器从特定网站下载文件。'],
+    ['Keep In Menu Bar', '保留在菜单栏中'],
     ['Enable Remote Control', '启用远程控制'],
     ['CitC Workspace Type', 'CitC 工作区类型'],
   ]) {
@@ -712,15 +712,15 @@ test('2.30.0 policy and data descriptions preserve their meaning and identifiers
   const cases = [
     [
       'A high-risk mode that disables all safety barriers. The agent operates with full system access, auto-executes all terminal commands, and reads or writes to all local files without review prompts.',
-      '一种禁用所有安全屏障的高风险模式。智能体将以完全系统访问权限运行，自动执行所有终端命令，读写所有本地文件，且不弹出审查提示。',
+      '一种停用所有安全屏障的高风险模式。智能体以完全系统访问权限运行，自动执行所有终端命令，且无需审查提示即可读写所有本地文件。',
     ],
     [
       'Useful for tasks that require file access across your full machine. The agent has full read and write access to all local files, but all proposed terminal commands require manual review and approval before running.',
-      '适用于需要在整机范围内访问文件的任务。智能体对所有本地文件具有完全读写权限，但在执行任何终端命令前均需手动审查与批准。',
+      '适用于需要访问整台机器上文件的任务。智能体对所有本地文件拥有完全读写权限，但所有提议的终端命令在运行前都需要人工审查并批准。',
     ],
     [
       'Requires manual review for all terminal commands and file accesses outside of the working folders.',
-      '所有终端命令以及工作文件夹之外的文件访问均需人工审查。',
+      '所有终端命令以及工作文件夹之外的文件访问均需要人工审查。',
     ],
     [
       'Enforce settings that prevent the agent from autonomously running targeted exploits and require human review for all agent actions. Visit antigravity.google/docs/strict-mode for details.',
@@ -728,11 +728,11 @@ test('2.30.0 policy and data descriptions preserve their meaning and identifiers
     ],
     [
       'Agent never asks for review. This maximizes the autonomy of the Agent, but also has the highest risk of the Agent operating over unsafe or injected Artifact content.',
-      '智能体从不请求审核。这能最大限度提高自主性，但智能体处理不安全或被注入恶意内容的产物时执行操作的风险也最高。',
+      '智能体从不请求审查。这能最大限度提高自主性，但智能体处理不安全或被注入恶意内容的产物时执行操作的风险也最高。',
     ],
     [
       'View your available model quota and AI credits. Model quota refreshes periodically based on your plan. Enable AI Credit Overages to continue using models when your quota is exhausted.',
-      '查看可用的模型额度和 AI 积分。模型额度会根据你的套餐定期刷新。启用 AI 积分超额使用后，可在额度耗尽时继续使用模型。',
+      '查看可用的模型配额和 AI 点数。模型配额会根据您的方案定期刷新。启用 AI 点数超额使用后，可在配额耗尽时继续使用模型。',
     ],
     [
       'Permanently delete your remote conversations, projects, scheduled tasks, connected plugins and settings. Data in the desktop app and your Google account are not affected.',
@@ -843,7 +843,7 @@ test('hot update replaces old translations without overwriting application chang
 
 test('browser rule descriptions preserve the browser link and command', () => {
   const full = 'Configure allowed and denied URLs for the browser subagent. It runs in the built-in browser, so no separate browser install is needed.';
-  const fullTranslation = '配置浏览器子智能体允许和拒绝访问的网址。它在内置浏览器中运行，因此无需单独安装浏览器。';
+  const fullTranslation = '为浏览器子智能体配置允许和拒绝的 URL。它在内置浏览器中运行，因此无需单独安装浏览器。';
   assert.equal(translate(full), fullTranslation);
   assert.equal(translate(fullTranslation), fullTranslation);
 
@@ -862,11 +862,11 @@ test('browser rule descriptions preserve the browser link and command', () => {
 test('2.30.0 customization screens and observed skill descriptions are localized', () => {
   for (const [input, expected] of [
     ['Interface Layout', '界面布局'],
-    ['There are no customizations enabled.', '没有启用任何自定义项。'],
+    ['There are no customizations enabled.', '未启用任何自定义项。'],
     ['No customizations match your search.', '没有与搜索条件匹配的自定义项。'],
     ['Loading customizations...', '正在加载自定义项...'],
-    ["Couldn't edit queued message", '无法编辑排队中的消息'],
-    ["It was already sent or couldn't be removed from the queue.", '该消息已发送，或无法从队列中移除。'],
+    ["Couldn't edit queued message", '无法编辑排队消息'],
+    ["It was already sent or couldn't be removed from the queue.", '该消息已发送或无法从队列中移除。'],
     ['Permanently delete', '永久删除'],
   ]) {
     assert.equal(translate(input), expected);
@@ -904,19 +904,19 @@ test('2.30.0 customization screens and observed skill descriptions are localized
 test('2.30.0 controls across browser, account, workspace and tasks are localized', () => {
   for (const [input, expected] of [
     ['View site information', '查看网站信息'],
-    ['Your connection is not private', '你的连接不是私密连接'],
-    ["This page is blocked in the built-in browser by your organization's Context-Aware Access policy.", '此页面因组织的上下文感知访问政策而被内置浏览器阻止。'],
+    ['Your connection is not private', '您的连接不是私密连接'],
+    ["This page is blocked in the built-in browser by your organization's Context-Aware Access policy.", '由于您组织的情境感知访问权限政策，内置浏览器已阻止访问此页面。'],
     ['Terminal Placement', '终端位置'],
-    ['Pay As You Go', '按量付费'],
+    ['Pay As You Go', '随用随付'],
     ['Delete All Remote Agents Data?', '删除所有远程智能体数据？'],
     ['Services this plugin connects to on your behalf. Credentials stay on this machine and are only sent to the domains listed.', '此插件代表你连接的服务。凭据保留在本机，只会发送到所列域名。'],
     ['Remove resource', '移除资源'],
     ['Fork in New Workspace', '在新工作区中派生'],
-    ['No files or folders found', '未找到文件或文件夹'],
-    ['Unsandboxed commands', '沙盒外命令'],
-    ['No events recorded.', '没有事件记录。'],
-    ['Where should it run?', '应该在哪里运行？'],
-    ['Grant create, update, or delete access to specific branches.', '授予对指定分支的创建、更新或删除权限。'],
+    ['No files or folders found', '未找到任何文件或文件夹'],
+    ['Unsandboxed commands', '沙箱外命令'],
+    ['No events recorded.', '未记录任何事件。'],
+    ['Where should it run?', '它应该在哪里运行？'],
+    ['Grant create, update, or delete access to specific branches.', '授予对特定分支的创建、更新或删除权限。'],
   ]) {
     assert.equal(translate(input), expected);
     assert.equal(translate(expected), expected);
@@ -1186,7 +1186,7 @@ test('layout choices and remaining installed skill descriptions are localized', 
     ['Simplified interface for research, writing, and everyday tasks.', '精简界面，适合研究、写作和日常任务。'],
     ['Software Engineering', '软件工程'],
     ['Full interface for coding, developer tools, and managing agents.', '完整界面，适合编程、使用开发者工具和管理智能体。'],
-    ['Settings for conversations outside of projects.', '项目之外的对话设置。'],
+    ['Settings for conversations outside of projects.', '项目外对话的设置。'],
     ['Interactive guide to design and create a scheduled background automation. Use this skill when the user wants to create an automated or recurring scheduled task (e.g. "summarize my emails every morning", "every Monday send me a to-do list"). Also triggered by the /automation slash command.', '设计并创建定时后台自动化任务的交互式指南。当用户希望创建自动执行或定期运行的任务时使用此技能（例如“每天早上汇总我的邮件”“每周一给我发送待办事项清单”）。/automation 斜杠命令也会触发此技能。'],
     ['How to render rich interactive HTML widgets inline in the chat or as standalone artifacts. Use this skill when you want to show the user diagrams, data visualizations, interactive controls, educational walkthroughs, or any rich visual content beyond plain text and markdown.', '介绍如何在对话中内嵌或以独立产物形式呈现丰富的交互式 HTML 组件。需要向用户展示图表、数据可视化、交互控件、教学演示，或纯文本和 Markdown 之外的其他丰富视觉内容时使用此技能。'],
     ["Migrates the user's MCP servers, skills, slash commands, subagents, and instruction files from other coding agents (Claude Code, Codex, Cursor, Gemini CLI) into one new Antigravity plugin. Use when the user wants to bring over, import, or migrate their setup or config from another agent or tool. Don't use for installing Marketplace plugins or authoring a new plugin from scratch (use the plugin skill).", '将用户在其他编码智能体（Claude Code、Codex、Cursor、Gemini CLI）中的 MCP 服务器、技能、斜杠命令、子智能体和指令文件迁移到一个新的 Antigravity 插件。当用户希望从其他智能体或工具导入或迁移其设置、配置时使用。不要用于安装插件市场中的插件或从头创建新插件（请使用 plugin 技能）。'],
@@ -1214,9 +1214,9 @@ test('custom translations keep English or apply user wording', () => {
   assert.equal(t('Default'), 'Auto 模式');
   assert.equal(t('Auto 模式'), 'Auto 模式', '含英文的自定义译文不会被二次翻译');
   assert.equal(t('42'), '42');
-  assert.equal(t('Every command requires approval.'), '每条命令都需要审核。', '名单外照常翻译');
+  assert.equal(t('Every command requires approval.'), '每条命令都需要批准。', '名单外照常翻译');
   // 未注入名单时行为不变
-  assert.equal(translate('Request Review'), '请求审核');
+  assert.equal(translate('Request Review'), '请求审查');
   assert.equal(translate('Turbo'), '极速');
 });
 
@@ -1289,9 +1289,9 @@ test('English dates inside translated text become Chinese year/month/day', () =>
 
 test('2.30.0 permission and model menu tooltips are localized', () => {
   for (const [input, expected] of [
-    ['Only this conversation uses this preset.', '仅当前对话使用此预设。'],
-    ['Your This Computer setting', '您在“此电脑”中的设置'],
-    ['This Conversation', '当前对话'],
+    ['Only this conversation uses this preset.', '仅此对话使用此预设。'],
+    ['Your This Computer setting', '您的“本机”设置'],
+    ['This Conversation', '此对话'],
     ['Limited time', '限时提供'],
   ]) {
     assert.equal(translate(input), expected);
@@ -1302,10 +1302,10 @@ test('2.30.0 permission and model menu tooltips are localized', () => {
 test('Swarm skill descriptions and Carbon availability are localized', () => {
   for (const [input, expected] of [
     ["(Preview & Quota Heavy) Run a swarm: several agents working in parallel on one task, each in its own conversation, collaborating through a shared message board. Use when the work splits into pieces that can be done at the same time, or when a second pair of eyes should check the first pair's work.",
-      '（预览版，额度消耗较高）启动智能体群组：多个智能体并行处理同一项任务，各自使用独立对话，并通过共享消息板协作。当工作可拆分成同时进行的部分，或需要其他智能体复核结果时使用。'],
+      '（预览版，配额消耗较高）启动智能体群组：多个智能体并行处理同一项任务，各自使用独立对话，并通过共享消息板协作。当工作可拆分成同时进行的部分，或需要其他智能体复核结果时使用。'],
     ['ONLY for the native-swarm worker whose brief says it is the monitor. On a timer, it checks whether the whole swarm has stalled and calls on the one member who can unstick it. Coordinators and other workers: do not load this.',
       '仅供任务说明中被指定为监控员的原生 Swarm 成员使用。它会定时检查整个群组是否停滞，并请能解除阻碍的成员介入。协调员和其他成员不要加载此技能。'],
-    ['Gemini 4 Carbon is currently available to Ultra plan subscribers.', 'Gemini 4 Carbon 目前向 Ultra 套餐订阅用户开放。'],
+    ['Gemini 4 Carbon is currently available to Ultra plan subscribers.', 'Gemini 4 Carbon 目前向 Ultra 方案订阅用户开放。'],
   ]) {
     assert.equal(translate(input), expected, input);
     assert.equal(translate(expected), expected, 'translations must be stable when observed again');
@@ -1316,24 +1316,24 @@ test('Swarm skill descriptions and Carbon availability are localized', () => {
 test('updated IDE agent controls and status messages are localized', () => {
   for (const [input, expected] of [
     ['Stop Task', '停止任务'],
-    ['Run (unsandboxed)', '运行（不在沙盒中）'],
-    ['Review permissions', '审查权限'],
+    ['Run (unsandboxed)', '运行（无沙盒）'],
+    ['Review permissions', '检查权限'],
     ['Remote Permissions', '远程权限'],
-    ['Forked conversation', '派生的对话'],
-    ['Coordinator settings', '协调员设置'],
-    ['No upcoming run.', '没有即将执行的任务。'],
-    ['Paused. Resume it to schedule the next run.', '已暂停。恢复后将安排下次执行。'],
-    ['Telemetry is turned off in settings', '遥测功能已在设置中关闭'],
-    ['Telemetry is off for this conversation.', '此对话的遥测功能已关闭。'],
-    ['Telemetry is off for all conversations.', '所有对话的遥测功能均已关闭。'],
+    ['Forked conversation', 'Fork 对话'],
+    ['Coordinator settings', '协调器设置'],
+    ['No upcoming run.', '暂无后续运行。'],
+    ['Paused. Resume it to schedule the next run.', '已暂停。恢复即可安排下次运行。'],
+    ['Telemetry is turned off in settings', '已在设置中关闭遥测'],
+    ['Telemetry is off for this conversation.', '此对话的遥测已关闭。'],
+    ['Telemetry is off for all conversations.', '所有对话的遥测均已关闭。'],
     ['Run in a new git worktree', '在新的 Git 工作树中运行'],
-    ['Your quota for this model is running low.', '你对此模型的额度即将用完。'],
-    ['Your AI credits balance is too low to continue.', '你的 AI 积分余额不足，无法继续。'],
-    ['This conversation is in a different workspace.', '此对话位于其他工作区。'],
-    ['This project is associated with a different workspace.', '此项目关联到其他工作区。'],
-    ['Send a message in the main conversation first to start a side question', '请先在主对话中发送一条消息，然后再发起副问题'],
-    ['This error is likely temporary. You can prompt the model to try again after some time.', '此错误可能是暂时的。稍后可以提示模型重试。'],
-    ['You can prompt the model to try again or start a new conversation if the error persists.', '你可以提示模型重试；如果错误仍然存在，请开始新对话。'],
+    ['Your quota for this model is running low.', '您使用此模型的配额即将用完。'],
+    ['Your AI credits balance is too low to continue.', '您的 AI 点数余额不足，无法继续。'],
+    ['This conversation is in a different workspace.', '此对话位于不同的工作区。'],
+    ['This project is associated with a different workspace.', '此项目关联了不同的工作区。'],
+    ['Send a message in the main conversation first to start a side question', '请先在主对话中发送消息，再发起侧边提问'],
+    ['This error is likely temporary. You can prompt the model to try again after some time.', '此错误可能是暂时的。您可以过一段时间再向模型发送提示词重试。'],
+    ['You can prompt the model to try again or start a new conversation if the error persists.', '您可以向模型发送提示词重试；如果错误仍然存在，也可以发起新对话。'],
   ]) {
     assert.equal(translate(input), expected, input);
     assert.equal(translate(expected), expected, 'translations must be stable when observed again');
@@ -1344,28 +1344,28 @@ test('2.31 controls, safe rewind explanations and Carbon model levels are locali
   for (const [input, expected] of [
     ['Run Now', '立即运行'],
     ['Manage Permissions', '管理权限'],
-    ['Next: Review Permissions', '下一步：审核权限'],
-    ['Please fill out all required values to continue.', '请填写所有必填项后继续。'],
-    ['Select a model to send message', '请选择用于发送消息的模型'],
-    ['Creating the forked conversation...', '正在创建派生对话...'],
-    ['Creating worktree for the forked conversation...', '正在为派生对话创建工作树...'],
+    ['Next: Review Permissions', '下一步：检查权限'],
+    ['Please fill out all required values to continue.', '请填写所有必填值以继续。'],
+    ['Select a model to send message', '请选择模型以发送消息'],
+    ['Creating the forked conversation...', '正在创建 Fork 对话…'],
+    ['Creating worktree for the forked conversation...', '正在为 Fork 对话创建工作树…'],
     ['Creating workspace for the forked conversation...', '正在为派生对话创建工作区...'],
-    ['Failed to update permissions. Please try again.', '更新权限失败，请重试。'],
-    ['Failed to resolve permissions. Please try again.', '解析权限失败，请重试。'],
+    ['Failed to update permissions. Please try again.', '未能更新权限。请重试。'],
+    ['Failed to resolve permissions. Please try again.', '未能解析权限。请重试。'],
     ['Cannot start best-of-N mode: some subagents are still running.', '无法启动 Best of N 模式：仍有子智能体运行中。'],
     ['Cannot start best-of-N mode: background tasks are still running.', '无法启动 Best of N 模式：仍有后台任务运行中。'],
-    ['Cannot revert a message sent while the agent was running', '无法回退到智能体运行时发送的消息'],
+    ['Cannot revert a message sent while the agent was running', '无法还原智能体运行时发送的消息'],
     ['Rewinds the conversation only. Files in this workspace stay as they are now.', '仅回退对话，此工作区内的文件保持当前状态。'],
     ['A full copy of this workspace, uncommitted changes included.', '此工作区的完整副本，包括未提交的更改。'],
     ['Keeps working in this workspace. Nothing is copied.', '继续在此工作区工作，不复制任何内容。'],
     ['Unlock the power of agent swarms.', '充分发挥智能体群组的能力。'],
     ['Open Swarm Board', '打开 Swarm 消息板'],
     ['Browser steps', '浏览器步骤'],
-    ['Taking Screenshot', '正在截图'],
+    ['Taking Screenshot', '正在截屏'],
     ['Clicked in Browser', '已在浏览器中点击'],
-    ['Typed into Browser', '已在浏览器中输入'],
+    ['Typed into Browser', '已键入到浏览器'],
     ['Semantic searching', '正在语义搜索'],
-    ['Needs your approval', '需要你的批准'],
+    ['Needs your approval', '需要您的批准'],
     ['Site Allowlist', '网站允许列表'],
     ['Add to allowlist', '添加到允许列表'],
     ['Added to allowlist', '已添加到允许列表'],
@@ -1440,12 +1440,12 @@ test('IDE quick settings hover descriptions preserve policy scope', () => {
     ['Predict the location of your next edit and navigates you there with a tab keypress', '预测下一处编辑位置，按 Tab 键可跳转到该位置'],
     ['Enable navigation suggestions that predict your next edit', '启用预测下一处编辑位置的导航建议'],
     ['Always Proceed - Agent never asks for confirmation before executing terminal commands (except those in the Deny List)', '始终继续——智能体在执行终端命令前从不请求确认（拒绝列表中的命令除外）'],
-    ['Request Review - Agent always asks for confirmation before executing terminal commands (except those in the Allow List)', '请求审核——智能体在执行终端命令前始终请求确认（允许列表中的命令除外）'],
+    ['Request Review - Agent always asks for confirmation before executing terminal commands (except those in the Allow List)', '请求审查——智能体在执行终端命令前始终请求确认（允许列表中的命令除外）'],
     ['Always auto-execute commands unless they are in your deny list. This also allows Agent to auto-execute Browser controls.', '始终自动执行命令，拒绝列表中的命令除外。此设置也允许智能体自动执行浏览器操作。'],
     ['Never auto-execute commands unless they are in your allow list.', '从不自动执行命令，允许列表中的命令除外。'],
     ['Always Proceed - Trust the agent to do tasks end-to-end', '始终继续——信任智能体独立完成整个任务'],
     ['Agent Decides - Assist the agent to complete tasks', '由智能体决定——协助智能体完成任务'],
-    ['Request Review - Collaborate with the agent to complete tasks', '请求审核——与智能体协作完成任务'],
+    ['Request Review - Collaborate with the agent to complete tasks', '请求审查——与智能体协作完成任务'],
     ["When enabled, Agent is given awareness of lint errors created by its edits and may fix them without explicit user prompting. Note that this may increase Agent's tool usage.", '启用后，智能体将获悉其编辑产生的 Lint 错误，并可在用户未明确要求的情况下修复这些错误。请注意，这可能增加智能体的工具使用量。'],
     ['Used to represent onboardingsteps which have not been completed', '用于表示尚未完成的入门步骤'],
     ['Used to represent onboarding steps which have been completed', '用于表示已完成的入门步骤'],
@@ -1723,26 +1723,26 @@ test('built-in "keep English labels" preset is off by default and toggles live',
 
   let hooks = build([]);
   hooks.applyChinese(false);
-  assert.equal(snapshot(), '极速 | 不受限制地运行所有命令。 | 高 | 当前对话', '默认关闭：全部汉化');
+  assert.equal(snapshot(), '极速 | 无限制运行所有命令。 | 高 | 此对话', '默认关闭：全部汉化');
 
   hooks.setEnglishLabels(true);
-  assert.equal(snapshot(), 'Turbo | 不受限制地运行所有命令。 | High | This Conversation', '开启：选项名英文、说明中文');
+  assert.equal(snapshot(), 'Turbo | 无限制运行所有命令。 | High | This Conversation', '开启：选项名英文、说明中文');
   assert.equal(store.get('antigravityHansEnglishLabels'), '1');
 
   hooks.setLang('en');
   assert.equal(snapshot(), 'Turbo | Run all commands without restrictions. | High | This Conversation');
   hooks.setLang('zh');
-  assert.equal(snapshot(), 'Turbo | 不受限制地运行所有命令。 | High | This Conversation');
+  assert.equal(snapshot(), 'Turbo | 无限制运行所有命令。 | High | This Conversation');
 
   hooks.setEnglishLabels(false);
-  assert.equal(snapshot(), '极速 | 不受限制地运行所有命令。 | 高 | 当前对话', '关闭后恢复全部汉化');
+  assert.equal(snapshot(), '极速 | 无限制运行所有命令。 | 高 | 此对话', '关闭后恢复全部汉化');
 
   // 偏好持久化：新实例读取已开启的偏好；个人名单优先于预设
   store.set('antigravityHansEnglishLabels', '1');
   turbo.nodeValue = 'Turbo'; desc.nodeValue = 'Run all commands without restrictions.'; high.nodeValue = 'High'; title.nodeValue = 'This Conversation';
   hooks = build([['Turbo', '快速模式']]);
   hooks.applyChinese(true);
-  assert.equal(snapshot(), '快速模式 | 不受限制地运行所有命令。 | High | This Conversation');
+  assert.equal(snapshot(), '快速模式 | 无限制运行所有命令。 | High | This Conversation');
 });
 
 test('"keep English labels" preset preserves Orchestrator and model aria-label', () => {
@@ -1780,7 +1780,7 @@ test('"keep English labels" preset preserves Orchestrator and model aria-label',
     vm.runInContext(source.replace('  function run() {', '  globalThis.hooks = { setEnglishLabels, applyChinese, setLang };\n  function run() {'), ctx);
     return ctx.hooks;
   };
-  const descZh = '选择编排器使用的模型。用更强大聪明的编排模型搭配更快更省的执行模型，可用更少 Token 获得高质量结果。';
+  const descZh = '选择编排器使用的模型。将规模更大、更智能的编排器模型与速度更快、成本更低的执行器搭配使用，可用更少的 Token 获得高质量结果。';
   const snapshot = () => [
     orchestrator.nodeValue,
     settings.nodeValue,
@@ -2132,31 +2132,31 @@ test('2.34.0 normal app greetings, orchestrator settings and controls are locali
     ['Orchestrator Model', '编排器模型'],
     ['Executor Model', '执行器模型'],
     ['Orchestrator', '编排器'],
-    ['Choose the models Orchestrator uses. A larger, smarter orchestrator model with a faster, cheaper executor gives high quality for fewer tokens.', '选择编排器使用的模型。用更强大聪明的编排模型搭配更快更省的执行模型，可用更少 Token 获得高质量结果。'],
-    ['Plans the work, makes design decisions, and reviews the result. Pick a top-tier model. You can also pick one per conversation from the Orchestrator row in the model menu.', '负责规划任务、制定设计决策并审核结果。请选择顶级模型。你也可以在模型菜单的编排器行中为每个对话单独选择。'],
-    ['Carries out the plan: searches, edits, builds, and tests. Pick a faster, cheaper model.', '负责执行计划：搜索、编辑、构建与测试。请选择更快、更低成本的模型。'],
+    ['Choose the models Orchestrator uses. A larger, smarter orchestrator model with a faster, cheaper executor gives high quality for fewer tokens.', '选择编排器使用的模型。将规模更大、更智能的编排器模型与速度更快、成本更低的执行器搭配使用，可用更少的 Token 获得高质量结果。'],
+    ['Plans the work, makes design decisions, and reviews the result. Pick a top-tier model. You can also pick one per conversation from the Orchestrator row in the model menu.', '规划工作、制定设计决策并审查结果。请选择顶级模型。您也可以在模型菜单的“编排器”行中为每个对话单独选择。'],
+    ['Carries out the plan: searches, edits, builds, and tests. Pick a faster, cheaper model.', '执行计划：搜索、编辑、构建和测试。请选择更快速、更经济的模型。'],
     ['Input Box', '输入框'],
-    ['Choose which key sends a message in the chat composer.', '选择在聊天输入框中用于发送消息的按键。'],
-    ['Press Enter to send, Shift+Enter for a new line.', '按 Enter 发送，按 Shift+Enter 换行。'],
-    ['Press Ctrl+Enter to send, Enter for a new line.', '按 Ctrl+Enter 发送，按 Enter 换行。'],
+    ['Choose which key sends a message in the chat composer.', '选择在对话输入框中用于发送消息的按键。'],
+    ['Press Enter to send, Shift+Enter for a new line.', '按 Enter 键发送，按 Shift+Enter 换行。'],
+    ['Press Ctrl+Enter to send, Enter for a new line.', '按 Ctrl+Enter 发送，按 Enter 键换行。'],
     ['Font Size', '字体大小'],
     ['Code Preview', '代码预览'],
     ['Background color picker', '背景色选择器'],
     ['Foreground color picker', '前景色选择器'],
     ['Accent color picker', '强调色选择器'],
-    ['Submit Prompt (Alternate to Enter)', '发送提示词（Enter 备用快捷键）'],
-    ['Enter always submits. This adds a second shortcut.', 'Enter 始终发送，此项用于添加第二组快捷键。'],
-    ['Jump to Previous Prompt', '跳转到上一条提示词'],
-    ['Jump to Next Prompt', '跳转到下一条提示词'],
-    ['Side Question Selection', '侧边提问选择'],
+    ['Submit Prompt (Alternate to Enter)', '提交提示（替代 Enter 键）'],
+    ['Enter always submits. This adds a second shortcut.', 'Enter 键始终用于提交。这会添加第二个快捷键。'],
+    ['Jump to Previous Prompt', '跳转到上一个提示'],
+    ['Jump to Next Prompt', '跳转到下一个提示'],
+    ['Side Question Selection', '针对所选内容提出侧边问题'],
     ['Terminal: Select All', '终端：全选'],
-    ['You are subscribed to the best Google AI plan.', '您已订阅最高级别的 Google AI 套餐。'],
+    ['You are subscribed to the best Google AI plan.', '您已订阅最高级别的 Google AI 方案。'],
     ['Delete All Data', '删除所有数据'],
     ['Connect to Google Workspace, including Docs, Sheets, Slides, Drive, Calendar, and Gmail.', '连接到 Google Workspace，包括 Docs、Sheets、Slides、Drive、Calendar 和 Gmail。'],
     ['Search, read, draft, and send emails in Gmail.', '在 Gmail 中搜索、阅读、起草和发送邮件。'],
-    ['Thinking effort', '推理强度'],
+    ['Thinking effort', '思考力度'],
     ['Extra High', '极高'],
-    ['Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use.', '控制模型在回复前用于推理的时间与额度。更高的强度可提升复杂问题的准确度，但响应更慢且消耗更多额度。'],
+    ['Controls how much time and quota the model spends reasoning before responding. Higher effort improves accuracy on hard problems, at the cost of slower responses and higher quota use.', '控制模型在回答前用于推理的时间和配额。力度越高，解决难题的准确率越高，但响应速度会变慢，消耗的配额也会增加。'],
     ['Gemini 4 Neon High', 'Gemini 4 Neon 高'],
     ['Gemini 4 Neon Extra High', 'Gemini 4 Neon 极高'],
     ['5h limit', '5 小时限额'],
@@ -2256,7 +2256,7 @@ test('2.8.0 IDE controls, marketplace and strict mode descriptions are localized
   };
   const placeholderNode = { nodeType: 3, nodeValue: 'Ask anything, @ to mention, / for actions', parentElement: placeholderEl };
   context.translateNodeForTest(placeholderNode);
-  assert.equal(placeholderNode.nodeValue, '想问什么都可以，@ 引用，/ 执行动作');
+  assert.equal(placeholderNode.nodeValue, '随时提问，@ 可提及，/ 可执行操作');
 });
 
 
@@ -2291,16 +2291,16 @@ test('2.35.1 desktop environment, text direction and running-state labels are lo
     ['SSH Host', 'SSH 主机'],
     ['Search Hosts…', '搜索主机…'],
     ['Loading Hosts…', '正在加载主机…'],
-    ['No matching hosts', '没有匹配的主机'],
-    ['No hosts in ~/.ssh/config yet', '~/.ssh/config 中还没有主机'],
+    ['No matching hosts', '无匹配的主机'],
+    ['No hosts in ~/.ssh/config yet', '~/.ssh/config 中尚无主机'],
     ['Connect to SSH Host…', '连接到 SSH 主机…'],
-    ["Create a project on a machine you reach over SSH. It opens in that host's own window.", '在通过 SSH 连接的计算机上创建项目，并在该主机的专用窗口中打开。'],
+    ["Create a project on a machine you reach over SSH. It opens in that host's own window.", '在通过 SSH 连接的计算机上创建项目。该项目会在该主机的独立窗口中打开。'],
     ['1 hidden host', '1 台隐藏的主机'],
     ['5 hidden hosts', '5 台隐藏的主机'],
-    ['Switch to default text direction', '切换到默认文字方向'],
-    ['Switch to RTL text direction', '切换到从右向左的文字方向'],
+    ['Switch to default text direction', '切换为默认文本方向'],
+    ['Switch to RTL text direction', '切换为 RTL 文本方向'],
     ['Model cannot be changed while the agent is running', '智能体运行期间无法更换模型'],
-    ['Permissions cannot be changed while the agent is running', '智能体运行期间无法更改权限'],
+    ['Permissions cannot be changed while the agent is running', '智能体正在运行时无法更改权限'],
   ]) {
     assert.equal(translate(input), expected);
     assert.equal(translate(expected), expected);
@@ -2326,8 +2326,8 @@ test('2.35.1 only the plugin details Added badge uses the plugin translation', (
 
 test('2.35.2 model selection notes localize the tooltip and accessible label', () => {
   for (const [input, expected] of [
-    ['Applies to /btw and messages sent after this turn', '适用于 /btw 和本轮结束后发送的消息'],
-    ['Applies to messages sent after this turn', '适用于本轮结束后发送的消息'],
+    ['Applies to /btw and messages sent after this turn', '适用于 /btw 和此轮次之后发送的消息'],
+    ['Applies to messages sent after this turn', '适用于此轮次之后发送的消息'],
   ]) {
     assert.equal(translate(input), expected);
     const label = translate('Select model, current: Gemini 4 Neon Medium. ' + input);
@@ -2335,7 +2335,7 @@ test('2.35.2 model selection notes localize the tooltip and accessible label', (
     assert.equal(translate(label), label);
   }
   assert.equal(translate('Model cannot be changed while the agent is running'), '智能体运行期间无法更换模型');
-  assert.equal(translate('Permissions cannot be changed while the agent is running'), '智能体运行期间无法更改权限');
+  assert.equal(translate('Permissions cannot be changed while the agent is running'), '智能体正在运行时无法更改权限');
 });
 
 test('2.35.2 orchestrator routing, SSH dialog, browsing data and /btw validation are localized', () => {
@@ -2346,7 +2346,7 @@ test('2.35.2 orchestrator routing, SSH dialog, browsing data and /btw validation
     ['Model selection', '模型选择'],
     [
       'Default uses server-managed routing and Orchestrator quota. Custom pins specific models for orchestration and execution.',
-      '默认使用服务端托管路由和编排器额度；自定义可为编排和执行固定指定模型。',
+      '“默认”使用服务器托管路由和编排器配额。“自定义”可为编排和执行指定特定模型。',
     ],
     ['Orchestrator model selection', '编排器模型选择'],
     ['Default (Gemini Pro)', '默认 (Gemini Pro)'],
@@ -2354,14 +2354,14 @@ test('2.35.2 orchestrator routing, SSH dialog, browsing data and /btw validation
     ['Open SSH Host', '打开 SSH 主机'],
     ['Connect to SSH Host', '连接到 SSH 主机'],
     ['Stop SSH Server…', '停止 SSH 服务器…'],
-    ['Switch to This Computer', '切换到此电脑'],
-    ['Switch To', '切换到'],
+    ['Switch to This Computer', '切换到此计算机'],
+    ['Switch To', '切换至'],
     ['Then create the project in its window.', '然后在其窗口中创建项目。'],
     ["A host can't contain spaces.", '主机名不能包含空格。'],
     ['Connecting…', '正在连接…'],
     ['Remove from Recent', '从最近使用中移除'],
-    ['Hide from this list', '从此列表中隐藏'],
-    ['Show in the list again', '在列表中重新显示'],
+    ['Hide from this list', '从列表中隐藏'],
+    ['Show in the list again', '再次在列表中显示'],
     ['SSH Config', 'SSH 配置'],
     ['SSH Config (work_ssh_config)', 'SSH 配置 (work_ssh_config)'],
     ['SSH config:', 'SSH 配置：'],
@@ -2371,9 +2371,9 @@ test('2.35.2 orchestrator routing, SSH dialog, browsing data and /btw validation
     ['Choose File…', '选择文件…'],
     ['Use Default', '使用默认'],
     ['Hidden hosts', '已隐藏的主机'],
-    ["Couldn't load your SSH hosts", '无法加载 SSH 主机列表'],
-    ["Couldn't load your SSH hosts. You can still type one.", '无法加载 SSH 主机列表，你仍可手动输入。'],
-    ['The Hub sent an unexpected response.', 'Hub 返回了意外响应。'],
+    ["Couldn't load your SSH hosts", '无法加载 SSH 主机'],
+    ["Couldn't load your SSH hosts. You can still type one.", '无法加载 SSH 主机。你仍可手动输入。'],
+    ['The Hub sent an unexpected response.', 'Hub 返回了意外的响应。'],
     ['Enter [user@]host[:port], or pick a host from your SSH config.', '输入 [user@]host[:port]，或从 SSH 配置中选择主机。'],
     ['Connected to prod-box', '已连接到 prod-box'],
     ['Connected to default', '已连接到 default'],
@@ -2386,41 +2386,41 @@ test('2.35.2 orchestrator routing, SSH dialog, browsing data and /btw validation
     ['Browsing data', '浏览数据'],
     [
       'Clear history, cookies and site data from the built-in browser, or manage cookies for each site.',
-      '清除内置浏览器的历史记录、Cookie 和站点数据，或按站点管理 Cookie。',
+      '清除内置浏览器中的历史记录、Cookie 和网站数据，或管理每个网站的 Cookie。',
     ],
     ['Cleared built-in browser data', '已清除内置浏览器数据'],
     ['Cleared built-in browser history', '已清除内置浏览器历史记录'],
-    ['Clear Browsing Data?', '清除浏览数据？'],
-    ["Choose what to clear from the built-in browser. It can't be undone.", '选择要从内置浏览器清除的内容。此操作无法撤销。'],
-    ['Visited URLs and autocomplete suggestions.', '访问过的网址和自动补全建议。'],
-    ['Cookies and other site data', 'Cookie 及其他站点数据'],
+    ['Clear Browsing Data?', '要清除浏览数据吗？'],
+    ["Choose what to clear from the built-in browser. It can't be undone.", '请选择要从内置浏览器中清除的内容。此操作无法撤销。'],
+    ['Visited URLs and autocomplete suggestions.', '访问过的 URL 和自动补全建议。'],
+    ['Cookies and other site data', 'Cookie 和其他网站数据'],
     [
       'Cookies, site storage and cache. Signs you out of all sites in the built-in browser and reloads its open tabs.',
-      'Cookie、站点存储和缓存。这会退出内置浏览器中所有站点的登录状态并重新加载已打开的标签页。',
+      'Cookie、网站存储和缓存。这会使您退出内置浏览器中所有网站的登录状态，并重新加载其中打开的标签页。',
     ],
     [
       'An agent is using the built-in browser. Clearing its data signs the agent out of sites and may interrupt its task.',
-      '智能体正在使用内置浏览器。清除数据会退出智能体的站点登录状态，并可能中断当前任务。',
+      '有智能体正在使用内置浏览器。清除浏览器数据会使该智能体退出各网站的登录状态，并可能中断其任务。',
     ],
-    ["Couldn't clear browsing data. Try again.", '无法清除浏览数据，请重试。'],
-    ['Cookies by Site', '按站点管理 Cookie'],
+    ["Couldn't clear browsing data. Try again.", '无法清除浏览数据。请重试。'],
+    ['Cookies by Site', '各网站的 Cookie'],
     [
       "Cookies the built-in browser stores for each site. Deleting a site's cookies usually signs you out of it. Other site data (local storage, IndexedDB, cache) is cleared only by Browsing data → Clear.",
-      '内置浏览器为每个站点保存的 Cookie。删除某站点的 Cookie 通常会退出该站点登录。其他站点数据（本地存储、IndexedDB、缓存）仅能通过“浏览数据 → 清除”清理。',
+      '内置浏览器为每个网站存储的 Cookie。删除网站的 Cookie 通常会使您退出该网站的登录状态。其他网站数据（本地存储、IndexedDB、缓存）只能通过“浏览数据 → 清除”来清除。',
     ],
     ['Loading cookies…', '正在加载 Cookie…'],
     ["Couldn't load cookies.", '无法加载 Cookie。'],
-    ['No sites have cookies in the built-in browser.', '内置浏览器中没有任何站点保存了 Cookie。'],
-    ['Search sites...', '搜索站点...'],
-    ['Search sites', '搜索站点'],
-    ['Sites with cookies', '包含 Cookie 的站点'],
+    ['No sites have cookies in the built-in browser.', '内置浏览器中没有任何网站的 Cookie。'],
+    ['Search sites...', '搜索网站…'],
+    ['Search sites', '搜索网站'],
+    ['Sites with cookies', '存有 Cookie 的网站列表'],
     ['1 cookie', '1 个 Cookie'],
     ['12 cookies', '12 个 Cookie'],
     ['Delete cookies for example.com', '删除 example.com 的 Cookie'],
     ['Deleted cookies for example.com', '已删除 example.com 的 Cookie'],
     ["Couldn't delete cookies for example.com. Try again.", '无法删除 example.com 的 Cookie，请重试。'],
     ['No sites match “Cancel”.', '没有匹配“Cancel”的站点。'],
-    ['Enter a side question after /btw', '请在 /btw 后输入侧边问题'],
+    ['Enter a side question after /btw', '请在 /btw 后输入侧边提问'],
   ]) {
     assert.equal(translate(input), expected, input);
     assert.equal(translate(expected), expected, `translation not idempotent: ${expected}`);
@@ -2545,10 +2545,10 @@ test('code lines, diff viewers, frontmatter, file tree items, and file paths are
 
 test('localizes macOS send shortcut without changing key names', () => {
   const original = 'Press Cmd+Enter to send, Enter for a new line.';
-  const translated = '按 Cmd+Enter 发送，按 Enter 换行。';
+  const translated = '按 Cmd+Enter 发送，按 Enter 键换行。';
   assert.equal(translate(original), translated);
   assert.equal(translate(translated), translated);
-  assert.equal(translate('Press Ctrl+Enter to send, Enter for a new line.'), '按 Ctrl+Enter 发送，按 Enter 换行。');
+  assert.equal(translate('Press Ctrl+Enter to send, Enter for a new line.'), '按 Ctrl+Enter 发送，按 Enter 键换行。');
 });
 
 test('split quota percentages keep their suffix on live updates and language toggles (#47)', () => {
@@ -2638,8 +2638,8 @@ test('split quota percentages keep their suffix on live updates and language tog
 });
 
 test('quota credits and model-group hints keep their variables intact', () => {
-  assert.equal(translate('Available AI credits: 0'), '可用 AI 积分：0');
-  assert.equal(translate('Available AI credits: 1,250'), '可用 AI 积分：1,250');
+  assert.equal(translate('Available AI credits: 0'), '可用 AI 点数：0');
+  assert.equal(translate('Available AI credits: 1,250'), '可用 AI 点数：1,250');
   const group = 'Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Orchestrator (Neon), Gemini 3.8 Flash';
   const translated = '本组包含的模型：Gemini 4 Neon、Gemini 4 Carbon、Orchestrator (Neon)、Gemini 3.8 Flash';
   assert.equal(translate(group), translated);
@@ -2648,10 +2648,10 @@ test('quota credits and model-group hints keep their variables intact', () => {
 
 test('2.36.0 floating composer statuses and prepaid wallet notice are localized', () => {
   for (const [input, expected] of [
-    ['Conversation input', '对话输入框'],
+    ['Conversation input', '对话输入'],
     ['Unread message', '未读消息'],
     ['Canceling', '正在取消'],
-    ['Question waiting', '等待回答问题'],
+    ['Question waiting', '有问题待回复'],
     ['Subagent needs approval', '子智能体需要批准'],
     ['Action required', '需要操作'],
     ['1 task running', '1 个任务正在运行'],
@@ -2935,6 +2935,33 @@ test('rendered replies, thinking and document previews preserve content through 
   assert.equal(fileCell.nodeValue, 'New Conversation');
   assert.equal(originals.texts.has(fileCell), false);
   assertLocalizedControls();
+
+  // 2.42.0 实机的模型公告由运行时插入，说明用普通 Markdown 渲染，与对话正文分开处理。
+  const title = 'Introducing Gemini Helium';
+  const description = 'The next evolution of Gemini models for efficient, fast tasks.';
+  const notice = element(doc, ['[role="status"]'], { role: 'status' });
+  const headline = text(element(notice), title);
+  const body = element(notice, [], { 'data-markdown-root': '' });
+  const detail = text(element(body, [], {}, 'P'), description);
+  const dismiss = text(element(notice, [], {}, 'BUTTON'), 'Dismiss');
+  const quoted = text(element(markdown, [], {}, 'P'), description);
+  trigger([
+    { type: 'childList', target: doc, addedNodes: [notice] },
+    { type: 'childList', target: markdown, addedNodes: [quoted.parentElement] },
+  ]);
+  flush();
+  assert.equal(headline.nodeValue, '全新推出 Gemini Helium');
+  assert.equal(detail.nodeValue, '新一代 Gemini 模型，助您快速、高效地完成任务。');
+  assert.equal(dismiss.nodeValue, '忽略');
+  assert.equal(quoted.nodeValue, description);
+  window.__antigravityZhSetLang('en');
+  assert.equal(headline.nodeValue, title);
+  assert.equal(detail.nodeValue, description);
+  assert.equal(dismiss.nodeValue, 'Dismiss');
+  window.__antigravityZhSetLang('zh');
+  assert.equal(headline.nodeValue, '全新推出 Gemini Helium');
+  assert.equal(detail.nodeValue, '新一代 Gemini 模型，助您快速、高效地完成任务。');
+  assert.equal(quoted.nodeValue, description);
 });
 
 
@@ -3482,11 +3509,11 @@ test('2.36.0 customization breadcrumb, search-highlighted marketplace cards, and
 
   const customizationsCrumb = makeBreadcrumb('Customizations');
   context.translateNodeForTest(customizationsCrumb.textNode);
-  assert.equal(customizationsCrumb.textNode.nodeValue, '自定义');
+  assert.equal(customizationsCrumb.textNode.nodeValue, '自定义项');
 
   const bundlesCrumb = makeBreadcrumb('Bundles');
   context.translateNodeForTest(bundlesCrumb.textNode);
-  assert.equal(bundlesCrumb.textNode.nodeValue, '插件包');
+  assert.equal(bundlesCrumb.textNode.nodeValue, '组合包');
 
   const pluginCrumb = makeBreadcrumb('github');
   context.translateNodeForTest(pluginCrumb.textNode);
@@ -3537,7 +3564,7 @@ test('2.36.0 customization breadcrumb, search-highlighted marketplace cards, and
     context.document.createTreeWalker = origCreateTreeWalker;
     context.NodeFilter = origNodeFilter;
   }
-  assert.equal([t1.nodeValue, t2.nodeValue, t3.nodeValue].join(''), '在远程项目中访问和克隆 GitHub 仓库');
+  assert.equal([t1.nodeValue, t2.nodeValue, t3.nodeValue].join(''), '在远程项目中访问和克隆 GitHub 代码库');
 
   for (const [sourceText, expectedPrefix] of [
     ['Build and debug pipelines, manage deployments, investigate security findings, and operate Harness with connected tools and reusable workflow skills.', '通过已连接的工具和可复用工作流技能构建和调试流水线'],
@@ -3613,7 +3640,7 @@ test('marketplace details localize official skill descriptions without changing 
     ['mongodb-schema-design', 'MongoDB schema design patterns and anti-patterns', 'MongoDB 架构设计模式与反模式', ['16MB', 'JSON Schema', 'TTL']],
     ['mongodb-search-and-ai', 'Covers everything about search in MongoDB', '涵盖 MongoDB 搜索功能', ['Atlas Search', 'Vector Search', 'Hybrid Search', 'RAG', 'contains', 'includes']],
   ];
-  assert.equal(translate('Loading plugin...'), '正在加载插件...');
+  assert.equal(translate('Loading plugin...'), '正在加载插件…');
   for (const [id, prefix, zhPrefix, preserved = []] of cases) {
     const matches = Object.keys(entries).filter(key => key.startsWith(prefix));
     assert.equal(matches.length, 1, id);
@@ -3631,7 +3658,7 @@ test('marketplace details localize official skill descriptions without changing 
 
 test('agent location accessible label localizes fixed choices but preserves custom machine names', () => {
   for (const [name, expected] of [
-    ['This Computer', '此电脑'],
+    ['This Computer', '此计算机'],
     ['Remote', '远程'],
     ['My Remote Computer', 'My Remote Computer'],
     ['Build Worker (SSH)', 'Build Worker (SSH)'],
@@ -3746,7 +3773,7 @@ test('2.37.0 settings search preserves queries during text-node updates and lang
 test('2.37.0 browser toolbar and conversation update timestamps are localized', () => {
   for (const [raw, zh] of [
     ['Inspect element to comment', '检查元素并添加评论'],
-    ['Exit inspect element mode (Esc)', '退出元素检查模式 (Esc)'],
+    ['Exit inspect element mode (Esc)', '退出检查元素模式 (Esc)'],
     ['Updated 11月27日, 16:07', '更新于 11月27日, 16:07'],
     ['Updated Dec 1, 4:07 PM', '更新于 Dec 1, 4:07 PM'],
     ['Updated 16:07', '更新于 16:07'],
@@ -4384,11 +4411,11 @@ test('desktop-nav re-evaluates anchor when a new nav cluster mounts outside moun
 test('2.37.0 full bundle UI strings, dynamic templates, and aria-label fixes', () => {
   for (const [input, expected] of [
     ['Starter Quota', '起始配额'],
-    ['Higher limits on AI Pro', 'AI Pro 提供更高额度'],
-    ['Start paid Pro for Argon & Neon', '开通付费 Pro 以使用 Argon 和 Neon'],
-    ['Higher limits on AI Ultra', 'AI Ultra 提供更高额度'],
+    ['Higher limits on AI Pro', 'AI Pro 提供更高用量限额'],
+    ['Start paid Pro for Argon & Neon', '开通付费 Pro 即可使用 Argon 和 Neon'],
+    ['Higher limits on AI Ultra', 'AI Ultra 提供更高用量限额'],
     ['Upgrade to AI Ultra', '升级到 AI Ultra'],
-    ['Upgrade for highest rate limits', '升级获取最高速率限制'],
+    ['Upgrade for highest rate limits', '升级即可获享最高速率限制'],
     ['Upgrade for access', '升级以获取访问权限'],
     ['From settings', '来自设置'],
     ['Your Remote setting', '您在“远程”中的设置'],
@@ -4397,24 +4424,24 @@ test('2.37.0 full bundle UI strings, dynamic templates, and aria-label fixes', (
     ['Add & apply', '添加并应用'],
     ['Enable & apply', '启用并应用'],
     ['Applied', '已应用'],
-    ['Adding...', '正在添加...'],
-    ['Enabling...', '正在启用...'],
-    ['Sign-in is currently unavailable.', '当前无法登录。'],
+    ['Adding...', '正在添加…'],
+    ['Enabling...', '正在启用…'],
+    ['Sign-in is currently unavailable.', '目前无法登录。'],
     ['Copy thread link', '复制线程链接'],
     ['Copied thread link', '已复制线程链接'],
     ['Thread link copied', '已复制线程链接'],
     ['Later', '稍后'],
-    ['Set up remote automation in chat', '在对话中设置远程自动化'],
-    ['Set up or change a remote automation in chat', '在对话中设置或修改远程自动化'],
+    ['Set up remote automation in chat', '在对话中设置远程自动化任务'],
+    ['Set up or change a remote automation in chat', '在对话中设置或更改远程自动化任务'],
     [
       'Describe what should run and when — the agent will ask any follow-up questions and configure the schedule for you.',
-      '描述需要运行的内容和时间，智能体会追问必要细节并为你配置计划任务。',
+      '描述要运行的内容和时间，智能体会提出后续问题并为您配置时间表。',
     ],
     ['Set up in chat', '在对话中设置'],
-    ['Edit in chat', '在对话中编辑'],
+    ['Edit in chat', '在对话中修改'],
     ['Quoted message', '引用的消息'],
     ['Remove your reaction', '移除你的回应'],
-    ['People', '成员'],
+    ['People', '人员'],
     ['1 person', '1 人'],
     ['3 people', '3 人'],
     ['1 other', '其他 1 人'],
@@ -4427,7 +4454,7 @@ test('2.37.0 full bundle UI strings, dynamic templates, and aria-label fixes', (
     ["Couldn't load GitHub link title", '无法加载 GitHub 链接标题'],
     ["Couldn't load link title", '无法加载链接标题'],
     ["You don't have access to this Google Drive link, so its title couldn't be added.", '您没有访问此 Google 云端硬盘链接的权限，因此无法添加其标题。'],
-    ["You don't have access to this link, so its title couldn't be added.", '您没有访问此链接的权限，因此无法添加其标题。'],
+    ["You don't have access to this link, so its title couldn't be added.", '您无权访问此链接，因此无法添加其标题。'],
     ["Timed out fetching the GitHub link's title.", '获取 GitHub 链接标题超时。'],
     ["Couldn't fetch the link's title.", '无法获取链接标题。'],
   ]) {
@@ -4827,32 +4854,32 @@ test('check-update modal renders minimalist native self-update flow without prog
 test('2.38.0 desktop settings, automation, seasonal and voice controls are localized', () => {
   for (const [raw, expected] of [
     ["Hide name and email", "隐藏姓名和邮箱"],
-    ["Hide your name, email, and profile photo from the greeting, settings, and feedback screens.", "在欢迎界面、设置和反馈页面隐藏你的姓名、邮箱和头像。"],
+    ["Hide your name, email, and profile photo from the greeting, settings, and feedback screens.", "在欢迎、设置和反馈界面中隐藏您的姓名、邮箱和个人资料照片。"],
     ["Send after the current tool call.", "在当前工具调用结束后发送。"],
-    ["Seasonal touches", "节日效果"],
-    ["Small holiday details through Jan 1", "节日装饰效果持续至 1 月 1 日"],
+    ["Seasonal touches", "季节性点缀"],
+    ["Small holiday details through Jan 1", "截至 1 月 1 日的节日小细节"],
     ["Runs in", "运行对话"],
-    ["Same conversation each run", "每次在同一对话中运行"],
-    ["New conversation each run", "每次新建对话"],
-    ["Each run continues this automation’s latest unarchived conversation, or starts one if there is none.", "每次运行都会继续此自动化中最近一个未归档的对话。如果没有可继续的对话，则会新建对话。"],
-    ["Change conversation", "更改运行对话"],
+    ["Same conversation each run", "每次运行使用同一对话"],
+    ["New conversation each run", "每次运行新建对话"],
+    ["Each run continues this automation’s latest unarchived conversation, or starts one if there is none.", "每次运行都会继续此自动化任务的最新未归档对话；如果尚无此类对话，则会发起新对话。"],
+    ["Change conversation", "更改对话"],
     ["Hide snow", "隐藏飘雪"],
-    ["Hide Seasonal Touches", "隐藏节日效果"],
-    ["Compacted since the last response; counts update after the next one.", "自上次回复后已压缩上下文，计数将在下一次回复后更新。"],
+    ["Hide Seasonal Touches", "隐藏季节性点缀"],
+    ["Compacted since the last response; counts update after the next one.", "自上次回复后已压缩；计数将在下次回复后更新。"],
     ["Rate call", "评价通话"],
-    ["Good voice call", "语音通话体验良好"],
-    ["Bad voice call", "语音通话体验不佳"],
-    ["Thanks for the feedback", "感谢你的反馈"],
+    ["Good voice call", "语音通话很棒"],
+    ["Bad voice call", "语音通话欠佳"],
+    ["Thanks for the feedback", "感谢您的反馈"],
     ["Voice dictation error", "语音听写错误"],
     ["Dismiss voice dictation error", "关闭语音听写错误提示"],
-    ["Permission was denied. Allow microphone access in your browser or system settings and try again.", "麦克风权限被拒绝。请在浏览器或系统设置中允许访问麦克风，然后重试。"],
+    ["Permission was denied. Allow microphone access in your browser or system settings and try again.", "权限被拒绝。请在浏览器或系统设置中允许访问麦克风，然后重试。"],
     ["No microphone was found. Connect or enable an audio input device and try again.", "未找到麦克风。请连接或启用音频输入设备，然后重试。"],
-    ["Could not access your microphone. Make sure no other app is using it and try again.", "无法访问麦克风。请确认没有其他应用在使用它，然后重试。"],
-    ["Your sign-in session expired. Sign in again to use voice dictation.", "登录会话已过期。请重新登录后使用语音听写。"],
-    ["Voice dictation is temporarily busy or another session is active. Close other dictation sessions or try again in a moment.", "语音听写暂时繁忙，或有其他听写会话正在运行。请关闭其他听写会话或稍后重试。"],
-    ["Voice dictation is unavailable right now. Check your permissions or try again later.", "语音听写目前不可用。请检查权限或稍后重试。"],
-    ["Voice dictation timed out. Please try again.", "语音听写超时。请重试。"],
-    ["Voice dictation lost connection. Check your network and try again.", "语音听写连接已断开。请检查网络后重试。"],
+    ["Could not access your microphone. Make sure no other app is using it and try again.", "无法访问麦克风。请确保没有其他应用正在使用麦克风，然后重试。"],
+    ["Your sign-in session expired. Sign in again to use voice dictation.", "您的登录会话已过期。请重新登录以使用语音听写。"],
+    ["Voice dictation is temporarily busy or another session is active. Close other dictation sessions or try again in a moment.", "语音听写暂时繁忙，或已有其他会话正在进行。请关闭其他听写会话，或稍后重试。"],
+    ["Voice dictation is unavailable right now. Check your permissions or try again later.", "语音听写目前不可用。请检查权限，或稍后重试。"],
+    ["Voice dictation timed out. Please try again.", "语音听写已超时。请重试。"],
+    ["Voice dictation lost connection. Check your network and try again.", "语音听写连接已断开。请检查网络连接，然后重试。"],
     ["Voice dictation failed. Please try again.", "语音听写失败。请重试。"],
   ]) {
     assert.equal(translate(raw), expected, raw);
@@ -4873,7 +4900,7 @@ test('2.38.0 automation summary localizes its fixed parts and preserves model na
   }
   const name = 'New Conversation · Research & Dev';
   assert.equal(translateIn(name + ' · This computer · Same conversation', 'automation-model-value'),
-    name + ' · 此电脑 · 同一对话');
+    name + ' · 此计算机 · 同一对话');
   assert.equal(translateIn('in the same conversation', 'automation-settings'), '在同一对话中运行');
   assert.equal(translateIn('in the same conversation', 'elsewhere'), 'in the same conversation');
 });
@@ -4909,38 +4936,38 @@ test('legacy and tabbed file sidebars keep file tree names without skipping side
 
 test('2.39.0 desktop fork, sidebar, API key and permission UI labels are localized', () => {
   for (const [raw, expected] of [
-    ["Fork in Current Folder", "在当前文件夹中派生"],
-    ["Fork in New Git Worktree", "在新 Git 工作树中派生"],
-    ["Rewinds the conversation only. Files in this folder stay as they are now.", "将对话回退到选中的位置。此文件夹中的文件保持原状。"],
-    ["Creates a git worktree of this repository, with a working copy of its own.", "为此 Git 仓库创建一个工作树，使用独立的工作副本。"],
-    ["Creating git worktree for the forked conversation...", "正在为派生对话创建 Git 工作树..."],
+    ["Fork in Current Folder", "在当前文件夹中 Fork"],
+    ["Fork in New Git Worktree", "在新 Git 工作树中 Fork"],
+    ["Rewinds the conversation only. Files in this folder stay as they are now.", "仅回溯对话。此文件夹中的文件保持不变。"],
+    ["Creates a git worktree of this repository, with a working copy of its own.", "为此代码库创建 Git 工作树，并带有独立的工作副本。"],
+    ["Creating git worktree for the forked conversation...", "正在为 Fork 的对话创建 Git 工作树…"],
     ["Deleted conversation", "已删除的对话"],
     ["Original conversation was deleted", "原对话已删除"],
-    ["The conversation this was forked from is no longer available.", "此派生对话的原对话已无法访问。"],
+    ["The conversation this was forked from is no longer available.", "作为此对话 Fork 来源的原对话已不再可用。"],
     ["Close split view", "关闭分屏视图"],
-    ["Move to Project", "移到项目"],
-    ["Move to Workspace", "移到工作区"],
-    ["Remove from Project", "移出项目"],
-    ["Remove from Workspace", "移出工作区"],
+    ["Move to Project", "移动到项目"],
+    ["Move to Workspace", "移动到工作区"],
+    ["Remove from Project", "从项目中移除"],
+    ["Remove from Workspace", "从工作区中移除"],
     ["API Keys", "API 密钥"],
     ["Gemini API Key", "Gemini API 密钥"],
-    ["Enter API key", "输入 API 密钥"],
+    ["Enter API key", "请输入 API 密钥"],
     ["Saved Gemini API key", "已保存的 Gemini API 密钥"],
     ["Show API key", "显示 API 密钥"],
     ["Hide API key", "隐藏 API 密钥"],
-    ["Resetting...", "正在重置..."],
+    ["Resetting...", "正在重置…"],
     ["Delete key", "删除密钥"],
     ["Relaunch", "重新启动"],
-    ["Relaunching...", "正在重新启动..."],
+    ["Relaunching...", "正在重新启动…"],
     ["your Google AI Studio key", "你的 Google AI Studio 密钥"],
-    ["Run commands in sandbox; ask before sensitive operations.", "在沙箱中运行命令，执行敏感操作前请求审核。"],
+    ["Run commands in sandbox; ask before sensitive operations.", "在沙箱中运行命令；执行敏感操作前先询问。"],
     ["Get more access", "获取更多使用权限"],
-    ["Customize Sidebar", "自定义侧栏"],
+    ["Customize Sidebar", "自定义边栏"],
     ["Manual Order", "手动排序"],
     ["Filter projects", "筛选项目"],
     ["Filter workspaces", "筛选工作区"],
-    ["Sort Workspaces", "工作区排序"],
-    ["Sort Projects", "项目排序"],
+    ["Sort Workspaces", "排序工作区"],
+    ["Sort Projects", "排序项目"],
     ["Save Image", "保存图片"],
     ["Save Video", "保存视频"],
     ["Show Plugins", "显示插件"],
@@ -4948,8 +4975,8 @@ test('2.39.0 desktop fork, sidebar, API key and permission UI labels are localiz
     assert.equal(translate(raw), expected, raw);
     assert.equal(translate(expected), expected, raw);
   }
-  assert.equal(translate('Every command requires approval.'), '每条命令都需要审核。');
-  assert.equal(translate('Search settings...'), '搜索设置...');
+  assert.equal(translate('Every command requires approval.'), '每条命令都需要批准。');
+  assert.equal(translate('Search settings...'), '搜索设置…');
   assert.equal(translate('Forked from New Conversation'), '派生自 New Conversation');
 });
 
@@ -5005,7 +5032,7 @@ test('2.39.0 fork banner and API key settings preserve values and raw service er
   assert.equal(textValue('Active', status), '已启用');
   assert.equal(textValue('Settings', error), 'Settings');
   context.translateElementForTest(input);
-  assert.equal(input.getAttribute('placeholder'), '输入 API 密钥');
+  assert.equal(input.getAttribute('placeholder'), '请输入 API 密钥');
   assert.equal(input.getAttribute('aria-label'), 'Gemini API 密钥');
   input.setAttribute('placeholder', '••••Read');
   context.translateElementForTest(input);
@@ -5016,10 +5043,10 @@ test('2.39.0 fork banner and API key settings preserve values and raw service er
 test('2.40.0 desktop & IDE 2.10.0 static entries, dynamic templates, and computer-use activities are localized and idempotent', () => {
   const staticAndTemplatePairs = [
     // 实机 CDP 捕获的桌面端漏翻项与步骤计划胶囊
-    ['Collapse Plugins', '折叠插件'],
+    ['Collapse Plugins', '收起插件'],
     ['Expand Plugins', '展开插件'],
     ['Plugins Options', '插件选项'],
-    ['Response actions', '回复操作'],
+    ['Response actions', '回答操作'],
     ['Copy code', '复制代码'],
     ['Scroll to Top', '滚动到顶部'],
     ['Scroll to Bottom (3 unread)', '滚动到底部（3 条未读）'],
@@ -5030,22 +5057,22 @@ test('2.40.0 desktop & IDE 2.10.0 static entries, dynamic templates, and compute
     // 侧边栏插件同步、消息立即发送与排队、副问题、表情与会话操作
     ['Added plugins are available on your next message and sync across your desktop and remote sessions.', "已添加的插件将在下一条消息中可用，并在桌面端和远程会话间同步。"],
     ['Installed plugins sync across your desktop and remote sessions.', "已安装的插件会在桌面端和远程会话间同步。"],
-    ['Plugins are unavailable until your organization\'s policy loads.', '在组织策略加载完成前，插件暂不可用。'],
-    ['Plugins are disabled by your organization. Built-in plugins remain active.', "你的组织已禁用插件，内置插件仍保持启用。"],
-    ['The plugin marketplace is disabled by your organization.', '你的组织已禁用插件市场。'],
-    ['Instead of queueing, try asking the agent to do something after the current task.', '无需排队，你可以直接让智能体在当前任务完成后继续处理。'],
-    ['Failed to reorder queued messages', "调整排队消息顺序失败"],
-    ['Failed to send queued message', '发送排队消息失败'],
-    ['Queued message deleted', '已删除排队消息'],
-    ['Pending message cancelled', '已取消待发送消息'],
-    ['Moved queued message to position 2 of 4', '已将排队消息移至第 2 / 4 位'],
-    ['Ask a side question', "提出副问题"],
-    ['Side question message', '副问题消息'],
-    ['Image and media attachments are not supported with /btw in remote conversations', "远程对话中的 /btw 不支持图片和媒体附件"],
-    ['Message subagent, @ to mention, / for actions', '向子智能体发消息，@ 引用，/ 执行动作'],
+    ['Plugins are unavailable until your organization\'s policy loads.', '在您的组织政策加载完成前，插件暂不可用。'],
+    ['Plugins are disabled by your organization. Built-in plugins remain active.', "您的组织已停用插件。内置插件仍可正常使用。"],
+    ['The plugin marketplace is disabled by your organization.', '插件市场已被您的组织停用。'],
+    ['Instead of queueing, try asking the agent to do something after the current task.', '与其排队等待，不妨试试让智能体在当前任务完成后再执行后续操作。'],
+    ['Failed to reorder queued messages', "未能调整排队消息的顺序"],
+    ['Failed to send queued message', '未能发送排队消息'],
+    ['Queued message deleted', '排队消息已删除'],
+    ['Pending message cancelled', '待发送消息已取消'],
+    ['Moved queued message to position 2 of 4', '已将排队消息移至第 2 位（共 4 条）'],
+    ['Ask a side question', "发起侧边提问"],
+    ['Side question message', '侧边提问消息'],
+    ['Image and media attachments are not supported with /btw in remote conversations', "在远程对话中使用 /btw 时不支持图片和媒体附件"],
+    ['Message subagent, @ to mention, / for actions', '向子智能体发送消息，@ 可提及，/ 可执行操作'],
     ['Insert emoji', "插入表情符号"],
     ['Pick an emoji', "选择表情符号"],
-    ['Resolve / Return to Inbox', "标记解决 / 返回收件箱"],
+    ['Resolve / Return to Inbox', "解决/移回收件箱"],
     ['just now', '刚刚'],
     ['3m ago', '3 分钟前'],
     ['34m ago', '34 分钟前'],
@@ -5061,29 +5088,29 @@ test('2.40.0 desktop & IDE 2.10.0 static entries, dynamic templates, and compute
     ['Agent execution terminated due to error.', '智能体因错误终止执行。'],
     ['Agent finished', '智能体已完成'],
     ['Agent finished: Deployed staging check', '智能体已完成：Deployed staging check'],
-    ['Cannot revert a message that is still being sent', '无法回退正在发送的消息'],
+    ['Cannot revert a message that is still being sent', '无法还原仍在发送中的消息'],
     ['Scrollable table', '可滚动表格'],
     ['Virtual File Viewer', '虚拟文件查看器'],
     ['Artifact Viewer', '产物查看器'],
     ['Browser Subagent Viewer', '浏览器子智能体查看器'],
-    ['Sidecar View', '侧边辅助视图'],
+    ['Sidecar View', 'Sidecar 视图'],
     ['MCP App', 'MCP 应用'],
     ['Conversations (Archived)', '对话（已归档）'],
     ['Projects (Archived)', '项目（已归档）'],
     ['Workspaces (Archived)', '工作区（已归档）'],
     ['Project archived', '项目已归档'],
     ['Workspace archived', '工作区已归档'],
-    ['Failed to archive project', '归档项目失败'],
-    ['Failed to archive workspace', '归档工作区失败'],
+    ['Failed to archive project', '未能归档项目'],
+    ['Failed to archive workspace', '未能归档工作区'],
     ['Conversation Link', '对话链接'],
     ['Sort and filter conversations (2 active)', '排序和筛选对话（已启用 2 项）'],
     // 模式模型路由、推理强度与储备重置（Banked Resets）
-    ['About thinking effort', '关于推理强度'],
-    ['Max', "最高"],
-    ['Low\u2013Max', '低\u2013最高'],
+    ['About thinking effort', '关于思考力度'],
+    ['Max', "最大"],
+    ['Low\u2013Max', '低\u2013最大'],
     ['Low\u2013Extra', '低\u2013极高'],
     ['Gemini 4 Neon · Extra', 'Gemini 4 Neon · 极高'],
-    ['Gemini 4 Carbon · Max', 'Gemini 4 Carbon · 最高'],
+    ['Gemini 4 Carbon · Max', 'Gemini 4 Carbon · 最大'],
     ['Choose model for Planning', '选择模型：规划'],
     ['Back to modes, choose model for Execution', '返回模式列表，选择模型：执行'],
     ['Models for Verification', '可用模型：验证'],
@@ -5091,19 +5118,19 @@ test('2.40.0 desktop & IDE 2.10.0 static entries, dynamic templates, and compute
     ['Change Planning model, currently Gemini 4 Neon · Extra', '更改规划模型，当前：Gemini 4 Neon · 极高'],
     [
       'Change Planning model, currently Gemini 4 Neon · Max. Your quota for this model has been reached.',
-      '更改规划模型，当前：Gemini 4 Neon · 最高。你对此模型的额度已用尽。',
+      '更改规划模型，当前：Gemini 4 Neon · 最大。您使用此模型的配额已用完。',
     ],
     ['Resets in <1m', '不到 1 分钟后重置'],
-    ['Out of quota · resets in <1m', '额度已用尽 · 不到 1 分钟后重置'],
-    ['Out of quota · resets in 2h 15m', '额度已用尽 · 2 小时 15 分钟后重置'],
-    ['Banked Resets', '储备重置次数'],
-    ['Banked resets vault', '储备重置保险库'],
-    ['Covered by Banked Resets', "支持储备重置"],
-    ['Use 1 banked reset?', '使用 1 次储备重置？'],
+    ['Out of quota · resets in <1m', '配额已用完 · 不到 1 分钟后重置'],
+    ['Out of quota · resets in 2h 15m', '配额已用完 · 2 小时 15 分钟后重置'],
+    ['Banked Resets', '储备重置'],
+    ['Banked resets vault', '储备重置保险柜'],
+    ['Covered by Banked Resets', "适用储备重置"],
+    ['Use 1 banked reset?', '要使用 1 次储备重置吗？'],
     ['Reset Gemini usage', '重置 Gemini 用量'],
     ['Resetting Gemini usage', "正在重置 Gemini 用量"],
-    ['Refill your Gemini limits to 100%. The soonest-expiring reset is used first.', '将你的 Gemini 额度恢复至 100%，优先使用最快到期的重置次数。'],
-    ['You still have at least 20% quota remaining. Unused quota won\'t carry over.', '你当前仍剩余至少 20% 的额度，未使用的额度不会结转。'],
+    ['Refill your Gemini limits to 100%. The soonest-expiring reset is used first.', '将您的 Gemini 用量限额恢复至 100%。系统会优先使用最快过期的重置。'],
+    ['You still have at least 20% quota remaining. Unused quota won\'t carry over.', '您至少还剩 20% 的配额。未使用的配额不会结转。'],
     ['1 banked reset', '1 次储备重置'],
     ['3 banked resets', '3 次储备重置'],
     ['Redeemed Gemini quota reset! Gemini 5-hour and weekly limits are back to 100%.', '已兑换 Gemini 配额重置！Gemini 5 小时与每周额度已恢复至 100%。'],
@@ -5113,20 +5140,20 @@ test('2.40.0 desktop & IDE 2.10.0 static entries, dynamic templates, and compute
     ['3 invites', '3 个邀请'],
     ['1 project invitation', '1 个项目邀请'],
     ['3 project invitations', '3 个项目邀请'],
-    ['Accept an invitation to add the project to your sidebar.', "接受邀请以将该项目的入口添加到侧边栏。"],
+    ['Accept an invitation to add the project to your sidebar.', "接受邀请，即可将项目添加到边栏。"],
     ['Close project invitations popover', '关闭项目邀请弹窗'],
-    ['Failed to accept invitation.', '接受邀请失败。'],
-    ['Failed to decline invitation.', '拒绝邀请失败。'],
+    ['Failed to accept invitation.', '未能接受邀请。'],
+    ['Failed to decline invitation.', '未能拒绝邀请。'],
     ['1 new team agent available', '有 1 个新团队智能体可用'],
     ['3 new team agents available', '有 3 个新团队智能体可用'],
-    ['Choose which agents to show in your sidebar.', '选择要在侧边栏中显示的智能体。'],
+    ['Choose which agents to show in your sidebar.', '选择要在边栏中显示的智能体。'],
     ['Close new agents popover', '关闭新智能体弹窗'],
-    ['Added 1 team agent to sidebar', '已将 1 个团队智能体添加到侧边栏'],
-    ['Hidden 3 team agents from sidebar', '已从侧边栏隐藏 3 个团队智能体'],
+    ['Added 1 team agent to sidebar', '已将 1 个团队智能体添加到边栏'],
+    ['Hidden 3 team agents from sidebar', '已从边栏隐藏 3 个团队智能体'],
     ['Workspace Browser', '工作区浏览器'],
     ['Local Chrome', '本地 Chrome'],
     ['Shared control', '共享控制'],
-    ['Your Chrome tabs', '你的 Chrome 标签页'],
+    ['Your Chrome tabs', '您的 Chrome 标签页'],
     ['Open in Workspace', '在工作区中打开'],
     ['Open in Local Chrome', '在本地 Chrome 中打开'],
     ['Blocked or slow to embed. Open it in Workspace instead.', '无法内嵌或加载缓慢，请改为在工作区中打开。'],
@@ -5137,18 +5164,18 @@ test('2.40.0 desktop & IDE 2.10.0 static entries, dynamic templates, and compute
     ],
     ['Browser is working', '浏览器正在运行'],
     ['Live preview unavailable', '实时预览不可用'],
-    ['Computer Use', '电脑操作'],
-    ['Computer steps', '电脑操作步骤'],
-    ['Open computer screenshot', '打开电脑截图'],
+    ['Computer Use', '计算机使用'],
+    ['Computer steps', '电脑步骤'],
+    ['Open computer screenshot', '打开电脑屏幕截图'],
     ['Show 1 earlier step', '显示更早的 1 个步骤'],
     ['Showing latest 5 computer steps', '显示最近 5 个电脑操作步骤'],
     ['Starting Computer Use, Watch live', '正在启动电脑操作，观看实时画面'],
     ['Started Computer Use, Watch live', '已启动电脑操作，观看实时画面'],
     ['Opening localhost:3000/dashboard', '正在打开 localhost:3000/dashboard'],
-    ['Pressing Space', '正在按空格键'],
+    ['Pressing Space', '正在按下空格键'],
     ['Pressing Enter', '正在按 Enter'],
     ['Pressing Cmd+K', '正在按 Cmd+K'],
-    ['Clicking \u2194 Typing \u00d73', '正在点击 \u2194 正在输入 \u00d73'],
+    ['Clicking \u2194 Typing \u00d73', '正在点击 \u2194 正在键入 \u00d73'],
     ['Opening localhost:5173 \u2194 Pressing Enter \u00d72', '正在打开 localhost:5173 \u2194 正在按 Enter \u00d72'],
     ['Scrolling down \u00d74', '正在向下滚动 \u00d74'],
     // 分支、标签页、系统权限、企业策略与 IDE 2.10.0 新增项
@@ -5156,18 +5183,18 @@ test('2.40.0 desktop & IDE 2.10.0 static entries, dynamic templates, and compute
     ['Checked out in ../feature-wt', '已在 ../feature-wt 中检出'],
     ['Line 12 \u2192 28', '第 12 \u2192 28 行'],
     ['Preview tab, 3 items', '预览 标签页（3 项）'],
-    ['Review tab, 2 comments', '审核 标签页（2 条评论）'],
+    ['Review tab, 2 comments', '审查 标签页（2 条评论）'],
     ['Configure what the agent can do in local and cloud conversations.', '配置智能体在本地和云端对话中可以执行的操作。'],
     ['Controls permissions for cloud conversations.', '控制云端对话的权限。'],
     ['ABFS Workspace (Beta)', 'ABFS 工作区（测试版）'],
-    ['Daily voice dictation limit reached. Try again later.', '已达到每日语音听写限额，请稍后再试。'],
+    ['Daily voice dictation limit reached. Try again later.', '已达到每日语音听写上限。请稍后重试。'],
     ['Microphone access is blocked by your operating system.', '操作系统已阻止麦克风访问权限。'],
-    ['Hosted remote agents are disabled by your organization administrator.', "托管远程智能体已被你的组织管理员禁用。"],
-    ['No models are enabled by your organization policy. Contact your administrator to allow models.', '你的组织策略未启用任何模型。请联系管理员以允许使用模型。'],
-    ['Remote skill storage limit reached. 2 skills were not uploaded.', '已达到远程技能存储上限。有 2 项技能未上传。'],
-    ['Signed in to Gemini Enterprise', '已登录 Gemini Enterprise'],
-    ['You can close this tab and return to your IDE.', '你可以关闭此标签页并返回 IDE。'],
-    ['We couldn\'t load your available plans. Please try again.', "无法加载可用套餐，请重试。"],
+    ['Hosted remote agents are disabled by your organization administrator.', "托管远程智能体已被您的组织管理员停用。"],
+    ['No models are enabled by your organization policy. Contact your administrator to allow models.', '您的组织政策未启用任何模型。请联系您的管理员以允许使用模型。'],
+    ['Remote skill storage limit reached. 2 skills were not uploaded.', '已达到远程 Skill 存储上限。有 2 项 Skill 未上传。'],
+    ['Signed in to Gemini Enterprise', '已登录到 Gemini Enterprise'],
+    ['You can close this tab and return to your IDE.', '您可以关闭此标签页并返回您的 IDE。'],
+    ['We couldn\'t load your available plans. Please try again.', "无法加载您的可用方案。请重试。"],
     ['Download Logs for Support', "下载支持日志"],
     [
       'Use VS Code friendly shortcuts (Cmd+L / Ctrl+L for chat, Cmd+Shift+L for new conversation, Cmd+Shift+A for search) to avoid colliding with built-in IDE shortcuts.',
@@ -5212,7 +5239,7 @@ test('2.40.0 desktop & IDE 2.10.0 static entries, dynamic templates, and compute
   }
 });
 
-test('2.40–2.41 aria-labels, sidebar counts, englishLabels presets, user-data skips, and split JSX nodes are reversible', () => {
+test('2.40–2.42 aria-labels, sidebar counts, englishLabels presets, user-data skips, and split JSX nodes are reversible', () => {
   const store = new Map();
   const nodes = [];
   function makeEl(tag, { attrs = {}, selectors = [], parent = null } = {}) {
@@ -5233,6 +5260,7 @@ test('2.40–2.41 aria-labels, sidebar counts, englishLabels presets, user-data 
           const exactMatch = s.match(/^\[data-testid="([^"]+)"\]$/);
           if (exactMatch && attrMap.get('data-testid') === exactMatch[1]) return true;
           if (s === '[data-effort]' && attrMap.has('data-effort')) return true;
+          if (s === '[aria-label]' && attrMap.has('aria-label')) return true;
           return false;
         });
       },
@@ -5311,9 +5339,9 @@ test('2.40–2.41 aria-labels, sidebar counts, englishLabels presets, user-data 
   const ariaPairs = [
     [`More options for ${tricky}`, `更多选项：${tricky}`],
     ['2 waiting on you', '2 项待你处理'],
-    ['Select model, current: Claude Opus 5.5 High. Applies to /btw and messages sent after this turn', '选择模型，当前：Claude Opus 5.5 高。适用于 /btw 和本轮结束后发送的消息'],
-    ['Model: Gemini 2.5 Pro Max. Applies to messages sent after this turn', '模型：Gemini 2.5 Pro 最高。适用于本轮结束后发送的消息'],
-    ['Agent permissions preset: Turbo, Permissions cannot be changed while the agent is running', '智能体权限预设：极速，智能体运行期间无法更改权限'],
+    ['Select model, current: Claude Opus 5.5 High. Applies to /btw and messages sent after this turn', '选择模型，当前：Claude Opus 5.5 高。适用于 /btw 和此轮次之后发送的消息'],
+    ['Model: Gemini 2.5 Pro Max. Applies to messages sent after this turn', '模型：Gemini 2.5 Pro 最大。适用于此轮次之后发送的消息'],
+    ['Agent permissions preset: Turbo, Permissions cannot be changed while the agent is running', '智能体权限预设：极速，智能体正在运行时无法更改权限'],
     ['File Viewer header', '文件查看器标题栏'],
     ['Virtual File Viewer header', '虚拟文件查看器标题栏'],
     ['Open in Workspace', '在工作区中打开'],
@@ -5322,18 +5350,28 @@ test('2.40–2.41 aria-labels, sidebar counts, englishLabels presets, user-data 
     ['3 invites, review project invitations', '查看项目邀请（3 个邀请）'],
     [`Accept invitation to ${tricky}`, `接受项目邀请：${tricky}`],
     [`Decline invitation to ${tricky}`, `拒绝项目邀请：${tricky}`],
-    [`Show ${tricky} in sidebar`, `在侧边栏中显示：${tricky}`],
-    [`Hide ${tricky} from sidebar`, `从侧边栏中隐藏：${tricky}`],
+    [`Show ${tricky} in sidebar`, `在边栏中显示：${tricky}`],
+    [`Hide ${tricky} from sidebar`, `从边栏中隐藏：${tricky}`],
     ['Starting Computer Use, Watch live', '正在启动电脑操作，观看实时画面'],
     ['Started Computer Use, Watch live', '已启动电脑操作，观看实时画面'],
-    ['Mute tab', '静音标签页'],
-    ['Unmute tab', '取消静音标签页'],
+    ['Mute tab', '将标签页静音'],
+    ['Unmute tab', '取消标签页静音'],
     [`Mute ${tricky}`, `静音：${tricky}`],
     [`Unmute ${tricky}`, `取消静音：${tricky}`],
     [`Unpin ${tricky}`, `取消固定：${tricky}`],
     ['Where the agent runs, current: Remote (Connecting…)', '智能体运行位置：远程（正在连接…）'],
-    ['Where the agent runs, current: This Computer (Starting…)', '智能体运行位置：此电脑（正在启动…）'],
+    ['Where the agent runs, current: This Computer (Starting…)', '智能体运行位置：此计算机（正在启动…）'],
     ['Where the agent runs, current: Remote (custom display name)', '智能体运行位置：Remote (custom display name)'],
+    ['Open Refresh plan and quota $& automation details', '打开自动化任务详情：Refresh plan and quota $&'],
+    ['Unpair Settings (device-1)', '取消设备配对：Settings (device-1)'],
+    ['Show in Sidebar (2/5)', '在边栏中显示（2/5）'],
+    ['Hide non-admin (4)', '隐藏非管理员（4）'],
+    ['Go to turn 3 of 10', '转到第 3 轮，共 10 轮'],
+    ['Turn 3 of 10', '第 3 轮（共 10 轮）'],
+    ['Send now: Refresh plan and quota $&', '立即发送：Refresh plan and quota $&'],
+    ['Edit: Settings', '编辑：Settings'],
+    ['Delete: 10 files', '删除：10 files'],
+    ['Reorder: Preferences', '调整顺序：Preferences'],
   ];
   const ariaEls = ariaPairs.map(([raw]) => makeEl('button', { attrs: { 'aria-label': raw } }));
 
@@ -5449,14 +5487,70 @@ test('2.40–2.41 aria-labels, sidebar counts, englishLabels presets, user-data 
   const tableCellText = makeText(tableCellEl, 'Settings');
   const originalContent = makeText(tableCellEl, 'Refresh plan and quota');
 
+  // 2.42 同一控件的标题、设备 ID 和用户指令是数据，仅翻译操作和状态。
+  const taskOpen = makeEl('button', { parent: mdContainer, attrs: {
+    'data-testid': 'chat-automation-card-open', 'aria-label': 'Open Preferences automation details',
+  } });
+  const taskName = makeText(makeEl('span', { parent: taskOpen }), 'Preferences');
+  const taskInstructions = makeText(makeEl('div', { attrs: { 'data-testid': 'automation-instructions-markdown' } }), 'Stop & send');
+  const queuedText = makeText(makeEl('div', { selectors: ['[data-queued-text-clip]'] }), 'Refresh plan and quota');
+  const dragPreview = makeText(makeEl('div', { attrs: { 'data-testid': 'queued-message-drag-overlay' } }), 'Stop & send');
+  const taskActions = [
+    ['chat-automation-card-enable', 'Enable Preferences', '启用“Preferences”'],
+    ['cloud-trigger-detail-enable-toggle', 'Pause Settings', '暂停“Settings”'],
+    ['sidecar-detail-enable-toggle', 'Resume Settings', '恢复“Settings”'],
+    ['cloud-trigger-detail-edit-in-chat', 'Edit 10 files in chat', '在对话中修改“10 files”'],
+    ['cloud-trigger-detail-run-now', 'Run Refresh plan and quota $& now', '立即运行“Refresh plan and quota $&”'],
+    ['cloud-trigger-detail-delete', 'Delete Settings', '删除“Settings”'],
+  ].map(([id, en, zh]) => [makeEl('button', { attrs: { 'data-testid': id, 'aria-label': en } }), en, zh]);
+  const enableButtonText = makeText(taskActions[0][0], 'Enable');
+  const deviceName = makeText(makeEl('span', { selectors: ['[data-testid^="rc-device-row-"] span.truncate.text-compact.font-medium'] }), 'Settings');
+  const deviceStatus = makeText(makeEl('span', { selectors: ['[data-testid^="rc-device-row-"] span.truncate.text-sm.text-muted-foreground'] }), 'Settings · Connected 5 mins ago');
+  const schedule = makeEl('div', { attrs: { 'data-testid': 'automation-schedule-editor' } });
+  const days = [
+    ['Sunday', 'S', '日'], ['Monday', 'M', '一'], ['Tuesday', 'T', '二'], ['Wednesday', 'W', '三'],
+    ['Thursday', 'T', '四'], ['Friday', 'F', '五'], ['Saturday', 'S', '六'],
+  ].map(([day, en, zh]) => [makeText(makeEl('button', { parent: schedule, attrs: { 'aria-label': day } }), en), en, zh]);
+  const outsideSchedule = makeText(makeEl('button', { attrs: { 'aria-label': 'Tuesday' } }), 'T');
+  const required = makeText(makeEl('span', { attrs: { 'data-testid': 'schedule-editor-instructions-required' } }), 'Required');
+  const permission = makeText(makeEl('span', { attrs: { 'data-testid': 'computer-permissions-badge-screen' } }), 'Required');
+  const setup = makeText(makeEl('h2', { attrs: { 'data-testid': 'declared-permissions-dialog' } }), 'Set up Settings');
+  const hydrogenRow = makeEl('div', { attrs: { 'data-testid': 'model-selector-effort-group-row', 'data-model-base': 'Gemini Hydrogen' } });
+  const hydrogenLabel = makeText(makeEl('span', { parent: hydrogenRow, attrs: { 'data-testid': 'model-selector-effort-group' } }), 'Gemini Hydrogen');
+  const description = 'The precursor to Helium for speed and efficiency';
+  const infoIcon = makeEl('span', { parent: hydrogenRow, attrs: { role: 'img', 'aria-label': description, 'aria-describedby': 'hydrogen-tip' } });
+  const tooltip = makeEl('div', { attrs: { role: 'tooltip', id: 'hydrogen-tip' } });
+  const tooltipText = makeText(makeEl('div', { parent: tooltip }), description);
+
   ctx.hooks.applyChinese(false);
 
+  assert.equal(hydrogenLabel.nodeValue, 'Gemini Hydrogen');
+  assert.equal(infoIcon.getAttribute('aria-label'), 'Helium 的前代模型，兼顾速度与效率');
+  assert.equal(infoIcon.getAttribute('aria-describedby'), 'hydrogen-tip');
+  assert.equal(tooltipText.nodeValue, infoIcon.getAttribute('aria-label'));
+  assert.equal(taskName.nodeValue, 'Preferences');
+  assert.equal(taskOpen.getAttribute('aria-label'), '打开自动化任务详情：Preferences');
+  assert.equal(taskInstructions.nodeValue, 'Stop & send');
+  assert.equal(queuedText.nodeValue, 'Refresh plan and quota');
+  assert.equal(dragPreview.nodeValue, 'Stop & send');
+  for (const [el, , zh] of taskActions) assert.equal(el.getAttribute('aria-label'), zh);
+  assert.equal(enableButtonText.nodeValue, '启用');
+  assert.equal(deviceName.nodeValue, 'Settings');
+  assert.equal(deviceStatus.nodeValue, 'Settings · 5 分钟前连接');
+  for (const [node, , zh] of days) {
+    assert.equal(node.nodeValue, zh);
+    assert.equal(node.parentElement.getAttribute('aria-label'), '星期' + zh);
+  }
+  assert.equal(outsideSchedule.nodeValue, 'T');
+  assert.equal(required.nodeValue, '必填');
+  assert.equal(permission.nodeValue, '必需');
+  assert.equal(setup.nodeValue, '设置 Settings');
   assert.equal(moreRows.nodeValue, '再显示 3 项');
   assert.equal(sameTitle.nodeValue, 'Show 3 More');
   assert.equal(otherButton.nodeValue, 'Show 3 More');
-  assert.equal(refreshButton.getAttribute('aria-label'), '刷新套餐和额度');
-  assert.equal(refreshButton.getAttribute('title'), '刷新套餐和额度');
-  assert.equal(searchBox.getAttribute('placeholder'), '搜索对话和命令...');
+  assert.equal(refreshButton.getAttribute('aria-label'), '刷新方案和配额');
+  assert.equal(refreshButton.getAttribute('title'), '刷新方案和配额');
+  assert.equal(searchBox.getAttribute('placeholder'), '搜索对话和命令…');
   assert.equal(originalContent.nodeValue, 'Refresh plan and quota');
   moreRows.nodeValue = 'Show 12 More';
   moreRows.__zh_patched = false;
@@ -5485,7 +5579,7 @@ test('2.40–2.41 aria-labels, sidebar counts, englishLabels presets, user-data 
   assert.equal(bankedRow.textContent, '剩余 2 次');
   assert.equal(effortExtraText.nodeValue, '极高');
   assert.equal(modePillText.nodeValue, 'Gemini 4 Neon · 极高');
-  assert.equal(modePill.getAttribute('aria-label'), '更改规划模型，当前：Gemini 4 Neon · 最高');
+  assert.equal(modePill.getAttribute('aria-label'), '更改规划模型，当前：Gemini 4 Neon · 最大');
   assert.equal(politeText.nodeValue, '已加入 Settings\u00a0');
   assert.equal(convoTitle.nodeValue, 'Settings');
   assert.equal(rowStatusH.nodeValue, '22小时');
@@ -5504,7 +5598,7 @@ test('2.40–2.41 aria-labels, sidebar counts, englishLabels presets, user-data 
   politeText.nodeValue = 'Hidden Admin from sidebar\u00a0';
   politeText.__zh_patched = false;
   ctx.hooks.translateNode(politeText);
-  assert.equal(politeText.nodeValue, '已从侧边栏隐藏 Admin\u00a0');
+  assert.equal(politeText.nodeValue, '已从边栏隐藏 Admin\u00a0');
 
   // 开启「选项名保留英文」后，Extra / Max 档位恢复英文，说明文字保持中文
   ctx.hooks.setEnglishLabels(true);
@@ -5532,42 +5626,55 @@ test('2.40–2.41 aria-labels, sidebar counts, englishLabels presets, user-data 
   assert.equal(userRevertBtn.getAttribute('aria-label'), 'Undo to this point');
   assert.equal(scrollTable.getAttribute('aria-label'), 'Scrollable table');
   assert.equal(moreRows.nodeValue, 'Show 12 More');
+  assert.equal(taskOpen.getAttribute('aria-label'), 'Open Preferences automation details');
+  assert.equal(taskName.nodeValue, 'Preferences');
+  assert.equal(taskInstructions.nodeValue, 'Stop & send');
+  for (const [el, en] of taskActions) assert.equal(el.getAttribute('aria-label'), en);
+  assert.equal(enableButtonText.nodeValue, 'Enable');
+  assert.equal(deviceStatus.nodeValue, 'Settings · Connected 5 mins ago');
+  for (const [node, en] of days) assert.equal(node.nodeValue, en);
+  assert.equal(required.nodeValue, 'Required');
+  assert.equal(permission.nodeValue, 'Required');
+  assert.equal(setup.nodeValue, 'Set up Settings');
+  assert.equal(hydrogenLabel.nodeValue, 'Gemini Hydrogen');
+  assert.equal(infoIcon.getAttribute('aria-label'), description);
+  assert.equal(tooltipText.nodeValue, description);
   assert.equal(refreshButton.getAttribute('aria-label'), 'Refresh plan and quota');
   assert.equal(searchBox.getAttribute('placeholder'), 'Search conversations and commands...');
 });
 
 test('2.41.0 / 2.41.1 desktop controls and upload limits preserve dynamic data on repeated translation', () => {
   for (const [input, expected] of [
-    ["Refresh plan and quota", "刷新套餐和额度"],
-    ["Refresh models", "刷新模型列表"],
-    ["Your models and quota now reflect your new plan.", "模型列表和额度已按新套餐更新。"],
-    ["Floating chat input", "浮动对话输入框"],
-    ["Show a floating input bar at the bottom when the side panel is maximized.", "侧面板最大化时，在底部显示浮动输入栏。"],
-    ["Context window indicator", "上下文窗口用量指示器"],
-    ["Show how full the context window is next to the send button. Click it for a breakdown.", "在发送按钮旁显示上下文窗口使用情况。点击可查看用量明细。"],
-    ["Too many files to upload", "上传的文件过多"],
-    ["Upload exceeds size limit", "上传内容超出大小限制"],
-    ["Folder is nested too deeply", "文件夹嵌套层级过深"],
-    ["Try attaching fewer files at once or splitting large folders into smaller uploads.", "请减少单次添加的文件数量，或将大文件夹拆分后分批上传。"],
-    ["Use Google Drive for large uploads", "通过 Google 云端硬盘上传大量文件"],
-    ["Set up Google Drive", "设置 Google 云端硬盘"],
-    ["Sign in to Google Drive", "登录 Google 云端硬盘"],
+    ["Refresh plan and quota", "刷新方案和配额"],
+    ["Refresh models", "刷新模型"],
+    ["Your models and quota now reflect your new plan.", "您的模型和配额现已按新方案更新。"],
+    ["Floating chat input", "悬浮对话输入框"],
+    ["Show a floating input bar at the bottom when the side panel is maximized.", "侧边栏最大化时，在底部显示悬浮输入栏。"],
+    ["Context window indicator", "上下文窗口指示器"],
+    ["Show how full the context window is next to the send button. Click it for a breakdown.", "在发送按钮旁显示上下文窗口的占用情况。点击即可查看明细。"],
+    ["Too many files to upload", "要上传的文件过多"],
+    ["Upload exceeds size limit", "上传内容超过大小上限"],
+    ["Folder is nested too deeply", "文件夹嵌套过深"],
+    ["Try attaching fewer files at once or splitting large folders into smaller uploads.", "请尝试一次附加更少的文件，或将大型文件夹拆分为多次上传。"],
+    ["Use Google Drive for large uploads", "使用 Google Drive 进行大容量上传"],
+    ["Set up Google Drive", "配置 Google Drive"],
+    ["Sign in to Google Drive", "登录 Google Drive"],
     ["Use @drive", "使用 @drive"],
-    ["Put large folders or batches of files in Google Drive, then set up the Google Drive plugin to reference them directly with @drive.", "将大文件夹或多份文件放入 Google 云端硬盘，然后设置 Google 云端硬盘插件，即可通过 @drive 直接引用。"],
-    ["Put large folders or batches of files in Google Drive, then sign in to your Google Drive account to reference them directly with @drive.", "将大文件夹或多份文件放入 Google 云端硬盘，然后登录 Google 云端硬盘账号，即可通过 @drive 直接引用。"],
-    ["Upload large folders or batches of files to Google Drive, then reference them directly in your prompt with @drive.", "将大文件夹或多份文件上传到 Google 云端硬盘，即可在提示词中通过 @drive 直接引用。"],
-    ["Search conversations, commands, and settings...", "搜索对话、命令和设置..."],
-    ["Search conversations, commands, settings, and code...", "搜索对话、命令、设置和代码..."],
-    ["Search conversations and commands...", "搜索对话和命令..."],
-    ["Search conversations, commands, and code...", "搜索对话、命令和代码..."],
+    ["Put large folders or batches of files in Google Drive, then set up the Google Drive plugin to reference them directly with @drive.", "将大型文件夹或批量文件放入 Google Drive，然后配置 Google Drive 插件，即可通过 @drive 直接引用它们。"],
+    ["Put large folders or batches of files in Google Drive, then sign in to your Google Drive account to reference them directly with @drive.", "将大型文件夹或批量文件放入 Google Drive，然后登录您的 Google Drive 账号，即可通过 @drive 直接引用它们。"],
+    ["Upload large folders or batches of files to Google Drive, then reference them directly in your prompt with @drive.", "将大型文件夹或批量文件上传到 Google Drive，然后在提示词中通过 @drive 直接引用它们。"],
+    ["Search conversations, commands, and settings...", "搜索对话、命令和设置…"],
+    ["Search conversations, commands, settings, and code...", "搜索对话、命令、设置和代码…"],
+    ["Search conversations and commands...", "搜索对话和命令…"],
+    ["Search conversations, commands, and code...", "搜索对话、命令和代码…"],
     ["Exit split", "退出分屏"],
     ["Exit side-by-side mode and restore layout", "退出并排模式并恢复布局"],
-    ["Connection lost. Showing the last loaded version while reconnecting…", "连接已断开。正在重新连接，暂时显示上次加载的版本…"],
+    ["Connection lost. Showing the last loaded version while reconnecting…", "连接已断开。正在重新连接，当前显示上次加载的版本…"],
     ["Show in File Explorer", "在文件资源管理器中显示"],
     ["Show in File Manager", "在文件管理器中显示"],
-    ["Reveal in Finder", "在访达中显示"],
-    ["You are now on Google AI Pro", "当前套餐：Google AI Pro"],
-    ["You are now on Refresh plan and quota $&", "当前套餐：Refresh plan and quota $&"],
+    ["Reveal in Finder", "在“访达”中显示"],
+    ["You are now on Google AI Pro", "您的方案现为 Google AI Pro"],
+    ["You are now on Refresh plan and quota $&", "您的方案现为 Refresh plan and quota $&"],
     ["This file exceeds the 2.5 MB upload limit.", "此文件超过了 2.5 MB 的上传限制。"],
     ["Combined attachments can't exceed 20 MB per message.", "每条消息的附件总大小不能超过 20 MB。"],
     ["The folder \"docs\" exceeds the 100 MB upload limit.", "文件夹“docs”超过了 100 MB 的上传限制。"],
@@ -5582,5 +5689,118 @@ test('2.41.0 / 2.41.1 desktop controls and upload limits preserve dynamic data o
     assert.equal(translate(input), expected, input);
     assert.equal(translate(expected), expected, input);
   }
+});
+
+test('2.42.0 desktop terminology, permissions, model quotas and remote controls preserve their parameters', () => {
+  for (const [input, expected] of [
+    ['Request Review', '请求审查'],
+    ['This Conversation', '此对话'],
+    ['Account', '账号'],
+    ['Repository', '代码库'],
+    ['Repositories', '代码库'],
+    ['Model quota', '模型配额'],
+    ['Side question', '侧边提问'],
+    ['Max', '最大'],
+    ['Plugin', '插件'],
+    ['plugin', 'plugin'],
+    ['Google Slides', 'Google Slides'],
+    ['Preferences', '偏好设置'],
+    ['Stop & send', '停止并发送'],
+    ['Allow for 1 hour', '允许 1 小时'],
+    ['Allow for 30 minutes', '允许 30 分钟'],
+    ["  Always allow 'git diff -- Refresh plan and quota $&/10 files'  ", "  始终允许 'git diff -- Refresh plan and quota $&/10 files'  "],
+    ['Your plan: Google AI Pro', '您的方案：Google AI Pro'],
+    ['Available AI credits: 1,200.5', '可用 AI 点数：1,200.5'],
+    ['Your quota for Gemini 4 resets at 14:35.', '您使用 Gemini 4 的配额将于 14:35 重置。'],
+    ['Your quota for this model will reset on Dec 19. Switch to another available model to continue.', '您使用此模型的配额将于 Dec 19 重置。请切换到其他可用模型以继续。'],
+    ['Your quota for Refresh plan and quota $& has been reached. Switch to another available model to continue.', '您使用 Refresh plan and quota $& 的配额已用完。请切换到其他可用模型以继续。'],
+    ["Your plan's baseline quota will refresh on Dec 19.", '您方案的基础配额将于 Dec 19 刷新。'],
+    ['Your 5-hour usage limit has been reached. It will refresh on 11:30 PM.', '您已达到 5 小时用量限额。限额将于 11:30 PM 刷新。'],
+    ['You need at least 1,250 AI Credits to send messages. To continue using Gemini 4 now, purchase more AI Credits.', '您至少需要 1,250 个 AI 点数才能发送消息。如要立即继续使用 Gemini 4，请购买更多 AI 点数。'],
+    ['You need at least 5 AI Credits to send messages. To continue using this model now, purchase more AI Credits.', '您至少需要 5 个 AI 点数才能发送消息。如要立即继续使用此模型，请购买更多 AI 点数。'],
+    ['You need more AI Credits to send messages. To continue using 10 files $& now, purchase more AI Credits.', '您需要更多 AI 点数才能发送消息。如要立即继续使用 10 files $&，请购买更多 AI 点数。'],
+    ['Pair a new device', '与新设备配对'],
+    ['Pairing code expired', '配对码已过期'],
+    ['Connected just now', '刚刚连接'],
+    ['Connected 1 min ago', '1 分钟前连接'],
+    ['Connected 12 hrs ago', '12 小时前连接'],
+    ['Remote active (2)', '远程设备已连接（2）'],
+    ['2 remote devices connected to this computer.', '2 台远程设备已连接到此计算机。'],
+    ['Refresh plan and quota $& connected to this computer.', 'Refresh plan and quota $& 已连接到此计算机。'],
+    ['Expires in 09:58', '09:58 后过期'],
+    ['Unpairing…', '正在取消配对…'],
+    ['Resume environment to load media', '恢复环境以加载媒体'],
+    ['Resuming environment to load Settings.png', '正在恢复环境以加载 Settings.png'],
+    ['Unable to load image: https://example.test/10 files?q=$&', '未能加载图片：https://example.test/10 files?q=$&'],
+    ['Signed by Refresh plan and quota $&', '签名者：Refresh plan and quota $&'],
+  ]) {
+    assert.equal(translate(input), expected, input);
+    assert.equal(translate(expected), expected, input);
+  }
+});
+
+test('2.42.0 automation names, activity details and quoted prompts survive repeated translation', () => {
+  for (const [input, expected] of [
+    ['Open automation', '打开自动化任务'],
+    ['Started "Refresh plan and quota $&".', '已启动“Refresh plan and quota $&”。'],
+    ['Restarted "10 files".', '已重启“10 files”。'],
+    ['Failed to start "Settings".', '未能启动“Settings”。'],
+    ['Failed to update "Preferences"', '未能更新“Preferences”'],
+    ['Failed to save "10 files"', '未能保存“10 files”'],
+    ['Deleted "Settings".', '已删除“Settings”。'],
+    ['Failed to delete "Settings"', '未能删除“Settings”'],
+    ['This project was created for the Settings automation.', '此项目是为自动化任务“Settings”创建的。'],
+    ['Review permissions for Settings', '检查 Settings 的权限'],
+    ['10 files needs a few details from you before it can run.', '10 files 需要您先提供一些详细信息才能运行。'],
+    ['Agents created by $& run in a dedicated project with its own permissions, which you can change anytime in the project settings page. On top of those defaults, $& requests the access below.', '由 $& 创建的智能体会在具有独立权限的专用项目中运行，您随时可以在项目设置页面中更改权限。除这些默认权限外，$& 还请求以下访问权限。'],
+    ['Started during “10 files $&”. Show in subagent conversation', '在“10 files $&”期间发起。在子智能体对话中查看'],
+    ['Started from “Refresh plan and quota”', '从“Refresh plan and quota”发起'],
+    ['Turn 3', '第 3 轮'],
+    ['Turn 3 of 10', '第 3 轮（共 10 轮）'],
+    ['Step 2 of 5', '第 2 步，共 5 步'],
+    ['Working · 2s', '正在处理 · 2 秒'],
+    ['Thinking (15s)…', '正在思考（15 秒）…'],
+    ['Thinking for 3.5s', '正在思考（3.5 秒）'],
+    ['Using computer · Refresh plan and quota $& · Thinking (42s)…', '正在使用电脑 · Refresh plan and quota $& · 正在思考（42 秒）…'],
+    ['Using browser · Thinking (10s)…', '正在使用浏览器 · 正在思考（10 秒）…'],
+    ['Back 5s (←)', '后退 5 秒 (←)'],
+    ['Forward 10s', '前进 10 秒'],
+  ]) {
+    assert.equal(translate(input), expected, input);
+    assert.equal(translate(expected), expected, input);
+  }
+});
+
+test('each desktop dictionary entry wins over partial matches and survives a second pass', () => {
+  for (const group of ['common', 'settings', 'chat-agent', 'marketplace', 'ide']) {
+    const file = new URL('../resources/src/dict/' + group + '.json', import.meta.url);
+    for (const [en, zh] of Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')))) {
+      assert.equal(translate(en), zh, en);
+      assert.equal(translate(zh), zh, en);
+    }
+  }
+});
+
+test('2.42.0 Gemini Helium announcement preserves the model name and paragraph break', () => {
+  const en = 'Introducing Gemini Helium\n\nThe next evolution of Gemini models for efficient, fast tasks.';
+  const zh = '全新推出 Gemini Helium\n\n新一代 Gemini 模型，助您快速、高效地完成任务。';
+  assert.equal(translate(en), zh);
+  assert.equal(translate(zh), zh);
+  assert.equal(translate('Gemini Helium'), 'Gemini Helium');
+});
+
+test('2.42.0 desktop model picker covers the revised Hydrogen description and existing model hints', () => {
+  for (const [en, zh] of [
+    ['The precursor to Helium for speed and efficiency', 'Helium 的前代模型，兼顾速度与效率'],
+    ['For speed and efficiency in execution tasks', '适用于强调速度与效率的执行任务'],
+    ['For most deep reasoning and complex problems', '适用于大多数深度推理与复杂问题'],
+    ['For your hardest, long-horizon tasks', '适用于最艰难、长周期的任务'],
+    ['Offloads routine steps to a faster executor. Same quality, fewer tokens used.', '将常规步骤交由更快的执行器处理。质量不变，消耗的 token 更少。'],
+  ]) {
+    assert.equal(translate(en), zh);
+    assert.equal(translate(zh), zh);
+  }
+  assert.equal(translate('Gemini Hydrogen'), 'Gemini Hydrogen');
+  assert.equal(translate('Gemini Helium'), 'Gemini Helium');
 });
 
