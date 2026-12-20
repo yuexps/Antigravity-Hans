@@ -5829,6 +5829,28 @@ test('2.42.0 Gemini Helium announcement preserves the model name and paragraph b
   assert.equal(translate('Gemini Helium'), 'Gemini Helium');
 });
 
+test('2.42.0 single-plugin announcements use the full name and preserve unrelated messages', () => {
+  const { ctx, makeEl, makeText } = desktopOverlayFixture();
+  const name = 'Refresh plan and quota to Read';
+  const rows = ['Refresh plan and quota', name].map(label => makeEl('div', {
+    attrs: { 'data-plugin-name': label }, selectors: ['[data-testid="plugin-updates-row"][data-plugin-name]'],
+  }));
+  ctx.document.querySelectorAll = selector => rows.filter(row => row.matches(selector));
+  const polite = makeEl('div', { selectors: ['#a11y-live-announcer-polite'] });
+  const simple = makeText(polite, 'Updated ' + name);
+  const versioned = makeText(polite, 'Updated ' + name + ' to 2.4.1-beta\u00a0');
+  const unrelated = makeText(polite, 'Updated yesterday');
+  ctx.hooks.applyChinese(true);
+  assert.equal(simple.nodeValue, '已更新“' + name + '”');
+  assert.equal(versioned.nodeValue, '已将“' + name + '”更新至 2.4.1-beta\u00a0');
+  assert.equal(unrelated.nodeValue, 'Updated yesterday');
+  ctx.hooks.setLang('en');
+  assert.equal(versioned.nodeValue, 'Updated ' + name + ' to 2.4.1-beta\u00a0');
+  rows.length = 0;
+  ctx.hooks.setLang('zh');
+  assert.equal(simple.nodeValue, 'Updated ' + name);
+});
+
 test('2.42.0 MCP and voice network failures keep the server name and host intact', () => {
   const name = "Settings $& $' 10 files";
   const prefix = 'Your network blocked voice dictation. Ask your admin to ';

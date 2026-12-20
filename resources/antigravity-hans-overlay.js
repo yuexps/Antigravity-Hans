@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.42.0-20261220-r3';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.42.0-20261220-r4';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -8565,7 +8565,7 @@ function translatePluginUpdate(element, value, aria = false) {
   return null;
 }
 
-// 仅在读屏公告中匹配批量操作。插件名与错误详情整体保留，末尾 NBSP 用于重复播报。
+// 仅在读屏公告中匹配更新结果。插件名与错误详情整体保留，末尾 NBSP 用于重复播报。
 function translatePluginAnnouncement(element, value) {
   if (!/updat/i.test(value) || !element?.closest?.('#a11y-live-announcer-polite, #a11y-live-announcer-assertive')) return null;
   const end = value.endsWith('\u00a0') ? '\u00a0' : '';
@@ -8582,6 +8582,20 @@ function translatePluginAnnouncement(element, value) {
   if (failed) return failed[1] + ' 项更新失败：' + failed[2] + end;
   const partial = text.match(/^Updated (\d+) of (\d+), (\d+) failed: ([\s\S]+)$/);
   if (partial) return '已更新 ' + partial[1] + '/' + partial[2] + '，' + partial[3] + ' 项失败：' + partial[4] + end;
+  // 单个插件成功更新时可能只播报名称，或附上版本。名称本身也能包含 “ to ”。
+  if (text.startsWith('Updated ') && element.closest('#a11y-live-announcer-polite')) {
+    const detail = text.slice('Updated '.length);
+    let matched = '';
+    for (const row of document.querySelectorAll('[data-testid="plugin-updates-row"][data-plugin-name]')) {
+      const name = row.getAttribute('data-plugin-name');
+      if (!name) continue;
+      if (detail === name) return '已更新“' + name + '”' + end;
+      if (name.length > matched.length && detail.startsWith(name + ' to ')) matched = name;
+    }
+    if (matched) return '已将“' + matched + '”更新至 ' + detail.slice(matched.length + ' to '.length) + end;
+    // 公告可能晚于更新行卸载，避免将名称中的长词条单独替换。
+    return value;
+  }
   return null;
 }
 
