@@ -625,6 +625,23 @@ function translateAutomationNotice(text) {
   return null;
 }
 
+// 在子串替换之前处理完整报错，避免对服务器名称中的词条、计数等再做翻译。
+function translateServiceError(text) {
+  if (/^(?:已添加“.+”，但未能启动|已配置使用此 URL 的 MCP 服务器：.+。|您的网络(?:代理)?阻止了语音输入。)/.test(text)) return text;
+  const added = text.match(/^Added (.+), but it failed to start$/);
+  if (added) return '已添加“' + added[1] + '”，但未能启动';
+  const duplicate = text.match(/^An MCP server with this URL is already configured: (.+)\.$/);
+  if (duplicate) return '已配置使用此 URL 的 MCP 服务器：' + duplicate[1] + '。';
+  const proxy = text.match(/^Your network's proxy blocked voice dictation\. Ask your admin to allow connections to (\S+)\.$/);
+  if (proxy) return '您的网络代理阻止了语音输入。请让管理员允许连接到 ' + proxy[1] + '。';
+  const http = text.match(/^Your network blocked voice dictation\. Ask your admin to allow HTTP\/2 to (\S+)( and exempt it from TLS inspection)?\.$/);
+  if (http) return '您的网络阻止了语音输入。请让管理员允许通过 HTTP/2 连接到 ' + http[1] +
+    (http[2] ? '，并将该主机排除在 TLS 检查之外。' : '。');
+  const tls = text.match(/^Your network blocked voice dictation\. Ask your admin to exempt (\S+) from TLS inspection\.$/);
+  if (tls) return '您的网络阻止了语音输入。请让管理员将 ' + tls[1] + ' 排除在 TLS 检查之外。';
+  return null;
+}
+
 function translate(value) {
   if (!value || !/[A-Za-z]/.test(value)) return value;
   const customHit = applyCustomTranslation(value);
@@ -665,6 +682,8 @@ function translate(value) {
     const model = credits[2] === 'this model' ? '此模型' : ' ' + credits[2];
     return value.replace(trimmed, () => '您' + amount + ' AI 点数才能发送消息。如要立即继续使用' + model + '，请购买更多 AI 点数。');
   }
+  const serviceError = translateServiceError(trimmed);
+  if (serviceError !== null) return value.replace(trimmed, () => serviceError);
   const notice = translateAutomationNotice(trimmed);
   if (notice !== null) return value.replace(trimmed, () => notice);
   const turn = trimmed.match(/^Turn (\d+)(?: of (\d+))?$/);
@@ -1931,6 +1950,76 @@ function isForkSourceButton(element) {
   return title === 'Open side-by-side view';
 }
 
+// 更新入口与独立提示共用文案。短标题、更新动作需限定在对应的插件控件。
+function translatePluginUpdate(element, value, aria = false) {
+  if (!element || !/updat|setup/i.test(value)) return null;
+  const id = element.getAttribute?.('data-testid');
+  if ((aria && id === 'plugin-updates-trigger') || (!aria && element.closest?.('[role="tooltip"]'))) {
+    const available = value.match(/^(\d+) plugin updates? available$/);
+    if (available) return '有 ' + available[1] + ' 项插件更新可用';
+    const setup = value.match(/^(\d+) auto-updated plugins? needs? setup$/);
+    if (setup) return '有 ' + setup[1] + ' 个自动更新的插件需要设置';
+    const updated = value.match(/^(\d+) plugins? auto-updated$/);
+    if (updated) return updated[1] + ' 个插件已自动更新';
+  }
+  if (aria) {
+    if (id === 'plugin-updates-all-button') {
+      const all = value.match(/^Update all (\d+) plugins?$/);
+      if (all) return '更新全部 ' + all[1] + ' 个插件';
+    }
+    const row = element.closest?.('[data-testid="plugin-updates-row"], [data-testid="plugin-auto-updates-row"]');
+    const name = row?.getAttribute?.('data-plugin-name');
+    if (!name) return null;
+    if (value === 'Update ' + name) return '更新 ' + name;
+    if (value === 'Updating ' + name) return '正在更新 ' + name;
+    if (value === 'Retry updating ' + name) return '重试更新 ' + name;
+    if (value === 'Review setup for ' + name) return '审查 ' + name + ' 的设置';
+    return null;
+  }
+  const header = value.match(/^(\d+) updates? available$/);
+  if (header && element.closest?.('[data-testid="plugin-updates-popover"]') &&
+      !element.closest('[data-plugin-name]')) return '有 ' + header[1] + ' 项更新可用';
+  if (element.closest?.('[data-testid="plugin-auto-updates-toggle"]')) {
+    const total = value.match(/^(\d+) auto-updated(?: · (\d+) needs? setup)?$/);
+    if (total) return '已自动更新 ' + total[1] + ' 个' + (total[2] ? ' · ' + total[2] + ' 个需要设置' : '');
+  }
+  return null;
+}
+
+// 仅在读屏公告中匹配更新结果。插件名与错误详情整体保留，末尾 NBSP 用于重复播报。
+function translatePluginAnnouncement(element, value) {
+  if (!/updat/i.test(value) || !element?.closest?.('#a11y-live-announcer-polite, #a11y-live-announcer-assertive')) return null;
+  const end = value.endsWith('\u00a0') ? '\u00a0' : '';
+  const text = end ? value.slice(0, -1) : value;
+  const updated = text.match(/^Updated (\d+) plugins?(?:; (\d+) paused to review changes)?$/);
+  if (updated) return '已更新 ' + updated[1] + ' 个插件' + (updated[2] ? '，' + updated[2] + ' 个已暂停，等待审查更改' : '') + end;
+  const setup = text.match(/^Setup required to finish updating (\d+) plugins?$/);
+  if (setup) return '有 ' + setup[1] + ' 个插件需要设置才能完成更新' + end;
+  const setupName = text.match(/^Setup required to finish updating (.+)$/);
+  if (setupName) return '需要设置才能完成对 ' + setupName[1] + ' 的更新' + end;
+  const paused = text.match(/^Updated (.+); paused to review changes$/);
+  if (paused) return '已更新 ' + paused[1] + '，已暂停，等待审查更改' + end;
+  const failed = text.match(/^(\d+) updates? failed: ([\s\S]+)$/);
+  if (failed) return failed[1] + ' 项更新失败：' + failed[2] + end;
+  const partial = text.match(/^Updated (\d+) of (\d+), (\d+) failed: ([\s\S]+)$/);
+  if (partial) return '已更新 ' + partial[1] + '/' + partial[2] + '，' + partial[3] + ' 项失败：' + partial[4] + end;
+  // 单个插件成功更新时可能只播报名称，或附上版本。名称本身也能包含 “ to ”。
+  if (text.startsWith('Updated ') && element.closest('#a11y-live-announcer-polite')) {
+    const detail = text.slice('Updated '.length);
+    let matched = '';
+    for (const row of document.querySelectorAll('[data-testid="plugin-updates-row"][data-plugin-name]')) {
+      const name = row.getAttribute('data-plugin-name');
+      if (!name) continue;
+      if (detail === name) return '已更新“' + name + '”' + end;
+      if (name.length > matched.length && detail.startsWith(name + ' to ')) matched = name;
+    }
+    if (matched) return '已将“' + matched + '”更新至 ' + detail.slice(matched.length + ' to '.length) + end;
+    // 公告可能晚于更新行卸载，避免将名称中的长词条单独替换。
+    return value;
+  }
+  return null;
+}
+
 // 限于自动化卡片和详情按钮。即使名称是 “Settings”，也不能把它当普通菜单项翻译。
 function translateAutomationLabel(element, value) {
   const id = element.getAttribute?.('data-testid');
@@ -1973,7 +2062,7 @@ function translateElement(element) {
       continue;
     }
     const translated = applyCustomTranslation(value) ??
-      (attr === 'aria-label' ? translateAutomationLabel(element, value) : null) ??
+      (attr === 'aria-label' ? translatePluginUpdate(element, value, true) ?? translateAutomationLabel(element, value) : null) ??
       translateScopedNavigation(element, value) ??
       (attr === 'aria-label' ? translateAriaLabel(value) : null) ?? translate(value);
     if (translated !== value) writeAttr(element, attr, translated);
@@ -2067,6 +2156,8 @@ function translateTextValue(node) {
   }
   const customHit = applyCustomTranslation(value);
   if (customHit !== null) return customHit;
+  const pluginUpdate = translatePluginUpdate(parent, value) ?? translatePluginAnnouncement(parent, value);
+  if (pluginUpdate !== null) return pluginUpdate;
   // 设备 ID 与连接状态在同一文本节点。只翻译固定的时间后缀。
   if (parent?.closest?.('[data-testid^="rc-device-row-"] span.truncate.text-sm.text-muted-foreground')) {
     return value.replace(/(^| · )(Connected (?:just now|\d+ (?:mins?|hrs?) ago))$/, (_m, sep, status) => sep + translate(status));

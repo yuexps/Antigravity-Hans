@@ -5527,8 +5527,41 @@ test('2.40–2.42 aria-labels, sidebar counts, englishLabels presets, user-data 
   const tooltip = makeEl('div', { attrs: { role: 'tooltip', id: 'hydrogen-tip' } });
   const tooltipText = makeText(makeEl('div', { parent: tooltip }), description);
 
+  const pluginName = "Settings $& $' 10 files";
+  const updateRow = makeEl('div', { attrs: { 'data-testid': 'plugin-updates-row', 'data-plugin-name': pluginName } });
+  const autoRow = makeEl('div', { attrs: { 'data-testid': 'plugin-auto-updates-row', 'data-plugin-name': pluginName } });
+  const updateLabels = [
+    ['plugin-updates-trigger', '1 plugin update available', '有 1 项插件更新可用'],
+    ['plugin-updates-trigger', '2 auto-updated plugins need setup', '有 2 个自动更新的插件需要设置'],
+    ['plugin-updates-trigger', '1 plugin auto-updated', '1 个插件已自动更新'],
+    ['plugin-updates-all-button', 'Update all 2 plugins', '更新全部 2 个插件'],
+    ['', 'Update ' + pluginName, '更新 ' + pluginName, updateRow],
+    ['', 'Updating ' + pluginName, '正在更新 ' + pluginName, updateRow],
+    ['', 'Retry updating ' + pluginName, '重试更新 ' + pluginName, updateRow],
+    ['', 'Review setup for ' + pluginName, '审查 ' + pluginName + ' 的设置', autoRow],
+    ['', 'Update Settings', 'Update Settings'],
+  ].map(([id, en, zh, parent]) => [makeEl('button', { parent, attrs: { 'data-testid': id, 'aria-label': en } }), en, zh]);
+  const toggle = makeEl('button', { attrs: { 'data-testid': 'plugin-auto-updates-toggle' } });
+  const assertive = makeEl('div', { selectors: ['#a11y-live-announcer-assertive'] });
+  const updateTexts = [
+    [makeEl('div', { selectors: ['[role="tooltip"]'] }), '2 plugin updates available', '有 2 项插件更新可用'],
+    [makeEl('div', { attrs: { 'data-testid': 'plugin-updates-popover' } }), '1 update available', '有 1 项更新可用'],
+    [toggle, '1 auto-updated', '已自动更新 1 个'],
+    [toggle, '5 auto-updated · 2 need setup', '已自动更新 5 个 · 2 个需要设置'],
+    [polite, 'Updated 1 plugin', '已更新 1 个插件'],
+    [polite, 'Updated 3 plugins; 1 paused to review changes', '已更新 3 个插件，1 个已暂停，等待审查更改'],
+    [polite, 'Setup required to finish updating 2 plugins', '有 2 个插件需要设置才能完成更新'],
+    [polite, 'Setup required to finish updating ' + pluginName, '需要设置才能完成对 ' + pluginName + ' 的更新'],
+    [polite, 'Updated ' + pluginName + '; paused to review changes', '已更新 ' + pluginName + '，已暂停，等待审查更改'],
+    [assertive, '2 updates failed: ' + pluginName, '2 项更新失败：' + pluginName],
+    [assertive, 'Updated 2 of 3, 1 failed: Read\u00a0', '已更新 2/3，1 项失败：Read\u00a0'],
+    [makeEl('div'), '2 updates available', '2 updates available'],
+  ].map(([el, en, zh]) => [makeText(el, en), en, zh]);
+
   ctx.hooks.applyChinese(false);
 
+  for (const [el, , zh] of updateLabels) assert.equal(el.getAttribute('aria-label'), zh);
+  for (const [node, , zh] of updateTexts) assert.equal(node.nodeValue, zh);
   assert.equal(hydrogenLabel.nodeValue, 'Gemini Hydrogen');
   assert.equal(infoIcon.getAttribute('aria-label'), 'Helium 的前代模型，兼顾速度与效率');
   assert.equal(infoIcon.getAttribute('aria-describedby'), 'hydrogen-tip');
@@ -5632,6 +5665,8 @@ test('2.40–2.42 aria-labels, sidebar counts, englishLabels presets, user-data 
   assert.equal(scrollTable.getAttribute('aria-label'), 'Scrollable table');
   assert.equal(moreRows.nodeValue, 'Show 12 More');
   assert.equal(taskOpen.getAttribute('aria-label'), 'Open Preferences automation details');
+  for (const [el, en] of updateLabels) assert.equal(el.getAttribute('aria-label'), en);
+  for (const [node, en] of updateTexts) assert.equal(node.nodeValue, en);
   assert.equal(taskName.nodeValue, 'Preferences');
   assert.equal(taskInstructions.nodeValue, 'Stop & send');
   for (const [el, en] of taskActions) assert.equal(el.getAttribute('aria-label'), en);
@@ -5792,6 +5827,45 @@ test('2.42.0 Gemini Helium announcement preserves the model name and paragraph b
   assert.equal(translate(en), zh);
   assert.equal(translate(zh), zh);
   assert.equal(translate('Gemini Helium'), 'Gemini Helium');
+});
+
+test('2.42.0 single-plugin announcements use the full name and preserve unrelated messages', () => {
+  const { ctx, makeEl, makeText } = desktopOverlayFixture();
+  const name = 'Refresh plan and quota to Read';
+  const rows = ['Refresh plan and quota', name].map(label => makeEl('div', {
+    attrs: { 'data-plugin-name': label }, selectors: ['[data-testid="plugin-updates-row"][data-plugin-name]'],
+  }));
+  ctx.document.querySelectorAll = selector => rows.filter(row => row.matches(selector));
+  const polite = makeEl('div', { selectors: ['#a11y-live-announcer-polite'] });
+  const simple = makeText(polite, 'Updated ' + name);
+  const versioned = makeText(polite, 'Updated ' + name + ' to 2.4.1-beta\u00a0');
+  const unrelated = makeText(polite, 'Updated yesterday');
+  ctx.hooks.applyChinese(true);
+  assert.equal(simple.nodeValue, '已更新“' + name + '”');
+  assert.equal(versioned.nodeValue, '已将“' + name + '”更新至 2.4.1-beta\u00a0');
+  assert.equal(unrelated.nodeValue, 'Updated yesterday');
+  ctx.hooks.setLang('en');
+  assert.equal(versioned.nodeValue, 'Updated ' + name + ' to 2.4.1-beta\u00a0');
+  rows.length = 0;
+  ctx.hooks.setLang('zh');
+  assert.equal(simple.nodeValue, 'Updated ' + name);
+});
+
+test('2.42.0 MCP and voice network failures keep the server name and host intact', () => {
+  const name = "Settings $& $' 10 files";
+  const prefix = 'Your network blocked voice dictation. Ask your admin to ';
+  const zhPrefix = '您的网络阻止了语音输入。请让管理员';
+  for (const [en, zh] of [
+    ['Added ' + name + ', but it failed to start', '已添加“' + name + '”，但未能启动'],
+    ['An MCP server with this URL is already configured: ' + name + '.', '已配置使用此 URL 的 MCP 服务器：' + name + '。'],
+    ["Your network's proxy blocked voice dictation. Ask your admin to allow connections to voice.example.org.", '您的网络代理阻止了语音输入。请让管理员允许连接到 voice.example.org。'],
+    [prefix + 'allow HTTP/2 to voice.example.org.', zhPrefix + '允许通过 HTTP/2 连接到 voice.example.org。'],
+    [prefix + 'allow HTTP/2 to voice.example.org and exempt it from TLS inspection.', zhPrefix + '允许通过 HTTP/2 连接到 voice.example.org，并将该主机排除在 TLS 检查之外。'],
+    [prefix + 'exempt voice.example.org from TLS inspection.', zhPrefix + '将 voice.example.org 排除在 TLS 检查之外。'],
+  ]) {
+    assert.equal(translate(en), zh);
+    assert.equal(translate(zh), zh);
+  }
 });
 
 test('2.42.0 desktop model picker covers the revised Hydrogen description and existing model hints', () => {
