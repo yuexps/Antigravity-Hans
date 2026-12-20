@@ -5239,7 +5239,7 @@ test('2.40.0 desktop & IDE 2.10.0 static entries, dynamic templates, and compute
   }
 });
 
-test('2.40–2.42 aria-labels, sidebar counts, englishLabels presets, user-data skips, and split JSX nodes are reversible', () => {
+function desktopOverlayFixture() {
   const store = new Map();
   const nodes = [];
   function makeEl(tag, { attrs = {}, selectors = [], parent = null } = {}) {
@@ -5334,6 +5334,11 @@ test('2.40–2.42 aria-labels, sidebar counts, englishLabels presets, user-data 
     ctx,
   );
 
+  return { ctx, makeEl, makeText };
+}
+
+test('2.40–2.42 aria-labels, sidebar counts, englishLabels presets, user-data skips, and split JSX nodes are reversible', () => {
+  const { ctx, makeEl, makeText } = desktopOverlayFixture();
   // 1. aria-label 优先级（Open in Workspace 不得误落入 Open ...）与运行位置忙碌后缀
   const tricky = "Project $& $'";
   const ariaPairs = [
@@ -5854,5 +5859,69 @@ test('2.42.0 desktop model picker covers the revised Hydrogen description and ex
   }
   assert.equal(translate('Gemini Hydrogen'), 'Gemini Hydrogen');
   assert.equal(translate('Gemini Helium'), 'Gemini Helium');
+});
+
+test('2.42.0 computer confirmation translates labels and restores late-bound receipt values', () => {
+  const { ctx, makeEl, makeText } = desktopOverlayFixture();
+  const card = makeEl('div', { attrs: { 'data-testid': 'computer-confirmation-card' } });
+  const list = makeEl('dl', { parent: card });
+  const labels = ['To', 'In', 'Window', 'Message'].map(s => makeText(makeEl('dt', { parent: list }), s));
+  const selectors = [];
+  const dd = makeEl('dd', { parent: list, selectors, attrs: { title: 'Settings' } });
+  const data = ['Admin', 'Settings', 'Read', '10 files'];
+  const values = data.map(s => makeText(makeEl('span', { parent: dd }), s));
+  const action = makeText(makeEl('button', { parent: card }), 'Read');
+  const unrelated = makeText(makeEl('dt'), 'In');
+  ctx.hooks.applyChinese(true);
+  assert.deepEqual(labels.map(n => n.nodeValue), ['收件人', '位于', '窗口', '消息']);
+  assert.equal(values[2].nodeValue, '读取');
+  selectors.push('[data-testid="computer-confirmation-card"] dl dd');
+  ctx.hooks.translateNode(card);
+  assert.equal(dd.getAttribute('title'), 'Settings');
+  assert.deepEqual(values.map(n => n.nodeValue), data);
+  assert.equal(action.nodeValue, '读取');
+  assert.equal(unrelated.nodeValue, 'In');
+  values[2].nodeValue = 'Use';
+  ctx.hooks.translateNode(values[2]);
+  ctx.hooks.setLang('en');
+  assert.equal(labels[0].nodeValue, 'To');
+  assert.equal(action.nodeValue, 'Read');
+  ctx.hooks.setLang('zh');
+  assert.equal(values[2].nodeValue, 'Use');
+});
+
+test('2.42.0 plugin update names and their detached tooltips stay intact beside translated controls', () => {
+  const { ctx, makeEl, makeText } = desktopOverlayFixture();
+  const names = [];
+  for (const id of ['plugin-updates-row', 'plugin-auto-updates-row']) {
+    const row = makeEl('div', { attrs: { 'data-testid': id, 'data-plugin-name': 'Settings' } });
+    const name = makeEl('span', {
+      parent: row, attrs: { 'data-tooltip-id': id },
+      selectors: ['[data-testid="' + id + '"] span.text-compact.font-normal.text-foreground.truncate'],
+    });
+    names.push(name);
+    makeText(name, 'Settings');
+    makeText(makeEl('button', { parent: row }), 'Update');
+  }
+  const tips = ['shared', 'plugin-updates-row', 'late'].map(id => {
+    const tip = makeEl('div', { selectors: ['[role="tooltip"][id]'] });
+    tip.id = id;
+    return makeText(tip, 'Settings');
+  });
+  ctx.document.querySelectorAll = selector => names.filter(name => name.matches(selector));
+  names[0].setAttribute('aria-describedby', 'other shared last');
+  ctx.hooks.applyChinese(true);
+  for (const name of names) assert.equal(name.parentElement.textContent, 'Settings更新');
+  assert.deepEqual(tips.map(t => t.nodeValue), ['Settings', '设置', '设置']);
+  names[1].setAttribute('aria-describedby', 'late');
+  ctx.hooks.translateNode(tips[2].parentElement);
+  assert.equal(tips[2].nodeValue, 'Settings');
+  names[1].setAttribute('aria-describedby', 'later');
+  ctx.hooks.translateNode(tips[2].parentElement);
+  assert.equal(tips[2].nodeValue, '设置');
+  ctx.hooks.setLang('en');
+  assert.equal(names[0].parentElement.textContent, 'SettingsUpdate');
+  ctx.hooks.setLang('zh');
+  assert.equal(names[1].parentElement.textContent, 'Settings更新');
 });
 
