@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.42.0-20261219-r3';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.42.0-20261220-r3';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -7846,8 +7846,17 @@ function isProtectedMentionLabel(element) {
 // 折叠输入条使用同一个 span 显示占位文案或未发送草稿，用透明度 class 区分两者。
 const floatingComposerDraftSelector = '[data-testid="aux-pane-floating-composer-trigger"] > span.opacity-90';
 
+// 插件更新列表中的名称和版本说明共用截断组件，只有名称使用这一组样式。
+const pluginUpdateNameSelector = [
+  '[data-testid="plugin-updates-row"] span.text-compact.font-normal.text-foreground.truncate',
+  '[data-testid="plugin-auto-updates-row"] span.text-compact.font-normal.text-foreground.truncate',
+].join(', ');
+
 // 只保护内容渲染区。文件和产物预览复用 Markdown 渲染器，也和通知等界面文案共用根标记。
 const protectedRenderedContentSelector = [
+  // 确认卡片的 dd 包含收件人、窗口标题和待发送原文。dt 和操作按钮保留汉化。
+  '[data-testid="computer-confirmation-card"] dl dd',
+  pluginUpdateNameSelector,
   '[data-queued-text-clip]',
   '[data-testid="queued-message-drag-overlay"]',
   '[data-testid="automation-instructions-markdown"]',
@@ -7881,6 +7890,13 @@ function isProtectedRenderedContent(node) {
     return false;
   }
   const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+  // data-tooltip-id 只是注册键。共用提示用独立 ID，悬浮时追加到名称的 aria-describedby。
+  const tip = element?.closest?.('[role="tooltip"][id]');
+  if (tip?.id) {
+    for (const name of document.querySelectorAll(pluginUpdateNameSelector)) {
+      if (name.getAttribute('aria-describedby')?.split(/\s+/).includes(tip.id)) return true;
+    }
+  }
   return !!element?.closest(protectedRenderedContentSelector) && !element.closest(markdownControlSelector);
 }
 
@@ -8607,6 +8623,10 @@ function translateTextValue(node) {
   if (searchText !== null) return searchText;
   if (tracked && tracked.zh === value) return value;
   const parent = node.parentElement;
+  if (parent?.tagName === 'DT' && parent.closest?.('[data-testid="computer-confirmation-card"]')) {
+    if (value === 'In') return '位于';
+    if (value === 'To') return '收件人';
+  }
   if (parent?.matches?.('span.truncate') && isForkSourceButton(parent.parentElement)) {
     return value;
   }
@@ -10753,6 +10773,13 @@ function translateTextValue(node) {
           }
         } else if (mutation.type === 'attributes') {
           const target = mutation.target;
+          // 共用提示可能在正文挂载后才绑定名称，解绑后也要恢复普通提示的翻译。
+          if (mutation.attributeName === 'aria-describedby') {
+            if (target.matches(pluginUpdateNameSelector)) {
+              for (const tip of document.querySelectorAll('[role="tooltip"][id]')) nodesToTranslate.push(tip);
+            }
+            continue;
+          }
           target.__zh_patched = false;
           // 容器身份变化时要重新扫描整个子树；仅翻译属性本身会漏掉此前
           // 因未命中白名单而尚未处理的 Settings 子节点。
@@ -10809,7 +10836,7 @@ function translateTextValue(node) {
       characterData: true,
       attributes: true,
       // 监听容器身份变化。Settings 页面经常先挂载空节点，再异步补 class/id。
-      attributeFilter: ['aria-label', 'title', 'placeholder', 'alt', 'class', 'id', 'role', 'data-testid', 'data-markdown-root', 'data-print-root', 'data-bubble-side', 'hidden'],
+      attributeFilter: ['aria-label', 'aria-describedby', 'title', 'placeholder', 'alt', 'class', 'id', 'role', 'data-testid', 'data-markdown-root', 'data-print-root', 'data-bubble-side', 'hidden'],
     });
     mountToggleUI();
   }
