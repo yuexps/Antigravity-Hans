@@ -5851,15 +5851,22 @@ test('2.42.0 plugin update names and their detached tooltips stay intact beside 
     makeText(name, 'Settings');
     makeText(makeEl('button', { parent: row }), 'Update');
   }
-  const tips = ['plugin-updates-row', 'unrelated'].map(id => {
+  const tips = ['shared', 'plugin-updates-row', 'late'].map(id => {
     const tip = makeEl('div', { selectors: ['[role="tooltip"][id]'] });
     tip.id = id;
     return makeText(tip, 'Settings');
   });
   ctx.document.querySelectorAll = selector => names.filter(name => name.matches(selector));
+  names[0].setAttribute('aria-describedby', 'other shared last');
   ctx.hooks.applyChinese(true);
   for (const name of names) assert.equal(name.parentElement.textContent, 'Settings更新');
-  assert.deepEqual(tips.map(t => t.nodeValue), ['Settings', '设置']);
+  assert.deepEqual(tips.map(t => t.nodeValue), ['Settings', '设置', '设置']);
+  names[1].setAttribute('aria-describedby', 'late');
+  ctx.hooks.translateNode(tips[2].parentElement);
+  assert.equal(tips[2].nodeValue, 'Settings');
+  names[1].setAttribute('aria-describedby', 'later');
+  ctx.hooks.translateNode(tips[2].parentElement);
+  assert.equal(tips[2].nodeValue, '设置');
   ctx.hooks.setLang('en');
   assert.equal(names[0].parentElement.textContent, 'SettingsUpdate');
   ctx.hooks.setLang('zh');

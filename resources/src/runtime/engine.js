@@ -1,6 +1,6 @@
 (() => {
   if (typeof window === 'undefined') return;
-  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.42.0-20261220-r1';
+  const fingerprint = window.__antigravityZhPatchRequestedFingerprint || 'app-2.42.0-20261220-r3';
   if (window.__antigravityZhPatchInstalled === true && window.__observedDocument === document && window.__antigravityZhPatchFingerprint === fingerprint) return;
   const updating = window.__antigravityZhPatchInstalled === true && window.__observedDocument === document;
   if (typeof window.__antigravityZhPatchCleanup === 'function') window.__antigravityZhPatchCleanup();
@@ -2221,6 +2221,13 @@
           }
         } else if (mutation.type === 'attributes') {
           const target = mutation.target;
+          // 共用提示可能在正文挂载后才绑定名称，解绑后也要恢复普通提示的翻译。
+          if (mutation.attributeName === 'aria-describedby') {
+            if (target.matches(pluginUpdateNameSelector)) {
+              for (const tip of document.querySelectorAll('[role="tooltip"][id]')) nodesToTranslate.push(tip);
+            }
+            continue;
+          }
           target.__zh_patched = false;
           // 容器身份变化时要重新扫描整个子树；仅翻译属性本身会漏掉此前
           // 因未命中白名单而尚未处理的 Settings 子节点。
@@ -2277,7 +2284,7 @@
       characterData: true,
       attributes: true,
       // 监听容器身份变化。Settings 页面经常先挂载空节点，再异步补 class/id。
-      attributeFilter: ['aria-label', 'title', 'placeholder', 'alt', 'class', 'id', 'role', 'data-testid', 'data-markdown-root', 'data-print-root', 'data-bubble-side', 'hidden'],
+      attributeFilter: ['aria-label', 'aria-describedby', 'title', 'placeholder', 'alt', 'class', 'id', 'role', 'data-testid', 'data-markdown-root', 'data-print-root', 'data-bubble-side', 'hidden'],
     });
     mountToggleUI();
   }

@@ -1311,11 +1311,11 @@ function isProtectedRenderedContent(node) {
     return false;
   }
   const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
-  // 名称溢出时，提示可能渲染在列表外。用关联 ID 区分同名的普通提示。
+  // data-tooltip-id 只是注册键。共用提示用独立 ID，悬浮时追加到名称的 aria-describedby。
   const tip = element?.closest?.('[role="tooltip"][id]');
   if (tip?.id) {
     for (const name of document.querySelectorAll(pluginUpdateNameSelector)) {
-      if (name.getAttribute('data-tooltip-id') === tip.id) return true;
+      if (name.getAttribute('aria-describedby')?.split(/\s+/).includes(tip.id)) return true;
     }
   }
   return !!element?.closest(protectedRenderedContentSelector) && !element.closest(markdownControlSelector);
