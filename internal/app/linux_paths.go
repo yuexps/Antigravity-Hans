@@ -4,9 +4,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
+
+	"antigravity-hans/internal/safeio"
 )
 
 const (
@@ -51,6 +54,23 @@ func isTargetIDE(cfg Config) bool {
 
 func isAntigravityConfig(cfg Config) bool {
 	return strings.Contains(strings.ToLower(cfg.Name), "antigravity")
+}
+
+// Linux 桌面版自 2.42.0 起使用 antigravity-app。旧名 antigravity 也可能属于早期 IDE。
+func linuxExecutableNames(isIDE bool) []string {
+	if isIDE {
+		return []string{"antigravity-ide", "antigravity"}
+	}
+	return []string{"antigravity-app", "antigravity"}
+}
+
+func isLinuxNormalExe(name string) bool {
+	for _, exe := range linuxExecutableNames(false) {
+		if strings.EqualFold(name, exe) {
+			return true
+		}
+	}
+	return false
 }
 
 // classifyLinuxInstallDir 根据安装目录下的 resources 结构区分 2.x 普通版与 1.x IDE 架构：
@@ -127,16 +147,8 @@ func discoverLinuxPathsWith(isIDE bool, env linuxDiscoveryEnv) []string {
 
 	// 2. PATH 动态探测（exec.LookPath）
 	if env.LookPath != nil {
-		if isIDE {
-			if p, err := env.LookPath("antigravity-ide"); err == nil {
-				addCandidate(p, false)
-			}
-			// 兼容旧版 1.x IDE 安装在 /usr/share/antigravity/antigravity 的同名场景
-			if p, err := env.LookPath("antigravity"); err == nil {
-				addCandidate(p, false)
-			}
-		} else {
-			if p, err := env.LookPath("antigravity"); err == nil {
+		for _, name := range linuxExecutableNames(isIDE) {
+			if p, err := env.LookPath(name); err == nil {
 				addCandidate(p, false)
 			}
 		}
@@ -204,25 +216,40 @@ func linuxStaticCandidatePaths(isIDE bool, env linuxDiscoveryEnv) []string {
 		return paths
 	}
 
-	paths = append(paths,
-		p("/opt/Antigravity/antigravity"),
-		p("/opt/antigravity/antigravity"),
-		p("/usr/share/antigravity/antigravity"),
-		p("/usr/lib/antigravity/antigravity"),
-		p("/usr/lib64/antigravity/antigravity"),
-		p("/usr/local/share/antigravity/antigravity"),
-		p("/usr/local/lib/antigravity/antigravity"),
-		p("/usr/local/antigravity/antigravity"),
-		p("/snap/antigravity/current/antigravity"),
-		p("/snap/antigravity/current/opt/Antigravity/antigravity"),
-		p("/snap/antigravity/current/usr/share/antigravity/antigravity"),
-	)
+	dirs := []string{
+		p("/opt/Antigravity"),
+		p("/opt/antigravity"),
+		p("/usr/share/antigravity"),
+		p("/usr/lib/antigravity"),
+		p("/usr/lib64/antigravity"),
+		p("/usr/local/share/antigravity"),
+		p("/usr/local/lib/antigravity"),
+		p("/usr/local/antigravity"),
+		p("/snap/antigravity/current"),
+		p("/snap/antigravity/current/opt/Antigravity"),
+		p("/snap/antigravity/current/usr/share/antigravity"),
+	}
 	if env.HomeDir != "" {
-		paths = append(paths,
-			filepath.Join(env.HomeDir, ".local", "share", "Antigravity", "antigravity"),
-			filepath.Join(env.HomeDir, ".local", "share", "antigravity", "antigravity"),
-			filepath.Join(env.HomeDir, "Applications", "Antigravity", "antigravity"),
+		dirs = append(dirs,
+			filepath.Join(env.HomeDir, ".local", "share", "Antigravity"),
+			filepath.Join(env.HomeDir, ".local", "share", "antigravity"),
+			filepath.Join(env.HomeDir, "Applications", "Antigravity"),
 		)
+	}
+	// 官方 Linux x64 压缩包直接解压后保留 Antigravity-x64 目录名。
+	if runtime.GOARCH == "amd64" {
+		dirs = append(dirs, p("/opt/Antigravity-x64"))
+		if env.HomeDir != "" {
+			dirs = append(dirs,
+				filepath.Join(env.HomeDir, ".local", "share", "Antigravity-x64"),
+				filepath.Join(env.HomeDir, "Applications", "Antigravity-x64"),
+			)
+		}
+	}
+	for _, dir := range dirs {
+		for _, name := range linuxExecutableNames(false) {
+			paths = append(paths, filepath.Join(dir, name))
+		}
 	}
 	return paths
 }
@@ -234,10 +261,7 @@ func linuxFlatpakCandidatePaths(isIDE bool, env linuxDiscoveryEnv) []string {
 		roots = append(roots, filepath.Join(env.HomeDir, ".local", "share", "flatpak", "app"))
 	}
 
-	exeNames := []string{"antigravity"}
-	if isIDE {
-		exeNames = []string{"antigravity-ide", "antigravity"}
-	}
+	exeNames := linuxExecutableNames(isIDE)
 
 	var candidates []string
 	for _, root := range roots {
@@ -608,7 +632,7 @@ func resolveLinuxCandidate(raw string, isIDE bool, homeDir string, fromEnv bool)
 
 	// 若环境变量或候选指向安装目录，自动探测目录下的主程序二进制
 	if info.IsDir() {
-		probeNames := []string{"antigravity", "Antigravity"}
+		probeNames := append(linuxExecutableNames(false), "Antigravity")
 		if isIDE {
 			probeNames = []string{"antigravity-ide", "Antigravity IDE", "antigravity"}
 		}
@@ -633,12 +657,8 @@ func resolveLinuxCandidate(raw string, isIDE bool, homeDir string, fromEnv bool)
 	// 若路径落在 <installDir>/bin/<name>（如 VS Code 系 CLI 包装脚本），优先定位父目录的真实 Electron 主程序
 	if filepath.Base(filepath.Dir(realPath)) == "bin" {
 		parentDir := filepath.Dir(filepath.Dir(realPath))
-		probeNames := []string{"antigravity"}
-		if isIDE {
-			probeNames = []string{"antigravity-ide", "antigravity"}
-		}
 		var parentMatches []string
-		for _, name := range probeNames {
+		for _, name := range linuxExecutableNames(isIDE) {
 			subReal, err := filepath.EvalSymlinks(filepath.Join(parentDir, name))
 			if err != nil {
 				continue
@@ -690,7 +710,7 @@ func isValidLinuxResolvedFile(realPath string, isIDE bool, fromEnv bool) bool {
 	if fromEnv {
 		return true
 	}
-	return strings.EqualFold(base, "antigravity") || isLinuxAppImageFilename(base, false)
+	return isLinuxNormalExe(base) || isLinuxAppImageFilename(base, false)
 }
 
 func resolveLinuxEnvOverrideForConfig(cfg Config) string {
@@ -713,6 +733,30 @@ func resolveLinuxEnvOverrideForConfig(cfg Config) string {
 	return ""
 }
 
+func matchesLinuxExeName(name string, cfg Config) bool {
+	if strings.EqualFold(name, cfg.Exe) {
+		return true
+	}
+	return isLinuxNormalExe(name) && isLinuxNormalExe(cfg.Exe) && isAntigravityConfig(cfg) && !cfg.IsIDE()
+}
+
+// 启动、进程探测与升级后的进程筛选共用同一套路径规则。启动前仍须单独校验文件类型。
+func matchesLinuxExecutablePath(path string, cfg Config, kind linuxAppKind) bool {
+	isIDE := isTargetIDE(cfg)
+	if (isIDE && kind == linuxAppNormal) || (!isIDE && kind == linuxAppIDE) {
+		return false
+	}
+	base := filepath.Base(path)
+	if matchesLinuxExeName(base, cfg) || isLinuxAppImageFilename(base, isIDE) {
+		return true
+	}
+	if isIDE && kind == linuxAppIDE && strings.EqualFold(base, "antigravity") {
+		return true
+	}
+	override := resolveLinuxEnvOverrideForConfig(cfg)
+	return override != "" && safeio.SamePath(path, override)
+}
+
 // IsLinuxSignalingTargetExe 判断 Linux 进程可执行路径（含升级后 deleted 标记）是否属于目标应用。
 func IsLinuxSignalingTargetExe(rawExe string, cfg Config) bool {
 	cleanExe := strings.TrimSuffix(rawExe, " (deleted)")
@@ -728,24 +772,10 @@ func IsLinuxSignalingTargetExe(rawExe string, cfg Config) bool {
 		return true
 	}
 	if strings.HasSuffix(rawExe, " (deleted)") {
-		base := filepath.Base(cleanExe)
 		if isAntigravityConfig(cfg) {
-			isIDE := isTargetIDE(cfg)
-			kind := classifyLinuxInstallDir(filepath.Dir(cleanExe))
-			if isIDE && kind == linuxAppNormal {
-				return false
-			}
-			if !isIDE && kind == linuxAppIDE {
-				return false
-			}
-			if isLinuxAppImageFilename(base, isIDE) {
-				return true
-			}
-			if isIDE && strings.EqualFold(base, "antigravity") && kind == linuxAppIDE {
-				return true
-			}
+			return matchesLinuxExecutablePath(cleanExe, cfg, classifyLinuxInstallDir(filepath.Dir(cleanExe)))
 		}
-		return strings.EqualFold(base, cfg.Exe)
+		return strings.EqualFold(filepath.Base(cleanExe), cfg.Exe)
 	}
 	return false
 }

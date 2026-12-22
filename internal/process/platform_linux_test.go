@@ -326,13 +326,15 @@ func TestRequestGracefulQuitControlledSubprocessTree(t *testing.T) {
 	}
 }
 
-// TestReadOnlyHostAntigravityDetection 在本机存在 /opt/Antigravity/antigravity 时做纯只读核验
+// TestReadOnlyHostAntigravityDetection 在本机存在 /opt/Antigravity 安装时做纯只读核验
 // （绝不发送任何信号，也不启动或重启任何进程）。
-
 func TestReadOnlyHostAntigravityDetection(t *testing.T) {
-	const hostExe = "/opt/Antigravity/antigravity"
-	if _, err := os.Stat(hostExe); err != nil {
-		t.Skipf("本机未安装 %s，跳过宿主机只读核验", hostExe)
+	hostExe, err := filepath.EvalSymlinks("/opt/Antigravity/antigravity-app")
+	if err != nil {
+		hostExe, err = filepath.EvalSymlinks("/opt/Antigravity/antigravity")
+		if err != nil {
+			t.Skip("本机未在 /opt/Antigravity 安装普通版，跳过宿主机只读核验")
+		}
 	}
 
 	normal := app.DefaultNormal()

@@ -39,32 +39,11 @@ func IsProcessMatch(pName, pExe string, cfg Config) bool {
 	if IsLinux {
 		rawExe := strings.TrimSuffix(pExe, " (deleted)")
 		if rawExe != "" && isAntigravityConfig(cfg) {
-			isIDE := cfg.IsIDE()
-			base := filepath.Base(rawExe)
 			kind := classifyLinuxInstallDir(filepath.Dir(rawExe))
-			switch kind {
-			case linuxAppIDE:
-				if !isIDE {
-					return false
-				}
-				return strings.EqualFold(base, cfg.Exe) || strings.EqualFold(base, "antigravity")
-			case linuxAppNormal:
-				if isIDE {
-					return false
-				}
-				return strings.EqualFold(base, cfg.Exe)
-			}
-			if override := resolveLinuxEnvOverrideForConfig(cfg); override != "" && safeio.SamePath(rawExe, override) {
-				return true
-			}
-			if isLinuxAppImageFilename(base, isIDE) {
-				return true
-			}
+			return matchesLinuxExecutablePath(rawExe, cfg, kind) ||
+				(kind == linuxAppUnknown && matchesLinuxExeName(pName, cfg))
 		}
-		if rawExe != "" {
-			return strings.EqualFold(pName, cfg.Exe) || strings.EqualFold(filepath.Base(rawExe), cfg.Exe)
-		}
-		return strings.EqualFold(pName, cfg.Exe)
+		return matchesLinuxExeName(pName, cfg) || (rawExe != "" && strings.EqualFold(filepath.Base(rawExe), cfg.Exe))
 	}
 
 	pName = strings.ToLower(pName)
@@ -236,27 +215,10 @@ func IsExpectedExecutable(path string, cfg Config) bool {
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	base := filepath.Base(path)
 	if IsLinux && isAntigravityConfig(cfg) {
-		isIDE := cfg.IsIDE()
-		kind := classifyLinuxInstallDir(filepath.Dir(path))
-		if isIDE && kind == linuxAppNormal {
-			return false
-		}
-		if !isIDE && kind == linuxAppIDE {
-			return false
-		}
-		if override := resolveLinuxEnvOverrideForConfig(cfg); override != "" && safeio.SamePath(path, override) {
-			return true
-		}
-		if isLinuxAppImageFilename(base, isIDE) {
-			return true
-		}
-		if isIDE && strings.EqualFold(base, "antigravity") && kind == linuxAppIDE {
-			return true
-		}
+		return matchesLinuxExecutablePath(path, cfg, classifyLinuxInstallDir(filepath.Dir(path)))
 	}
-	return strings.EqualFold(base, cfg.Exe)
+	return strings.EqualFold(filepath.Base(path), cfg.Exe)
 }
 
 // IsMacMainExe 判断 macOS 路径是否为主进程可执行文件。

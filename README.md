@@ -133,6 +133,13 @@ antigravity-hans --app --trust-custom-translations      # 显式信任同目录�
 
 - **杀毒软件误报（火绒 / Defender / 360 等）**：未签名 Go 单文件常触发启发式误报。下载后按 Release 页 `SHA256SUMS` 核对哈希一致即可放行，或自行源码编译。
 - **macOS 快捷方式未生效**：查看监视器日志 `~/Library/Logs/antigravity-hans.log`。
+- **Linux 提示找不到安装路径怎么办？** 普通版兼容 2.42.0 的 `antigravity-app` 和旧版 `antigravity`。如果解压到了自定义目录，可用 `AGY_HANS_APP_PATH` 指定安装目录或主程序的绝对路径。IDE 使用 `AGY_HANS_IDE_PATH`。请按实际安装位置调整路径。
+
+  ```bash
+  AGY_HANS_APP_PATH="$HOME/tools/Antigravity-x64" ./antigravity-hans-linux-amd64 --app
+  AGY_HANS_IDE_PATH="/opt/Antigravity IDE/antigravity-ide" ./antigravity-hans-linux-amd64 --ide
+  ```
+
 - **提示监视器已在运行 / 更新后仍是旧词库**：先执行 `antigravity-hans --stop` 结束旧监视器，再重新启动。
 - **Windows 退出超时或后台进程残留**：无可见窗口的后台进程会在交互模式下提示确认结束，无交互快捷方式（`--nogui`）会直接清理已校验的同会话无窗口残留进程；若仍有可见窗口则会中止重启，请保存后手动退出。
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -277,6 +278,107 @@ func TestLinuxPathDiscoverySymlinksDesktopEnvBinWrapperAndAppImage(t *testing.T)
 	wantIDE := []string{realIDE, ideAppImage}
 	if !reflect.DeepEqual(gotIDE, wantIDE) {
 		t.Fatalf("gotIDE = %v\nwantIDE = %v", gotIDE, wantIDE)
+	}
+}
+
+func TestLinuxDesktopAppDiscovery(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	env := linuxDiscoveryEnv{RootPrefix: root, HomeDir: home, DesktopDirs: []string{}}
+	install := func(dir string) string {
+		exe := filepath.Join(dir, "antigravity-app")
+		mustWriteRegularFile(t, exe, "elf", 0o755)
+		mustWriteRegularFile(t, filepath.Join(dir, "resources", "app.asar"), "asar", 0o644)
+		return exe
+	}
+	check := func(want ...string) {
+		t.Helper()
+		if got := discoverLinuxPathsWith(false, env); !reflect.DeepEqual(got, want) {
+			t.Fatalf("普通版探测路径 = %v，期望 %v", got, want)
+		}
+		if got := discoverLinuxPathsWith(true, env); len(got) != 0 {
+			t.Fatalf("IDE 误识别普通版路径: %v", got)
+		}
+	}
+
+	// 非标准安装目录，逐一验证各探测入口，避免固定路径掩盖失败。
+	dir := filepath.Join(home, "custom")
+	exe := install(dir)
+	env.EnvAppPath = "~/custom"
+	check(exe)
+	env.EnvAppPath = ""
+	wrapper := filepath.Join(dir, "bin", "antigravity-app")
+	mustWriteRegularFile(t, wrapper, "#!/bin/sh\n", 0o755)
+	env.LookPath = func(name string) (string, error) {
+		if name == "antigravity-app" {
+			return wrapper, nil
+		}
+		return "", os.ErrNotExist
+	}
+	check(exe)
+	env.LookPath = nil
+	link := filepath.Join(home, "antigravity")
+	if err := os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+	apps := filepath.Join(home, "applications")
+	mustWriteRegularFile(t, filepath.Join(apps, "antigravity.desktop"), "[Desktop Entry]\nExec="+link+" %U\n", 0o644)
+	env.DesktopDirs = []string{apps}
+	check(exe)
+
+	system := install(filepath.Join(root, "opt", "Antigravity"))
+	user := install(filepath.Join(home, "Applications", "Antigravity"))
+	archive := install(filepath.Join(root, "opt", "Antigravity-x64"))
+	flatpak := install(filepath.Join(root, "var/lib/flatpak/app/com.google.Antigravity/current/active/files/extra/antigravity"))
+	env.EnvAppPath = exe
+	if runtime.GOARCH == "amd64" {
+		check(exe, system, user, archive, flatpak)
+	} else {
+		check(exe, system, user, flatpak)
+	}
+}
+
+func TestLinuxDesktopAppIdentity(t *testing.T) {
+	dir := t.TempDir()
+	normal := Config{Name: "Antigravity", Exe: "antigravity"}
+	ide := Config{Name: "Antigravity IDE", Exe: "antigravity-ide"}
+	exe := filepath.Join(dir, "antigravity-app")
+	t.Setenv(linuxEnvAppPath, "")
+	t.Setenv(linuxEnvIDEPath, "")
+	mustWriteRegularFile(t, exe, "elf", 0o755)
+	if !IsProcessMatch("antigravity-app", "", normal) || !IsProcessMatch("", exe, normal) {
+		t.Fatal("缺少路径或 resources 时应识别 antigravity-app")
+	}
+	mustWriteRegularFile(t, filepath.Join(dir, "resources", "app.asar"), "asar", 0o644)
+	if !IsExpectedExecutable(exe, normal) || !IsProcessMatch("electron", exe, normal) {
+		t.Fatal("普通版应通过启动和运行进程校验")
+	}
+	t.Setenv(linuxEnvIDEPath, exe)
+	if IsExpectedExecutable(exe, ide) || IsProcessMatch("antigravity-ide", exe, ide) {
+		t.Fatal("环境变量和进程名不能让 IDE 匹配普通版")
+	}
+	custom := filepath.Join(dir, "custom-desktop")
+	mustWriteRegularFile(t, custom, "elf", 0o755)
+	if IsExpectedExecutable(custom, normal) || IsProcessMatch("antigravity-app", custom, normal) {
+		t.Fatal("不能仅凭进程名接纳安装目录中的其他程序")
+	}
+	t.Setenv(linuxEnvAppPath, custom)
+	if !IsExpectedExecutable(custom, normal) || !IsProcessMatch("custom-desktop", custom, normal) {
+		t.Fatal("显式指定的普通版路径在启动和进程校验中应一致")
+	}
+
+	// 删除文件后再模拟 /proc/PID/exe，确保命中升级时的回退分支。
+	if err := os.Remove(exe); err != nil {
+		t.Fatal(err)
+	}
+	deleted := exe + " (deleted)"
+	if !IsProcessMatch("electron", deleted, normal) || !IsLinuxSignalingTargetExe(deleted, normal) ||
+		IsLinuxSignalingTargetExe(exe, normal) || IsLinuxSignalingTargetExe(deleted, ide) {
+		t.Fatal("仅允许普通版识别已删除的 antigravity-app 进程")
+	}
+	mustWriteRegularFile(t, filepath.Join(dir, "resources", "app", "product.json"), "{}", 0o644)
+	if IsExpectedExecutable(custom, normal) || IsProcessMatch("antigravity-app", deleted, normal) || IsLinuxSignalingTargetExe(deleted, normal) {
+		t.Fatal("普通版不得匹配 IDE 目录中的文件或进程")
 	}
 }
 
