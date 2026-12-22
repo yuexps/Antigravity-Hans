@@ -284,6 +284,9 @@ func buildInjectionSource(overlaySource, fingerprint string, agentPort int, swar
 		return dataPageInjectionSource(source)
 	}
 	if normalOrigin != "" {
+		if isNativeI18nEnabled() {
+			source = nativeI18nRedirectScript(normalOrigin) + ";\n" + source
+		}
 		return normalAppInjectionSource(source, normalOrigin)
 	}
 	return source

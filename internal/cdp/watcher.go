@@ -1946,6 +1946,8 @@ func (w *sessionWatcher) startBridgeSession(target Target, expectedSeq uint64) {
 		}()
 
 		_, _ = bc.call(sessCtx, "Page.enable", nil)
+		removeNativeI18n := registerNativeI18nOnNewDoc(sessCtx, bc, target)
+		defer removeNativeI18n()
 		frameResp, err := bc.call(sessCtx, "Page.getFrameTree", nil)
 		if err != nil {
 			return

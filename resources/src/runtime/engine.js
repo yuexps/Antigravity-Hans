@@ -297,6 +297,10 @@
     }
     updateToggleUI();
     broadcastPreferenceState();
+    // 原生 i18n 语言包仅在页面加载时决定，切换中/英文后自动刷新以立即切换官方文案
+    if (window.__antigravityHansNativeI18nInstalled === true && typeof window.location?.reload === 'function') {
+      window.location.reload();
+    }
   }
 
   // 开关「选项名保留英文」预设；中文状态下先还原再按新规则重译，英文状态下仅记录偏好
