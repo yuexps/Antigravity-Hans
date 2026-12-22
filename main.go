@@ -97,10 +97,7 @@ func runMain(ctx context.Context, args []string) int {
 		}
 		daemonCancel()
 		if restartExe != "" {
-			if err := selfupdate.RestartProcess(restartExe, args); err != nil {
-				fmt.Printf("[警告] 后台守护热重启新版本失败，请手动重启: %v\n", err)
-				return 1
-			}
+			return restartDaemonAfterUpdate(restartExe, args, background.config.NoTray)
 		}
 		return 0
 	}
@@ -125,6 +122,46 @@ func runMain(ctx context.Context, args []string) int {
 		case <-time.After(3 * time.Second):
 		}
 		fmt.Println("\n\n[提示] 汉化监视已由用户终止退出。")
+		return 0
+	}
+}
+
+type daemonRestartMode int
+
+const (
+	daemonRestartExec daemonRestartMode = iota
+	daemonRestartLaunchd
+	daemonRestartSpawn
+)
+
+// selectDaemonRestartMode 决定后台守护自更新后的重启方式。
+// macOS 启用菜单栏图标时避免 syscall.Exec，防止 PID 不变但 vpid 递增触发 MenuBarAgent/FrontBoard 冲突。
+func selectDaemonRestartMode(isMac, noTray bool, xpcService string) daemonRestartMode {
+	if !isMac || noTray {
+		return daemonRestartExec
+	}
+	if xpcService == daemon.LaunchAgentLabel {
+		return daemonRestartLaunchd
+	}
+	return daemonRestartSpawn
+}
+
+func restartDaemonAfterUpdate(restartExe string, args []string, noTray bool) int {
+	switch selectDaemonRestartMode(app.IsMac, noTray, os.Getenv("XPC_SERVICE_NAME")) {
+	case daemonRestartLaunchd:
+		fmt.Println("[提示] 后台守护已更新，正在退出交由 launchd 启动新版进程...")
+		return 1
+	case daemonRestartSpawn:
+		if err := selfupdate.SpawnProcess(restartExe, args); err != nil {
+			fmt.Printf("[警告] 后台守护启动新版本失败，请手动重启: %v\n", err)
+			return 1
+		}
+		return 0
+	default:
+		if err := selfupdate.RestartProcess(restartExe, args); err != nil {
+			fmt.Printf("[警告] 后台守护热重启新版本失败，请手动重启: %v\n", err)
+			return 1
+		}
 		return 0
 	}
 }

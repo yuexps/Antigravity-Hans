@@ -19,3 +19,8 @@ func RestartProcess(exePath string, args []string) error {
 	}
 	return cmd.Process.Release()
 }
+
+// SpawnProcess 在 Windows 上等价于 RestartProcess，以独立后台进程拉起新版程序。
+func SpawnProcess(exePath string, args []string) error {
+	return RestartProcess(exePath, args)
+}

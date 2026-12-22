@@ -8,6 +8,8 @@ import (
 )
 
 const (
+	// LaunchAgentLabel 为 macOS launchd 守护服务标识。
+	LaunchAgentLabel = launchAgentLabel
 	launchAgentLabel = "com.antigravity.hans.daemon"
 	launchAgentLog   = "Library/Logs/antigravity-hans.log"
 	systemdUnitName  = "antigravity-hans.service"

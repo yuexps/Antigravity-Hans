@@ -108,3 +108,26 @@ func TestDaemonTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestDaemonRestartMode(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		isMac      bool
+		noTray     bool
+		xpcService string
+		want       daemonRestartMode
+	}{
+		{name: "非 macOS 沿用原地重启", isMac: false, noTray: false, want: daemonRestartExec},
+		{name: "非 macOS 即使存在 XPC 环境变量也沿用原地重启", isMac: false, xpcService: daemon.LaunchAgentLabel, want: daemonRestartExec},
+		{name: "macOS 无托盘沿用原地重启", isMac: true, noTray: true, xpcService: daemon.LaunchAgentLabel, want: daemonRestartExec},
+		{name: "macOS launchd 托盘守护交由 launchd 拉起新 PID", isMac: true, noTray: false, xpcService: daemon.LaunchAgentLabel, want: daemonRestartLaunchd},
+		{name: "macOS 手动托盘守护以新 PID 启动", isMac: true, noTray: false, xpcService: "", want: daemonRestartSpawn},
+		{name: "macOS 非本服务 XPC 环境的托盘守护以新 PID 启动", isMac: true, noTray: false, xpcService: "com.example.other", want: daemonRestartSpawn},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := selectDaemonRestartMode(tc.isMac, tc.noTray, tc.xpcService); got != tc.want {
+				t.Fatalf("selectDaemonRestartMode(%v, %v, %q) = %v，期望 %v", tc.isMac, tc.noTray, tc.xpcService, got, tc.want)
+			}
+		})
+	}
+}
